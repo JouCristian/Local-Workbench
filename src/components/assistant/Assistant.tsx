@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import Strands from '../../vendor/strands/Strands';
-import { appleEase, useMotionPreference, useRouteTransition } from '../motion';
+import { appleEase, useMotionPreference } from '../motion';
 import { Select } from '../Controls';
 import { assistantRepository as api } from '../../data/assistant';
 import { acceptAgentDraft, partialMessage } from '../../data/assistantTurn';
@@ -65,11 +65,9 @@ import LineSidebar from '../../vendor/line-sidebar/LineSidebar';
 export function AssistantArtwork({
   controller,
   active,
-  transitionKey = '',
 }: {
   controller: ReturnType<typeof useAssistantController>;
   active: boolean;
-  transitionKey?: string;
 }) {
   const {
     artwork,
@@ -82,7 +80,6 @@ export function AssistantArtwork({
     composerFocused,
   } = controller;
   const reduced = useMotionPreference();
-  const transitioning = useRouteTransition(transitionKey);
   const host = useRef<HTMLDivElement>(null);
   const positioned = useRef(false);
   const x = useMotionValue(-3000),
@@ -194,10 +191,9 @@ export function AssistantArtwork({
     return () => controls.forEach((control) => control.stop());
   }, [target, reduced, x, y, orbScale]);
   useEffect(() => {
-    if (warm || transitioning) return;
     const idle = requestIdleCallback(() => setWarm(true), { timeout: 1000 });
     return () => cancelIdleCallback(idle);
-  }, [warm, transitioning]);
+  }, []);
   const busy = responsePhase !== 'idle';
   const routeAttached = !!artwork.layer.closest('[data-page="assistant"]');
   const visible =
@@ -239,7 +235,7 @@ export function AssistantArtwork({
               glass
               count={3}
               mode={busy ? 'output' : 'idle'}
-              paused={!visible || transitioning}
+              paused={!visible}
               speed={busy ? 0.65 : composerFocused ? 0.6 : 0.38}
               energy={busy ? 0.46 : composerFocused ? 0.4 : 0.26}
               waviness={busy ? 2.4 : 1.2}
@@ -969,7 +965,6 @@ export function Assistant({
           )}
         </header>
         <ViewSwitch
-          fill
           viewKey={settings ? 'assistant-api' : 'assistant-chat'}
           order={settings ? 1 : 0}
           axis="x"
@@ -1089,7 +1084,6 @@ function AssistantConversation({
           <div className="assistant-orb-anchor" aria-hidden="true" />
         </div>
         <ViewSwitch
-          fill
           viewKey={`assistant-thread:${controller.viewSession}`}
           direction={controller.viewDirection}
           axis="y"

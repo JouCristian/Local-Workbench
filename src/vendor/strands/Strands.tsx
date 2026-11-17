@@ -839,7 +839,6 @@ export default function Strands({
 
     const wake = () => {
       if (!st.raf && st.visible && !st.lost && !propsRef.current.paused) {
-        resize();
         st.last = 0;
         st.raf = requestAnimationFrame(frame);
       }
@@ -903,7 +902,6 @@ export default function Strands({
     container.addEventListener('strands-input', onInput);
 
     const resizeObserver = new ResizeObserver(() => {
-      if (propsRef.current.paused) return;
       resize();
       draw();
     });

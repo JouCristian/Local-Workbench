@@ -1,7 +1,7 @@
 import { menuIntent, dateIntent, zoomIntent, type MotionIntent } from './presentation/navigation';
 import { activeData } from './domain/records';
 import { ViewSwitch } from './components/PageTransition';
-import { startTransition, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
@@ -63,22 +63,20 @@ export default function App() {
   const navigationPage = page === 'calendar' ? 'dashboard' : page;
   const [routeMotion, setRouteMotion] = useState<MotionIntent>({ axis: 'y', direction: 1 });
   const navigate = (destination: string, intent?: MotionIntent) => {
-    startTransition(() => {
-      if (destination === 'dashboard' && page !== 'dashboard')
-        setDashboardVisit((value) => value + 1);
-      setRouteMotion(
-        intent ??
-          (page === 'calendar' && destination === 'dashboard'
-            ? zoomIntent(1)
-            : menuIntent(
-                pages.findIndex((item) => item.id === navigationPage),
-                pages.findIndex((item) => item.id === destination),
-              )),
-      );
-      setPage(destination);
-      if (compact) setCollapsed(true);
-      if (destination === 'tasks') setSelectedProject('independent');
-    });
+    if (destination === 'dashboard' && page !== 'dashboard')
+      setDashboardVisit((value) => value + 1);
+    setRouteMotion(
+      intent ??
+        (page === 'calendar' && destination === 'dashboard'
+          ? zoomIntent(1)
+          : menuIntent(
+              pages.findIndex((item) => item.id === navigationPage),
+              pages.findIndex((item) => item.id === destination),
+            )),
+    );
+    setPage(destination);
+    if (compact) setCollapsed(true);
+    if (destination === 'tasks') setSelectedProject('independent');
   };
   const openCalendar = (date: string) => {
     setCalendarDate(date);
@@ -203,10 +201,8 @@ export default function App() {
                   aria-current={navigationPage === id ? 'page' : undefined}
                   title={label}
                   onClick={() => {
-                    startTransition(() => {
-                      if (id === 'assistant') assistant.setSettings(false);
-                      navigate(id);
-                    });
+                    if (id === 'assistant') assistant.setSettings(false);
+                    navigate(id);
                   }}
                 >
                   {navigationPage === id && (
@@ -245,18 +241,15 @@ export default function App() {
                   style={projectStyle(data.projects, p.id)}
                   title={p.title}
                   onClick={() => {
-                    startTransition(() => {
-                      setRouteMotion(
-                        menuIntent(
-                          pages.findIndex((item) => item.id === page),
-                          pages.length +
-                            active.projects.findIndex((project) => project.id === p.id),
-                        ),
-                      );
-                      setPage('tasks');
-                      setSelectedProject(p.id);
-                      if (compact) setCollapsed(true);
-                    });
+                    setRouteMotion(
+                      menuIntent(
+                        pages.findIndex((item) => item.id === page),
+                        pages.length + active.projects.findIndex((project) => project.id === p.id),
+                      ),
+                    );
+                    setPage('tasks');
+                    setSelectedProject(p.id);
+                    if (compact) setCollapsed(true);
                   }}
                 >
                   <span className="project-dot" />
@@ -341,7 +334,6 @@ export default function App() {
                   </div>
                 ) : (
                   <ViewSwitch
-                    fill
                     className="route-switch"
                     viewKey={
                       page === 'calendar'
@@ -373,11 +365,9 @@ export default function App() {
                               navigate('schedule', dateIntent(today, date));
                             }}
                             onProjectSelect={(id) => {
-                              startTransition(() => {
-                                setRouteMotion({ axis: 'x', direction: 1 });
-                                setSelectedProject(id);
-                                setPage('tasks');
-                              });
+                              setRouteMotion({ axis: 'x', direction: 1 });
+                              setSelectedProject(id);
+                              setPage('tasks');
                             }}
                           />
                         )}{' '}
@@ -463,7 +453,6 @@ export default function App() {
         <AssistantArtwork
           controller={assistant}
           active={page === 'assistant' && !(compact && !collapsed)}
-          transitionKey={transitionKey}
         />
         <ScheduleCompletion />
         <ScheduleReview
