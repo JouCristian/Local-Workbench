@@ -43,17 +43,27 @@ export async function auditPushTrial(page, { out }) {
           const viewportTop = viewport.getBoundingClientRect().top;
           const settings = scenes.findIndex((el) => el.dataset.pushPage === 'settings');
           const dashboard = scenes.findIndex((el) => el.dataset.pushPage === 'dashboard');
+          const front = viewport.dataset.coverFront;
           const progress =
-            settings < 0 ? 0 : 1 - (boxes[settings].top - viewportTop) / viewport.clientHeight;
+            front === 'settings'
+              ? 1 - (boxes[settings].top - viewportTop) / viewport.clientHeight
+              : dashboard < 0
+                ? 1
+                : -(boxes[dashboard].top - viewportTop) / viewport.clientHeight;
           return {
             y: -progress * viewport.clientHeight,
             h: viewport.clientHeight,
             parallaxError:
-              dashboard < 0
+              boxes.length < 2
                 ? null
-                : boxes[dashboard].top - viewportTop + progress * viewport.clientHeight * 0.15,
+                : front === 'settings'
+                  ? boxes[dashboard].top - viewportTop + progress * viewport.clientHeight * 0.15
+                  : boxes[settings].top -
+                    viewportTop -
+                    (1 - progress) * viewport.clientHeight * 0.15,
             gap: boxes.length === 2 ? boxes[settings].top - boxes[dashboard].bottom : null,
-            foreground: settings < 0 ? null : getComputedStyle(scenes[settings]).zIndex,
+            foreground: getComputedStyle(scenes.find((el) => el.dataset.pushPage === front)).zIndex,
+            front,
             styles: scenes.map((el) => {
               const s = getComputedStyle(el);
               return {
@@ -126,6 +136,11 @@ export async function auditPushTrial(page, { out }) {
         trace.frames.some((f) => f.y < -1),
         'Forward push did not move upward',
       );
+      if (sequence[0][1] === 750)
+        assert(
+          trace.frames.some((f) => f.front === 'dashboard' && f.y < -1 && f.y > -f.h + 1),
+          'Overview did not cover downward on normal return',
+        );
       records.push({ theme, sequence, ...trace });
     }
     await nav('设置').click();
@@ -182,6 +197,6 @@ export async function auditPushTrial(page, { out }) {
     themes: 2,
     sequences: records.length,
     checks:
-      'opaque cover, synchronized 15% parallax, fixed layers, retarget continuity, rest, reading position, third-route interruption, reduced motion',
+      'bidirectional incoming cover, synchronized 15% parallax, continuous reversal, rest, reading position, third-route interruption, reduced motion',
   };
 }

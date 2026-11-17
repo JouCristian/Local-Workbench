@@ -17,6 +17,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
   const reduced = useMotionPreference();
   const selected = pages.indexOf(page);
   const [origin, setOrigin] = useState(selected);
+  const [front, setFront] = useState(selected);
   const [moving, setMoving] = useState(false);
   const rail = useRef<HTMLDivElement>(null);
   const cached = useRef(new Map<PairPage, ReactNode>());
@@ -47,17 +48,23 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     if (reduced) {
       release();
       setOrigin(selected);
+      setFront(selected);
       setMoving(false);
       return;
     }
     if (!run.current && selected === origin) return;
-    // Settings is the foreground plane. Its live position defines the single
-    // progress used for both planes, including interrupted reversals.
+    if (!run.current && front !== selected) {
+      // Change stacking only at rest: the newly incoming page can be positioned
+      // offscreen before paint. Mid-flight reversal retains the existing planes.
+      setFront(selected);
+      return;
+    }
+    // The incoming foreground defines shared progress for both planes.
     const height = container.clientHeight;
     if (!height) return;
     const scenes = Array.from(container.children) as HTMLElement[];
     const positions = scenes.map((el) => ({ el, transform: getComputedStyle(el).transform }));
-    const foreground = positions.find(({ el }) => el.dataset.pushPage === 'settings')!;
+    const foreground = positions.find(({ el }) => el.dataset.pushPage === pages[front])!;
     const y = new DOMMatrixReadOnly(foreground.transform).m42;
     const target = -(selected - origin) * height;
     const distance = Math.min(1, Math.abs(target - y) / height);
@@ -69,10 +76,10 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
         [
           { transform },
           {
-            transform: `translateY(${-(selected - origin) * (el.dataset.pushPage === 'dashboard' ? 15 : 100)}%)`,
+            transform: `translateY(${-(selected - origin) * (el.dataset.pushPage === pages[front] ? 100 : 15)}%)`,
           },
         ],
-        { duration: Math.max(120, 620 * distance), easing: appleEaseCss, fill: 'forwards' },
+        { duration: Math.max(120, 680 * distance), easing: appleEaseCss, fill: 'forwards' },
       ),
     }));
     // One timeline, duration and easing keep the two compositor animations in
@@ -83,7 +90,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     const current = { scenes: animated, destination: selected };
     run.current = current;
     setMoving(true);
-    animated.find(({ el }) => el.dataset.pushPage === 'settings')!.animation.onfinish = () => {
+    animated.find(({ el }) => el.dataset.pushPage === pages[front])!.animation.onfinish = () => {
       if (run.current !== current) return;
       if (current.destination === origin) {
         release();
@@ -93,7 +100,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
       }
       setMoving(false);
     };
-  }, [selected, origin, reduced]);
+  }, [selected, origin, front, reduced]);
 
   useLayoutEffect(() => {
     const el = rail.current!;
@@ -124,7 +131,12 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
   }, []);
 
   return (
-    <div className="overview-settings-push" data-push-trial data-moving={moving}>
+    <div
+      className="overview-settings-push"
+      data-push-trial
+      data-moving={moving}
+      data-cover-front={pages[front]}
+    >
       <div className="overview-settings-rail" ref={rail}>
         {pages.map((key, slot) => {
           const content = key === page ? children : cached.current.get(key);
@@ -137,8 +149,8 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
               aria-hidden={key !== page || undefined}
               inert={key !== page}
               style={{
-                top: `${slot === 0 ? -origin * 15 : (1 - origin) * 100}%`,
-                zIndex: slot + 1,
+                top: `${slot === 0 ? -origin * (front === 0 ? 100 : 15) : (1 - origin) * (front === 1 ? 100 : 15)}%`,
+                zIndex: slot === front ? 2 : 1,
               }}
             >
               {content}
