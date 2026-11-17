@@ -13,11 +13,11 @@ export type RouteTransitionPreset = {
 // 时长单位 ms，位移单位 px；位移填正数，方向由导航自动决定。
 // 缩放 1 表示原始大小；ease 为 SWUST 曲线的四个控制点。
 export const scheduleTasksTransition: RouteTransitionPreset = {
-  enterMs: 385,
-  exitMs: 470,
-  enterOffsetPx: 80,
+  enterMs: 500,
+  exitMs: 580,
+  enterOffsetPx: 70,
   exitOffsetPx: 50,
   enterScale: 1,
-  exitScale: 0.99,
-  ease: [0.22, 1, 0.36, 1],
+  exitScale: 0.985,
+  ease: [0.15, 1, 0.75, 1],
 };

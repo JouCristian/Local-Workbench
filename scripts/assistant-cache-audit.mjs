@@ -108,15 +108,15 @@ export async function auditAssistantCache(page, { out }) {
     await rest();
     assert(
       await page.evaluate(() => {
-        const { layout, scroll, message, top } = window.__cacheIdentity;
+        const { layout, scroll, message } = window.__cacheIdentity;
         return (
           layout === document.querySelector('.assistant-layout') &&
           scroll === document.querySelector('.assistant-chat-scroll') &&
           message === scroll.querySelector('.assistant-message') &&
-          Math.abs(scroll.scrollTop - top) < 2
+          scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 3
         );
       }),
-      'Warm return lost DOM identity or reading position',
+      'Warm return lost DOM identity or failed to open the latest message',
     );
     assert.equal(await input.inputValue(), '缓存验收：尚未发送的草稿');
     assert(
@@ -173,13 +173,14 @@ export async function auditAssistantCache(page, { out }) {
       `${out}/cache.json`,
       JSON.stringify({
         readingTop: baseline.top,
+        returnedToLatest: true,
         singleCanvas: canvases === 1,
         domRetained: true,
         pausedWhileHiddenAndMoving: true,
         fastReversal: true,
       }),
     );
-    return 'One cached workspace/canvas, retained draft/reading, paused drawing/shortcuts, fast return and fresh form callbacks';
+    return 'One cached workspace/canvas, retained draft, latest-message return, paused drawing/shortcuts, fast return and fresh form callbacks';
   } finally {
     await page.evaluate(() => window.__restoreDraws?.());
     await page.evaluate(() => window.__restoreCacheChat?.());

@@ -147,6 +147,33 @@ export async function auditContentTransitions(page, { out }) {
       `${theme}/next-month`,
     );
     await capture(
+      page.getByRole('button', { name: '上个月', exact: true }),
+      '.calendar-page > .view-switch',
+      `${theme}/previous-month`,
+    );
+    for (const [name, direction] of [
+      ['下个月', '1'],
+      ['上个月', '-1'],
+      ['下个月', '1'],
+      ['上个月', '-1'],
+    ]) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.waitForTimeout(50);
+      assert.equal(
+        await page
+          .locator('.calendar-page > .view-switch > [data-present="true"]')
+          .getAttribute('data-direction'),
+        direction,
+        `${theme}/rapid-month direction`,
+      );
+    }
+    await rest();
+    assert.equal(
+      await page.locator('.calendar-page > .view-switch > .view-switch-pane').count(),
+      1,
+      `${theme}/rapid-month retained stale content`,
+    );
+    await capture(
       page.getByRole('button', { name: '查看年份', exact: true }),
       '.calendar-page > .view-switch',
       `${theme}/year`,

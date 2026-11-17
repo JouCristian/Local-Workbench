@@ -290,6 +290,13 @@ export function useAssistantController(active: boolean) {
   const [history, setHistory] = useState<Conversation[]>([]),
     [selected, setSelected] = useState<string | null>(null),
     [messages, setMessages] = useState<ChatMessage[]>([]);
+  const focusLatestOnEntry = useCallback(() => {
+    // Called before route activation, so the cached viewport restores the new
+    // entry intent before its first visible paint rather than correcting later.
+    const key = selected ?? 'new-conversation';
+    const saved = readingPositions.current.get(key);
+    readingPositions.current.set(key, { top: saved?.top ?? 0, followBottom: true });
+  }, [selected]);
   const [viewSession, setViewSession] = useState(0),
     [viewDirection, setViewDirection] = useState<1 | -1>(1);
   const [newMessageIds, setNewMessageIds] = useState<string[]>([]);
@@ -799,6 +806,7 @@ export function useAssistantController(active: boolean) {
   return {
     active,
     readingPositions,
+    focusLatestOnEntry,
     previewAttachment,
     setPreviewAttachment,
     pasteAttachments,

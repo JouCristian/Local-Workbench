@@ -367,6 +367,11 @@ try {
   };
   const assertReading = async (top, label) =>
     assert(Math.abs((await chatScroll().evaluate((el) => el.scrollTop)) - top) < 3, label);
+  const assertLatest = async (label) =>
+    assert(
+      await chatScroll().evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 3),
+      label,
+    );
   for (const delay of [150, 950]) {
     for (const top of [1100, 0]) {
       await readAt(top);
@@ -374,7 +379,7 @@ try {
       await page.waitForTimeout(delay);
       await nav('工作台助手').click();
       await pause();
-      await assertReading(top, `Reading position lost after ${delay}ms route return`);
+      await assertLatest(`Route return did not open latest message after ${delay}ms`);
     }
     await readAt(1100);
     await app.getByRole('button', { name: 'API 与隐私设置', exact: true }).click();
@@ -399,8 +404,25 @@ try {
     await chatScroll().evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 3),
     'Bottom-following conversation did not return to bottom',
   );
+  await readAt(1100);
+  await page.waitForTimeout(180);
+  await assertReading(1100, 'Visible history reading was pulled to the bottom');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    const el = document.querySelector(
+      '.page-transition[data-present="true"] .assistant-chat-scroll',
+    );
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete document.hidden;
+  });
+  await page.waitForTimeout(150);
+  await assertLatest('Window restore did not open latest message');
   results.push(
-    'Reading position survives rapid/normal route and API returns, thread switches and bottom following',
+    'Route/window return opens latest message; active history reading, API returns and thread positions stay stable',
   );
   const rail = app.getByRole('navigation', { name: '当前对话导航' });
   assert.equal(await rail.getByRole('button').count(), 8);

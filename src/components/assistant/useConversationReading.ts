@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { onWindowRestored } from '../../data/windowLifecycle';
 
 export type ConversationReading = { top: number; followBottom: boolean };
 
@@ -21,7 +22,10 @@ export function useConversationReading({
   const navigationUntil = useRef(0);
   const wasSending = useRef(sending);
   const isPresent = () =>
-    active && !!scroll.current && !scroll.current.closest('[data-present="false"]');
+    active &&
+    !document.hidden &&
+    !!scroll.current &&
+    !scroll.current.closest('[data-present="false"]');
 
   useLayoutEffect(() => {
     if (sending && !wasSending.current) {
@@ -36,6 +40,7 @@ export function useConversationReading({
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el || !active) return;
+    navigationUntil.current = 0;
     const restore = () => {
       if (!isPresent() || !el.getClientRects().length) return;
       const saved = positions.get(conversation) ?? { top: 0, followBottom: true };
@@ -49,6 +54,14 @@ export function useConversationReading({
       positions.set(conversation, { top: el.scrollTop, followBottom: false });
       navigationUntil.current = performance.now() + 600;
     };
+    let resumeFrame = 0;
+    const stopRestored = onWindowRestored(() => {
+      navigationUntil.current = 0;
+      positions.set(conversation, { top: el.scrollTop, followBottom: true });
+      restore();
+      cancelAnimationFrame(resumeFrame);
+      resumeFrame = requestAnimationFrame(restore);
+    });
     el.addEventListener('assistant-navigate', navigating);
     // Rapid reversals move existing panes in the DOM. Browsers can reset their
     // scroll offsets during that move, so restore before the next paint too.
@@ -65,6 +78,8 @@ export function useConversationReading({
     return () => {
       mutations.disconnect();
       resize.disconnect();
+      stopRestored();
+      cancelAnimationFrame(resumeFrame);
       el.removeEventListener('assistant-navigate', navigating);
       // Do not read during teardown: a departing/reordered pane may already be
       // detached or have a zero offset. The last active scroll is authoritative.

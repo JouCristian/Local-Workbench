@@ -69,6 +69,7 @@ export default function App() {
   const navigationPage = page === 'calendar' ? 'dashboard' : page;
   const [routeMotion, setRouteMotion] = useState<MotionIntent>({ axis: 'y', direction: 1 });
   const navigate = (destination: string, intent?: MotionIntent) => {
+    if (destination === 'assistant' && page !== 'assistant') assistant.focusLatestOnEntry();
     if (destination === 'dashboard' && page !== 'dashboard')
       setDashboardVisit((value) => value + 1);
     setRouteMotion(
