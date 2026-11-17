@@ -181,6 +181,20 @@ export const assistantRepository = {
   deleteKey: () => invoke('assistant_delete_key'),
   test: () => invoke('assistant_test_connection'),
   readAttachment: (path: string) => invoke<Attachment>('assistant_attachment', { path }),
+  clipboardFiles: () => invoke<string[]>('assistant_clipboard_files'),
+  async readBrowserAttachment(file: File) {
+    if (file.size > 5 * 1024 * 1024) throw new Error('请选择 5 MB 以内的文件');
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(new Error('粘贴的文件读取失败'));
+      reader.readAsDataURL(file);
+    });
+    return invoke<Attachment>('assistant_attachment_bytes', {
+      name: file.name || '粘贴的图片.png',
+      data,
+    });
+  },
   cancel: (id: string) => invoke('assistant_cancel', { id }),
   async chat(
     request: {

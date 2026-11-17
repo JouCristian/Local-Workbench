@@ -299,6 +299,25 @@ pub fn assistant_attachment(path: String) -> Result<Attachment, String> {
         .and_then(|v| v.to_str())
         .ok_or("文件名无效")?
         .to_string();
+    attachment_from_bytes(name, bytes)
+}
+
+#[tauri::command]
+pub fn assistant_attachment_bytes(name: String, data: String) -> Result<Attachment, String> {
+    if data.len() > (5 * 1024 * 1024 + 2) / 3 * 4 {
+        return Err("请选择 5 MB 以内的文件".into());
+    }
+    let bytes = STANDARD.decode(data).map_err(|_| "粘贴的文件数据无效")?;
+    attachment_from_bytes(name, bytes)
+}
+
+fn attachment_from_bytes(name: String, bytes: Vec<u8>) -> Result<Attachment, String> {
+    if name.is_empty() || name.len() > 1024 || name.contains(['\0', '\r', '\n']) {
+        return Err("文件名无效".into());
+    }
+    if bytes.len() > 5 * 1024 * 1024 {
+        return Err("请选择 5 MB 以内的文件".into());
+    }
     let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
@@ -316,12 +335,17 @@ pub fn assistant_attachment(path: String) -> Result<Attachment, String> {
             format!("data:{};base64,{}", mime, STANDARD.encode(&bytes)),
         )
     } else {
-        let ext = path
+        let ext = std::path::Path::new(&name)
             .extension()
             .and_then(|v| v.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        if !["txt", "md", "csv", "json"].contains(&ext.as_str()) {
+        if ![
+            "txt", "md", "csv", "json", "log", "yaml", "yml", "toml", "ts", "tsx", "js", "jsx",
+            "py", "rs", "css", "html", "xml", "sql",
+        ]
+        .contains(&ext.as_str())
+        {
             return Err("暂支持 TXT、Markdown、CSV、JSON 和 PNG/JPEG/GIF/WebP 图片；PDF、Office 文档请先转换为文本或图片".into());
         }
         if bytes.len() > 100_000 {
@@ -340,6 +364,66 @@ pub fn assistant_attachment(path: String) -> Result<Attachment, String> {
         content,
         bytes: bytes.len(),
     })
+}
+
+/// Read file paths only in response to an explicit paste action. Never poll the clipboard.
+#[tauri::command]
+pub fn assistant_clipboard_files() -> Result<Vec<String>, String> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            System::DataExchange::{
+                CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+            },
+            UI::Shell::DragQueryFileW,
+        };
+        struct Clipboard;
+        impl Drop for Clipboard {
+            fn drop(&mut self) {
+                unsafe {
+                    CloseClipboard();
+                }
+            }
+        }
+        // CF_HDROP is the standard Windows Explorer file-copy format.
+        unsafe {
+            if IsClipboardFormatAvailable(15) == 0 {
+                return Ok(vec![]);
+            }
+            if OpenClipboard(std::ptr::null_mut()) == 0 {
+                return Err("剪贴板正忙，请稍后再次粘贴".into());
+            }
+            let _guard = Clipboard;
+            let handle = GetClipboardData(15);
+            if handle.is_null() {
+                return Err("无法读取剪贴板文件".into());
+            }
+            let count = DragQueryFileW(handle, u32::MAX, std::ptr::null_mut(), 0);
+            if count > 4 {
+                return Err("每条消息最多添加 4 个附件".into());
+            }
+            let mut paths = Vec::new();
+            for index in 0..count {
+                let length = DragQueryFileW(handle, index, std::ptr::null_mut(), 0);
+                if length == 0 || length > 32767 {
+                    return Err("剪贴板文件路径无效".into());
+                }
+                let mut buffer = vec![0u16; length as usize + 1];
+                let read = DragQueryFileW(handle, index, buffer.as_mut_ptr(), buffer.len() as u32);
+                if read != length {
+                    return Err("剪贴板文件路径已变化，请重新复制".into());
+                }
+                paths.push(
+                    String::from_utf16(&buffer[..length as usize]).map_err(|_| "文件路径无效")?,
+                );
+            }
+            Ok(paths)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(vec![])
+    }
 }
 
 #[derive(Deserialize)]

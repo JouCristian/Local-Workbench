@@ -88,6 +88,7 @@ export default function VoicePill({
         className="voice-pill"
         data-state={phase}
         aria-label={label}
+        aria-keyshortcuts={expanded ? 'Enter Escape' : 'Control+Shift+Space'}
         aria-pressed={recording}
         aria-busy={phase === 'starting' || phase === 'recognizing'}
         disabled={disabled || phase === 'starting' || phase === 'recognizing'}
@@ -95,8 +96,8 @@ export default function VoicePill({
           disabled
             ? '配置 API 后可使用语音输入'
             : expanded
-              ? '停止后转成文字，核对后再发送；Esc 取消'
-              : '录音将发送至 DeepSeek 转成文字，最多两分钟'
+              ? 'Enter 停止并识别 · Esc 取消；识别后核对文字，再手动发送'
+              : 'Ctrl+Shift+Space 开始录音；音频发送至 DeepSeek，最多两分钟'
         }
         onPointerDown={(e) => e.preventDefault()}
         onClick={recording ? onStop : onStart}

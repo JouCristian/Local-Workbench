@@ -1692,3 +1692,100 @@
     min-height: 48px;
   }
 }
+
+/* Local experience iteration: shared reading width and a reserved conversation rail. */
+.assistant-conversation {
+  --assistant-reading-width: min(1000px, calc(100vw - 280px));
+  position: relative;
+  padding-left: 52px;
+}
+.assistant-composer-area,
+.assistant-conversation .assistant-messages {
+  width: 100%;
+  max-width: var(--assistant-reading-width);
+  padding-inline: clamp(18px, 2vw, 32px);
+}
+.attachment-open {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-width: 0;
+  padding: 4px;
+  color: var(--text);
+  border: 0;
+  background: var(--clear);
+  border-radius: 4px;
+  text-align: left;
+}
+.attachment-open:hover {
+  background: color-mix(in srgb, var(--primary) 10%, var(--clear));
+}
+.assistant-message-files > .attachment-open {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  max-width: 240px;
+  font-size: 11px;
+}
+.modal:has(.attachment-preview) > .modal-surface {
+  width: min(960px, calc(100vw - 40px));
+}
+.attachment-preview {
+  min-height: 100px;
+  padding: 20px;
+  background: var(--canvas);
+  max-height: 72dvh;
+}
+.attachment-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 66dvh;
+  object-fit: contain;
+  margin: auto;
+}
+.attachment-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--text);
+}
+.attachment-preview-footer {
+  gap: 16px;
+  justify-content: space-between;
+}
+.attachment-preview-footer > span {
+  font-size: 11px;
+  color: var(--text-2);
+}
+.assistant-toolbar-actions .assistant-model {
+  min-width: 32px;
+}
+.dashboard-agenda-scroll .hour-timeline {
+  margin-top: var(--agenda-center-space, 24px);
+  margin-bottom: calc(var(--agenda-center-space, 24px) + 24px);
+}
+@media (max-width: 760px) {
+  .assistant-conversation {
+    padding-left: 30px;
+    --assistant-reading-width: 100%;
+  }
+  .assistant-composer-area,
+  .assistant-conversation .assistant-messages {
+    padding-inline: 10px;
+  }
+  .attachment-preview-footer {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 420px) {
+  .assistant-composer-toolbar {
+    flex-wrap: wrap;
+  }
+  .assistant-toolbar-actions {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}

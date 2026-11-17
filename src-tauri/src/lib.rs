@@ -303,6 +303,8 @@ pub fn run() {
             assistant::assistant_chat,
             assistant::assistant_cancel,
             assistant::assistant_attachment,
+            assistant::assistant_attachment_bytes,
+            assistant::assistant_clipboard_files,
             assistant::assistant_apply,
             assistant_operations::assistant_operations,
             assistant_operations::assistant_presentations,

@@ -56,6 +56,9 @@ import { formatDate, localDate } from '../../domain/dates';
 import VoicePill from '../../vendor/voice-pill/VoicePill';
 import { useVoiceInput } from './useVoiceInput';
 import { insertTranscript } from '../../domain/voice';
+import { useVoiceShortcuts } from './useVoiceShortcuts';
+import { AttachmentPreview } from './AttachmentPreview';
+import LineSidebar from '../../vendor/line-sidebar/LineSidebar';
 
 // The artwork stays outside thread transitions, inside its route's animation.
 // Parking the same portal between routes retains a single WebGL context.
@@ -301,6 +304,10 @@ export function useAssistantController(active: boolean) {
     [attachments, setAttachments] = useState<Attachment[]>([]),
     [model, setModel] = useState('deepseek-flash'),
     [readLocal, setReadLocal] = useState(true);
+  const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const pickingLock = useRef(false),
+    attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [settings, setSettings] = useState(false),
     [sidebar, setSidebar] = useState(true),
     [configured, setConfigured] = useState<boolean | null>(null);
@@ -314,7 +321,14 @@ export function useAssistantController(active: boolean) {
     loadId = useRef(0),
     generation = useRef(0);
   const voice = useVoiceInput({
-    enabled: active && !settings && !loading && !sending && !picking && configured === true,
+    enabled:
+      active &&
+      !settings &&
+      !previewAttachment &&
+      !loading &&
+      !sending &&
+      !picking &&
+      configured === true,
     contextKey: selected ?? 'new-conversation',
     onTranscript: (text, anchor) => setInput((current) => insertTranscript(current, anchor, text)),
   });
@@ -333,6 +347,9 @@ export function useAssistantController(active: boolean) {
       refreshConfig();
     }
   }, [active]);
+  useEffect(() => {
+    if (!active || settings) setPreviewAttachment(null);
+  }, [active, settings]);
   useEffect(
     () => () => {
       if (requestId.current) void api.cancel(requestId.current);
@@ -367,6 +384,7 @@ export function useAssistantController(active: boolean) {
         setStream('');
         setInput('');
         setAttachments([]);
+        setPreviewAttachment(null);
         if (window.innerWidth < 760) setSidebar(false);
       }
     } catch (e) {
@@ -405,6 +423,7 @@ export function useAssistantController(active: boolean) {
       setStream('');
       setInput('');
       setAttachments([]);
+      setPreviewAttachment(null);
       if (window.innerWidth < 760) setSidebar(false);
     } catch (e) {
       setError(errorMessage(e));
@@ -429,41 +448,90 @@ export function useAssistantController(active: boolean) {
     await api.setPinned(id, pinned);
     await refreshHistory();
   }
-  async function attach() {
-    if (picking || sending) return;
+  async function receiveAttachments(read: () => Promise<Attachment[]>) {
+    if (pickingLock.current || sendingLock.current || loading) return;
+    pickingLock.current = true;
+    const version = loadId.current;
     setPicking(true);
     setError('');
     try {
+      const next = await read();
+      if (version !== loadId.current || !next.length) return;
+      const combined = [...attachmentsRef.current, ...next];
+      if (combined.length > 4) throw new Error('每条消息最多添加 4 个附件');
+      if (combined.reduce((n, a) => n + a.bytes, 0) > 7 * 1024 * 1024)
+        throw new Error('每条消息的附件总计最多 7 MB');
+      attachmentsRef.current = combined;
+      setAttachments(combined);
+      if (next.some((a) => a.kind === 'image')) setModel('deepseek-flash');
+    } catch (e) {
+      if (version === loadId.current) setError(errorMessage(e));
+    } finally {
+      pickingLock.current = false;
+      setPicking(false);
+    }
+  }
+  async function attach() {
+    await receiveAttachments(async () => {
       const paths = await pickFile({
         title: '添加到 AI 对话',
         multiple: true,
         filters: [
           {
             name: '文本与图片',
-            extensions: ['txt', 'md', 'csv', 'json', 'png', 'jpg', 'jpeg', 'gif', 'webp'],
+            extensions: [
+              'txt',
+              'md',
+              'csv',
+              'json',
+              'log',
+              'yaml',
+              'yml',
+              'toml',
+              'ts',
+              'tsx',
+              'js',
+              'jsx',
+              'py',
+              'rs',
+              'css',
+              'html',
+              'xml',
+              'sql',
+              'png',
+              'jpg',
+              'jpeg',
+              'gif',
+              'webp',
+            ],
           },
         ],
       });
-      if (!paths) return;
+      if (!paths) return [];
       const list = Array.isArray(paths) ? paths : [paths];
-      if (attachments.length + list.length > 4) throw new Error('每条消息最多添加 4 个附件');
+      if (attachmentsRef.current.length + list.length > 4)
+        throw new Error('每条消息最多添加 4 个附件');
       const next: Attachment[] = [];
       for (const path of list) next.push(await api.readAttachment(path));
-      if ([...attachments, ...next].reduce((n, a) => n + a.bytes, 0) > 7 * 1024 * 1024)
-        throw new Error('每条消息的附件总计最多 7 MB');
-      setAttachments((old) => [...old, ...next]);
-      if (next.some((a) => a.kind === 'image')) setModel('deepseek-flash');
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setPicking(false);
-    }
+      return next;
+    });
+  }
+  async function pasteAttachments(files: File[] = []) {
+    await receiveAttachments(async () => {
+      const paths = files.length ? [] : await api.clipboardFiles();
+      if (attachmentsRef.current.length + (files.length || paths.length) > 4)
+        throw new Error('每条消息最多添加 4 个附件');
+      const next: Attachment[] = [];
+      for (const file of files) next.push(await api.readBrowserAttachment(file));
+      for (const path of paths) next.push(await api.readAttachment(path));
+      return next;
+    });
   }
   async function send(
     retry = false,
     options?: { text?: string; event?: AgentEvent; draftId?: string; operationId?: string },
   ) {
-    if (sendingLock.current || loading || picking) return;
+    if (sendingLock.current || loading || pickingLock.current) return;
     if (!configured) {
       if (options?.event || options?.operationId) return;
       setSettings(true);
@@ -691,6 +759,10 @@ export function useAssistantController(active: boolean) {
     attachments.some((a) => a.kind === 'image') ||
     messages.slice(-24).some((m) => m.attachments.some((a) => a.kind === 'image'));
   return {
+    active,
+    previewAttachment,
+    setPreviewAttachment,
+    pasteAttachments,
     voice,
     artwork,
     responsePhase,
@@ -915,6 +987,12 @@ function AssistantConversation({
   controller: ReturnType<typeof useAssistantController>;
 }) {
   const composer = useRef<HTMLTextAreaElement>(null);
+  const pasteFallback = useRef<number | undefined>(undefined);
+  const currentController = useRef(controller);
+  currentController.current = controller;
+  const conversation = useRef<HTMLDivElement>(null);
+  const [activeMessage, setActiveMessage] = useState<string | null>(null);
+  const navigationAnimation = useRef<ReturnType<typeof animate> | null>(null);
   const {
     artwork,
     messages,
@@ -939,11 +1017,66 @@ function AssistantConversation({
     hasImages,
   } = controller;
   const { voice } = controller;
+  const reduced = useMotionPreference();
+  useVoiceShortcuts({
+    enabled:
+      controller.active &&
+      !controller.settings &&
+      !controller.previewAttachment &&
+      !sending &&
+      !loading &&
+      !picking &&
+      configured === true,
+    voice,
+    input,
+    composer,
+  });
+  useEffect(() => () => navigationAnimation.current?.stop(), []);
+  useEffect(() => () => clearTimeout(pasteFallback.current), []);
+  const navigateMessage = (id: string) => {
+    const scroll = conversation.current?.querySelector<HTMLElement>(
+      '.assistant-thread-switch > [data-present="true"] .assistant-chat-scroll',
+    );
+    const target = scroll?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!scroll || !target) return;
+    navigationAnimation.current?.stop();
+    scroll.dispatchEvent(new Event('assistant-navigate'));
+    const top =
+      scroll.scrollTop +
+      target.getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top -
+      16;
+    navigationAnimation.current = animate(
+      scroll.scrollTop,
+      Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight)),
+      {
+        duration: reduced ? 0 : 0.54,
+        ease: appleEase,
+        onUpdate: (value) => {
+          scroll.scrollTop = value;
+        },
+      },
+    );
+    setActiveMessage(id);
+  };
   return (
     <div
+      ref={conversation}
       className={`assistant-conversation ${messages.length ? 'has-messages' : ''} ${sending ? 'is-busy' : ''}`}
+      onWheel={() => navigationAnimation.current?.stop()}
+      onPointerDown={() => navigationAnimation.current?.stop()}
     >
       <div className="assistant-middle">
+        <LineSidebar
+          items={messages
+            .filter((m) => m.role === 'user')
+            .map((m) => ({
+              id: m.id,
+              label: m.text.trim() || m.attachments.map((a) => a.name).join('、') || '附件消息',
+            }))}
+          activeId={activeMessage}
+          onItemClick={navigateMessage}
+        />
         <div className="assistant-hero">
           <div className="assistant-orb-anchor" aria-hidden="true" />
         </div>
@@ -953,7 +1086,7 @@ function AssistantConversation({
           axis="y"
           className="assistant-thread-switch"
         >
-          <AssistantMessages controller={controller} />
+          <AssistantMessages controller={controller} onActiveMessage={setActiveMessage} />
         </ViewSwitch>
       </div>
       <div className="assistant-composer-area">
@@ -1001,8 +1134,15 @@ function AssistantConversation({
             <div className="assistant-attachments">
               {attachments.map((a) => (
                 <div key={a.id}>
-                  {a.kind === 'image' ? <img src={a.content} alt="" /> : <Paperclip size={14} />}
-                  <span title={a.name}>{a.name}</span>
+                  <button
+                    type="button"
+                    className="attachment-open"
+                    aria-label={`预览附件 ${a.name}`}
+                    onClick={() => controller.setPreviewAttachment(a)}
+                  >
+                    {a.kind === 'image' ? <img src={a.content} alt="" /> : <Paperclip size={14} />}
+                    <span title={a.name}>{a.name}</span>
+                  </button>
                   <button
                     type="button"
                     className="icon-button"
@@ -1028,7 +1168,43 @@ function AssistantConversation({
             onFocus={() => controller.setComposerFocused(true)}
             onBlur={() => controller.setComposerFocused(false)}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              clearTimeout(pasteFallback.current);
+              const files = Array.from(e.clipboardData.files);
+              if (files.length) {
+                e.preventDefault();
+                void controller.pasteAttachments(files);
+              } else if (
+                !e.clipboardData.getData('text/plain') &&
+                !e.clipboardData.getData('text/html')
+              ) {
+                void controller.pasteAttachments();
+              }
+            }}
             onKeyDown={(e) => {
+              if (
+                (e.ctrlKey || e.metaKey) &&
+                !e.altKey &&
+                e.key.toLowerCase() === 'v' &&
+                !e.nativeEvent.isComposing
+              ) {
+                // Some WebView builds emit no paste event for Explorer's CF_HDROP.
+                // Give normal text/image paste priority; probe only if no event arrives.
+                clearTimeout(pasteFallback.current);
+                const selected = controller.selected;
+                pasteFallback.current = window.setTimeout(() => {
+                  const latest = currentController.current;
+                  if (
+                    latest.active &&
+                    !latest.settings &&
+                    !latest.loading &&
+                    latest.selected === selected &&
+                    composer.current?.closest<HTMLElement>('[data-present]')?.dataset.present ===
+                      'true'
+                  )
+                    void latest.pasteAttachments();
+                }, 40);
+              }
               if (!e.ctrlKey && !e.metaKey && !e.altKey)
                 artwork.node
                   .querySelector('.strands-container')
@@ -1131,14 +1307,25 @@ function AssistantConversation({
         </form>
         <ContextCaption readLocal={readLocal} />
       </div>
+      <AnimatePresence>
+        {controller.previewAttachment && (
+          <AttachmentPreview
+            key={controller.previewAttachment.id}
+            attachment={controller.previewAttachment}
+            close={() => controller.setPreviewAttachment(null)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
 function AssistantMessages({
   controller,
+  onActiveMessage,
 }: {
   controller: ReturnType<typeof useAssistantController>;
+  onActiveMessage: (id: string) => void;
 }) {
   const {
     selected,
@@ -1152,7 +1339,17 @@ function AssistantMessages({
   } = controller;
   const reduced = useMotionPreference(),
     scroll = useRef<HTMLDivElement>(null),
-    nearBottom = useRef(true);
+    nearBottom = useRef(true),
+    navigationUntil = useRef(0);
+  const updateActive = useCallback(() => {
+    const el = scroll.current;
+    if (!el || el.closest<HTMLElement>('[data-present]')?.dataset.present !== 'true') return;
+    const boundary = el.getBoundingClientRect().top + 48;
+    const users = Array.from(el.querySelectorAll<HTMLElement>('.assistant-message-user'));
+    const current =
+      users.filter((node) => node.getBoundingClientRect().top <= boundary).at(-1) ?? users[0];
+    if (current?.dataset.messageId) onActiveMessage(current.dataset.messageId);
+  }, [onActiveMessage]);
   useLayoutEffect(() => {
     nearBottom.current = true;
   }, [selected, sending]);
@@ -1171,13 +1368,22 @@ function AssistantMessages({
   useLayoutEffect(() => {
     const el = scroll.current;
     if (!el) return;
+    const navigating = () => {
+      nearBottom.current = false;
+      navigationUntil.current = performance.now() + 600;
+    };
+    el.addEventListener('assistant-navigate', navigating);
     const observer = new ResizeObserver(() => {
       if (nearBottom.current) el.scrollTop = el.scrollHeight;
+      updateActive();
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener('assistant-navigate', navigating);
+    };
+  }, [updateActive]);
   const displayedMessages = pendingMessage
     ? [...messages, { ...pendingMessage, text: stream }]
     : messages;
@@ -1187,7 +1393,9 @@ function AssistantMessages({
       ref={scroll}
       onScroll={() => {
         const el = scroll.current;
-        if (el) nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        if (el && performance.now() >= navigationUntil.current)
+          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        updateActive();
       }}
     >
       {
@@ -1277,14 +1485,20 @@ function AssistantMessages({
               {m.attachments.length > 0 && (
                 <div className="assistant-message-files">
                   {m.attachments.map((a) => (
-                    <div key={a.id}>
+                    <button
+                      type="button"
+                      key={a.id}
+                      className="attachment-open"
+                      aria-label={`预览附件 ${a.name}`}
+                      onClick={() => controller.setPreviewAttachment(a)}
+                    >
                       {a.kind === 'image' ? (
                         <img src={a.content} alt={a.name} />
                       ) : (
                         <Paperclip size={14} />
                       )}
                       <span>{a.name}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}

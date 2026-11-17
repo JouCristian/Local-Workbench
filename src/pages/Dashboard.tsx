@@ -3,7 +3,7 @@ import { defaultLayout } from '../domain/preferences';
 import { activeData } from '../domain/records';
 import { useContentEntrance } from '../components/motion';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Plus, ArrowUpRight, CalendarDays, RotateCcw } from 'lucide-react';
 import { useStore } from '../state';
 import { addDays } from '../domain/dates';
@@ -24,12 +24,14 @@ import type { EditorSpec } from '../components/Editor';
 
 export function Dashboard({
   today,
+  visitKey,
   edit,
   onDateSelect,
   onProjectSelect,
   onCalendar,
 }: {
   today: string;
+  visitKey: number;
   edit: (spec: EditorSpec) => void;
   onDateSelect: (date: string) => void;
   onProjectSelect: (id: string) => void;
@@ -67,13 +69,52 @@ export function Dashboard({
   }, [active.length]);
   const events = data.events.filter((event) => event.date === today);
   const agendaScroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = agendaScroll.current;
     if (!el) return;
-    // Start near the present hour; all 24 hours remain reachable in the same scroll area.
-    const axis = el.querySelector<HTMLElement>('.hour-timeline');
-    if (axis) el.scrollTop = Math.max(0, axis.offsetTop - el.offsetTop + (now.getHours() - 1) * 56);
-  }, [today]);
+    // Center once per visit, after the dashboard has fitted its available height.
+    // A clock tick, completion or manual layout/scroll must never pull the user back.
+    let entering = true;
+    let frame = 0;
+    const measure = () => {
+      el.style.setProperty('--agenda-center-space', `${el.clientHeight / 2}px`);
+      if (!entering) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const line = el.querySelector<HTMLElement>('.now-line');
+        if (!line || !entering) return;
+        const viewport = el.getBoundingClientRect();
+        const marker = (line.querySelector('i') ?? line).getBoundingClientRect();
+        // Route entry scales the whole page; scrollTop uses untransformed pixels.
+        const scale = viewport.height / el.offsetHeight || 1;
+        el.scrollTop +=
+          (marker.top + marker.height / 2 - viewport.top) / scale -
+          el.clientTop -
+          el.clientHeight / 2;
+      });
+    };
+    const release = () => {
+      entering = false;
+      cancelAnimationFrame(frame);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    const timer = window.setTimeout(release, 800);
+    el.addEventListener('wheel', release, { passive: true });
+    el.addEventListener('pointerdown', release);
+    el.addEventListener('touchstart', release, { passive: true });
+    el.addEventListener('keydown', release);
+    return () => {
+      release();
+      clearTimeout(timer);
+      observer.disconnect();
+      el.removeEventListener('wheel', release);
+      el.removeEventListener('pointerdown', release);
+      el.removeEventListener('touchstart', release);
+      el.removeEventListener('keydown', release);
+    };
+  }, [today, visitKey]);
   return (
     <div className="dashboard-page">
       <motion.div variants={entrance} className="dashboard-status">

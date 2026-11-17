@@ -53,6 +53,7 @@ export default function App() {
   const sidebar = useRef<HTMLElement>(null),
     sidebarToggle = useRef<HTMLButtonElement>(null);
   const [today, setToday] = useState(localDate());
+  const [dashboardVisit, setDashboardVisit] = useState(0);
   const [selectedProject, setSelectedProject] = useState('independent');
   const [scheduleDate, setScheduleDate] = useState(localDate());
   const [calendarDate, setCalendarDate] = useState(localDate());
@@ -60,6 +61,8 @@ export default function App() {
   const navigationPage = page === 'calendar' ? 'dashboard' : page;
   const [routeMotion, setRouteMotion] = useState<MotionIntent>({ axis: 'y', direction: 1 });
   const navigate = (destination: string, intent?: MotionIntent) => {
+    if (destination === 'dashboard' && page !== 'dashboard')
+      setDashboardVisit((value) => value + 1);
     setRouteMotion(
       intent ??
         (page === 'calendar' && destination === 'dashboard'
@@ -352,6 +355,7 @@ export default function App() {
                         {page === 'dashboard' && (
                           <Dashboard
                             today={today}
+                            visitKey={dashboardVisit}
                             edit={setEditor}
                             onCalendar={() => openCalendar(today)}
                             onDateSelect={(date) => {

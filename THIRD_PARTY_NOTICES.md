@@ -16,11 +16,11 @@ and [remark-gfm](https://github.com/remarkjs/remark-gfm), both MIT licensed.
 Their dependency license notices remain in the npm packages. Markdown content is
 rendered locally; no remote renderer, fonts or CDN is required.
 
-## React Bits — Strands, Lattice Loader, Thought Line and Voice Pill
+## React Bits — Strands, Lattice Loader, Thought Line, Voice Pill and Line Sidebar
 
 Copyright © 2026 David Haz.
 
-`src/vendor/strands/`, `src/vendor/lattice-loader/`, `src/vendor/thought-line/` and `src/vendor/voice-pill/` originate from
+`src/vendor/strands/`, `src/vendor/lattice-loader/`, `src/vendor/thought-line/`, `src/vendor/voice-pill/` and `src/vendor/line-sidebar/` originate from
 [React Bits](https://github.com/DavidHDev/react-bits), used as part of this application.
 They are licensed under **MIT + Commons Clause**, rather than this project's MIT
 license. The complete license is preserved in
