@@ -20,7 +20,10 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
   const [moving, setMoving] = useState(false);
   const rail = useRef<HTMLDivElement>(null);
   const cached = useRef(new Map<PairPage, ReactNode>());
-  const run = useRef<{ animation: Animation; destination: number } | null>(null);
+  const run = useRef<{
+    scenes: { el: HTMLElement; animation: Animation }[];
+    destination: number;
+  } | null>(null);
   const settling = useRef(false);
   const paused = useRef(false);
 
@@ -28,47 +31,62 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     cached.current.set(page, children);
   }, [page, children]);
   useLayoutEffect(() => {
-    const el = rail.current!;
-    if (settling.current) {
-      // Slots have been rebased by this commit. Cancel the held endpoint before
-      // paint, with both scenes at exactly the same screen coordinates.
-      run.current?.animation.cancel();
+    const container = rail.current!;
+    const release = () => {
+      run.current?.scenes.forEach(({ el, animation }) => {
+        animation.cancel();
+        el.style.transform = 'none';
+      });
       run.current = null;
+    };
+    if (settling.current) {
+      // Rebase both scenes before paint, then release their held endpoints.
+      release();
       settling.current = false;
-      el.style.transform = 'none';
     }
     if (reduced) {
-      run.current?.animation.cancel();
-      run.current = null;
-      el.style.transform = 'none';
+      release();
       setOrigin(selected);
       setMoving(false);
       return;
     }
     if (!run.current && selected === origin) return;
-    // Read the one shared rail's live position before cancelling its animation.
-    // A reversal starts here, never at a fresh page's entry position.
-    const transform = getComputedStyle(el).transform;
-    const height = el.clientHeight;
+    // Settings is the foreground plane. Its live position defines the single
+    // progress used for both planes, including interrupted reversals.
+    const height = container.clientHeight;
     if (!height) return;
-    const y = new DOMMatrixReadOnly(transform).m42;
+    const scenes = Array.from(container.children) as HTMLElement[];
+    const positions = scenes.map((el) => ({ el, transform: getComputedStyle(el).transform }));
+    const foreground = positions.find(({ el }) => el.dataset.pushPage === 'settings')!;
+    const y = new DOMMatrixReadOnly(foreground.transform).m42;
     const target = -(selected - origin) * height;
     const distance = Math.min(1, Math.abs(target - y) / height);
-    el.style.transform = transform;
-    run.current?.animation.cancel();
-    const animation = el.animate(
-      [{ transform }, { transform: `translateY(${-(selected - origin) * 100}%)` }],
-      { duration: Math.max(120, 620 * distance), easing: appleEaseCss, fill: 'forwards' },
-    );
-    const current = { animation, destination: selected };
+    positions.forEach(({ el, transform }) => (el.style.transform = transform));
+    run.current?.scenes.forEach(({ animation }) => animation.cancel());
+    const animated = positions.map(({ el, transform }) => ({
+      el,
+      animation: el.animate(
+        [
+          { transform },
+          {
+            transform: `translateY(${-(selected - origin) * (el.dataset.pushPage === 'dashboard' ? 15 : 100)}%)`,
+          },
+        ],
+        { duration: Math.max(120, 620 * distance), easing: appleEaseCss, fill: 'forwards' },
+      ),
+    }));
+    // One timeline, duration and easing keep the two compositor animations in
+    // lockstep without a per-frame React update or animated inherited variable.
+    const startTime = document.timeline.currentTime;
+    if (typeof startTime === 'number')
+      animated.forEach(({ animation }) => (animation.startTime = startTime));
+    const current = { scenes: animated, destination: selected };
     run.current = current;
     setMoving(true);
-    animation.onfinish = () => {
+    animated.find(({ el }) => el.dataset.pushPage === 'settings')!.animation.onfinish = () => {
       if (run.current !== current) return;
       if (current.destination === origin) {
-        el.style.transform = 'none';
-        animation.cancel();
-        run.current = null;
+        release();
       } else {
         settling.current = true;
         setOrigin(current.destination);
@@ -83,20 +101,25 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     if (!route) return;
     const update = () => {
       if (route.getAttribute('data-present') === 'false') {
-        if (run.current?.animation.playState === 'running') {
-          run.current.animation.pause();
+        if (run.current?.scenes.some(({ animation }) => animation.playState === 'running')) {
+          run.current.scenes.forEach(({ animation }) => animation.pause());
           paused.current = true;
         }
       } else if (paused.current) {
         paused.current = false;
-        if (run.current?.animation.playState === 'paused') run.current.animation.play();
+        const animations = run.current?.scenes.map(({ animation }) => animation) ?? [];
+        animations.forEach((animation) => animation.play());
+        const time = document.timeline.currentTime;
+        const elapsed = animations[0]?.currentTime;
+        if (typeof time === 'number' && typeof elapsed === 'number')
+          animations.forEach((animation) => (animation.startTime = time - elapsed));
       }
     };
     const observer = new MutationObserver(update);
     observer.observe(route, { attributes: true, attributeFilter: ['data-present'] });
     return () => {
       observer.disconnect();
-      run.current?.animation.cancel();
+      run.current?.scenes.forEach(({ animation }) => animation.cancel());
     };
   }, []);
 
@@ -113,7 +136,10 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
               data-present={key === page}
               aria-hidden={key !== page || undefined}
               inert={key !== page}
-              style={{ top: `${(slot - origin) * 100}%` }}
+              style={{
+                top: `${slot === 0 ? -origin * 15 : (1 - origin) * 100}%`,
+                zIndex: slot + 1,
+              }}
             >
               {content}
             </div>

@@ -40,10 +40,20 @@ export async function auditPushTrial(page, { out }) {
         const read = () => {
           const scenes = [...rail.children];
           const boxes = scenes.map((el) => el.getBoundingClientRect());
+          const viewportTop = viewport.getBoundingClientRect().top;
+          const settings = scenes.findIndex((el) => el.dataset.pushPage === 'settings');
+          const dashboard = scenes.findIndex((el) => el.dataset.pushPage === 'dashboard');
+          const progress =
+            settings < 0 ? 0 : 1 - (boxes[settings].top - viewportTop) / viewport.clientHeight;
           return {
-            y: new DOMMatrixReadOnly(getComputedStyle(rail).transform).m42,
+            y: -progress * viewport.clientHeight,
             h: viewport.clientHeight,
-            gap: boxes.length === 2 ? boxes[1].top - boxes[0].bottom : null,
+            parallaxError:
+              dashboard < 0
+                ? null
+                : boxes[dashboard].top - viewportTop + progress * viewport.clientHeight * 0.15,
+            gap: boxes.length === 2 ? boxes[settings].top - boxes[dashboard].bottom : null,
+            foreground: settings < 0 ? null : getComputedStyle(scenes[settings]).zIndex,
             styles: scenes.map((el) => {
               const s = getComputedStyle(el);
               return {
@@ -81,12 +91,15 @@ export async function auditPushTrial(page, { out }) {
           frames,
           retargets,
           rest: getComputedStyle(rail).transform,
+          sceneRest: [...rail.children].every((el) => getComputedStyle(el).transform === 'none'),
           moving: viewport.dataset.moving,
         };
       }, sequence);
       for (const frame of trace.frames) {
-        if (frame.gap !== null)
-          assert(Math.abs(frame.gap) < 0.1, 'Push scenes separated or overlapped');
+        if (frame.gap !== null) assert(frame.gap < 0.1, 'Cover navigation exposed a gap');
+        if (frame.parallaxError !== null)
+          assert(Math.abs(frame.parallaxError) < 0.2, 'Background lost the shared 15% progress');
+        assert.equal(frame.foreground, '2', 'Foreground layer order changed');
         assert(
           frame.styles.every(
             (s) => s.scale === 1 && s.opacity === '1' && !s.background.endsWith(', 0)'),
@@ -107,6 +120,7 @@ export async function auditPushTrial(page, { out }) {
         `Retarget position jumped: ${JSON.stringify(trace.retargets)}`,
       );
       assert.equal(trace.rest, 'none', 'Resting content retained a transform');
+      assert(trace.sceneRest, 'Resting scene retained a transform');
       assert.equal(trace.moving, 'false');
       assert(
         trace.frames.some((f) => f.y < -1),
@@ -168,6 +182,6 @@ export async function auditPushTrial(page, { out }) {
     themes: 2,
     sequences: records.length,
     checks:
-      'adjacent opaque scenes, retarget continuity, rest, reading position, third-route interruption, reduced motion',
+      'opaque cover, synchronized 15% parallax, fixed layers, retarget continuity, rest, reading position, third-route interruption, reduced motion',
   };
 }
