@@ -58,7 +58,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     run.current?.animation.cancel();
     const animation = el.animate(
       [{ transform }, { transform: `translateY(${-(selected - origin) * 100}%)` }],
-      { duration: Math.max(120, 420 * distance), easing: appleEaseCss, fill: 'forwards' },
+      { duration: Math.max(120, 620 * distance), easing: appleEaseCss, fill: 'forwards' },
     );
     const current = { animation, destination: selected };
     run.current = current;

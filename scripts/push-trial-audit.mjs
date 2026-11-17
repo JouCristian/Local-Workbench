@@ -13,22 +13,22 @@ export async function auditPushTrial(page, { out }) {
     await settle();
     for (const sequence of [
       [
-        ['设置', 550],
-        ['总览', 550],
+        ['设置', 750],
+        ['总览', 750],
       ],
       [
         ['设置', 40],
-        ['总览', 550],
+        ['总览', 750],
       ],
       [
         ['设置', 100],
         ['总览', 100],
         ['设置', 100],
-        ['总览', 550],
+        ['总览', 750],
       ],
       [
         ['设置', 180],
-        ['总览', 550],
+        ['总览', 750],
       ],
     ]) {
       const trace = await page.evaluate(async (sequence) => {
