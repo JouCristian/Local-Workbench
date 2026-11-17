@@ -968,6 +968,7 @@ export function Assistant({
           )}
         </header>
         <ViewSwitch
+          layout="viewport"
           viewKey={settings ? 'assistant-api' : 'assistant-chat'}
           order={settings ? 1 : 0}
           axis="x"
@@ -1087,6 +1088,7 @@ function AssistantConversation({
           <div className="assistant-orb-anchor" aria-hidden="true" />
         </div>
         <ViewSwitch
+          layout="viewport"
           viewKey={`assistant-thread:${controller.viewSession}`}
           direction={controller.viewDirection}
           axis="y"

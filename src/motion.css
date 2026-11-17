@@ -286,3 +286,9 @@ textarea,
   min-width: 0;
   display: flow-root;
 }
+/* Fixed workspaces size through CSS only; section switches keep natural heights. */
+.view-switch[data-layout='viewport'],
+.view-switch[data-layout='viewport'] > .view-switch-pane {
+  height: 100%;
+  min-height: 0;
+}

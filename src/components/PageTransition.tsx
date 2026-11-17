@@ -30,7 +30,7 @@ function Pane({
   viewKey: string;
   page?: string;
   children: ReactNode;
-  measure: (height: number) => void;
+  measure?: (height: number) => void;
   present: boolean;
   finish: (sequence: number) => void;
 }) {
@@ -43,7 +43,7 @@ function Pane({
     return () => clearTimeout(timer);
   }, [present, reduced, finish, run.sequence]);
   useLayoutEffect(() => {
-    if (!present || !ref.current) return;
+    if (!measure || !present || !ref.current) return;
     const el = ref.current,
       update = () => measure(el.offsetHeight);
     update();
@@ -119,6 +119,7 @@ export function ViewSwitch({
   page,
   children,
   className = '',
+  layout = 'content',
 }: {
   viewKey: string;
   order?: number;
@@ -128,6 +129,8 @@ export function ViewSwitch({
   page?: string;
   children: ReactNode;
   className?: string;
+  /** The workspace owns viewport height; content sections animate measured height. */
+  layout?: 'viewport' | 'content';
 }) {
   const reduced = useMotionPreference(),
     container = useRef<HTMLDivElement>(null),
@@ -176,6 +179,24 @@ export function ViewSwitch({
   const retained = finished !== previous.current.sequence ? outgoing.current : null;
   const [height, setHeight] = useState<number | null>(null),
     measure = useCallback((next: number) => setHeight((old) => (old === next ? old : next)), []);
+  const frameProps = {
+    ref: container,
+    className: `view-switch ${className}`,
+    'data-switch': page ? 'route' : 'section',
+    'data-layout': layout,
+  };
+  const panes = [...(retained ? [retained] : []), current.current].map((view) => (
+    <Pane
+      key={view.key}
+      viewKey={view.key}
+      page={view.page}
+      measure={layout === 'content' ? measure : undefined}
+      present={view.key === viewKey}
+      finish={finish}
+    >
+      {view.children}
+    </Pane>
+  ));
   return (
     <TransitionContext.Provider
       value={{
@@ -186,27 +207,18 @@ export function ViewSwitch({
         enterOpacity: previous.current.enterOpacity,
       }}
     >
-      <motion.div
-        ref={container}
-        className={`view-switch ${className}`}
-        data-switch={page ? 'route' : 'section'}
-        initial={false}
-        animate={{ height: height ?? 'auto' }}
-        transition={{ duration: reduced ? 0 : 0.54, ease: appleEase }}
-      >
-        {[...(retained ? [retained] : []), current.current].map((view) => (
-          <Pane
-            key={view.key}
-            viewKey={view.key}
-            page={view.page}
-            measure={measure}
-            present={view.key === viewKey}
-            finish={finish}
-          >
-            {view.children}
-          </Pane>
-        ))}
-      </motion.div>
+      {layout === 'viewport' ? (
+        <div {...frameProps}>{panes}</div>
+      ) : (
+        <motion.div
+          {...frameProps}
+          initial={false}
+          animate={{ height: height ?? 'auto' }}
+          transition={{ duration: reduced ? 0 : 0.54, ease: appleEase }}
+        >
+          {panes}
+        </motion.div>
+      )}
     </TransitionContext.Provider>
   );
 }

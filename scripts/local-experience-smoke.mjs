@@ -241,6 +241,13 @@ try {
     const root = document.createElement('div');
     root.id = 'root';
     document.body.append(root);
+    t.measuredSwitchLayouts = [];
+    const observe = ResizeObserver.prototype.observe;
+    ResizeObserver.prototype.observe = function (target, options) {
+      if (target.matches('.view-switch-pane'))
+        t.measuredSwitchLayouts.push(target.parentElement.dataset.layout);
+      return observe.call(this, target, options);
+    };
     createRoot(root).render(React.createElement(Provider, null, React.createElement(App)));
   });
   const app = page.locator('#root');
@@ -610,6 +617,22 @@ try {
     'Rapid navigation duplicated assistant',
   );
   assert.match(await input().inputValue(), /语音回填/);
+  const fixedFrames = await app
+    .locator('.view-switch[data-layout="viewport"]')
+    .evaluateAll((frames) =>
+      frames.map((el) => ({ height: el.clientHeight, inlineHeight: el.style.height })),
+    );
+  assert.equal(fixedFrames.length, 3, 'Expected route, assistant and thread fixed workspaces');
+  assert(
+    fixedFrames.every((frame) => frame.height > 0 && !frame.inlineHeight),
+    'Fixed workspace height was animated or collapsed',
+  );
+  const measuredLayouts = await page.evaluate(() => window.__experience.measuredSwitchLayouts);
+  assert(!measuredLayouts.includes('viewport'), 'Fixed workspace still observes pane height');
+  assert(measuredLayouts.includes('content'), 'Natural content height measurement was lost');
+  results.push(
+    'CSS owns fixed workspace heights; natural content sections retain height measurement',
+  );
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await page.screenshot({ path: `${out}/assistant-dark.png` });

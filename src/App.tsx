@@ -334,6 +334,7 @@ export default function App() {
                   </div>
                 ) : (
                   <ViewSwitch
+                    layout="viewport"
                     className="route-switch"
                     viewKey={
                       page === 'calendar'
