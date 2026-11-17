@@ -3,6 +3,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
+import { auditRouteTransitions } from './route-transition-audit.mjs';
 const out = 'artifacts/local-experience';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -666,6 +667,14 @@ try {
   results.push(
     'Proportional sidebar resizing, interrupted route navigation, dark theme and 320–1500px layouts',
   );
+  if (process.env.WORKBENCH_ROUTE_AUDIT === '1') {
+    await page.setViewportSize({ width: 1500, height: 1020 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await auditRouteTransitions(page, { out: `${out}/transitions` });
+    results.push(
+      'All five routes in light/dark: native transforms, fixed scale, single fade and stable end state',
+    );
+  }
   assert.deepEqual(
     await page.locator('.error-banner').allTextContents(),
     [],
