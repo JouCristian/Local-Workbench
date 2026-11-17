@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { appleEase, useMotionPreference } from './motion';
+import { routeTransitionFor, type RouteTransitionPreset } from '../presentation/routeTransitions';
 
 type TransitionRun = {
   direction: number;
@@ -17,7 +18,7 @@ type TransitionRun = {
   axis: 'x' | 'y' | 'z';
   origin?: string;
   enterOpacity?: number;
-  shortRoute?: boolean;
+  preset?: RouteTransitionPreset;
 };
 const TransitionContext = createContext<TransitionRun>({ direction: 1, sequence: 0, axis: 'x' });
 function Pane({
@@ -38,17 +39,17 @@ function Pane({
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
   const ordinaryPage = !!page && run.axis !== 'z';
-  const shortRoute = !!page && !!run.shortRoute;
+  const preset = ordinaryPage ? run.preset : undefined;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (present) return;
-    if (shortRoute) {
+    if (preset) {
       if (reduced) finish(run.sequence);
       return;
     }
     const timer = setTimeout(() => finish(run.sequence), reduced ? 0 : 560);
     return () => clearTimeout(timer);
-  }, [present, reduced, finish, run.sequence, shortRoute]);
+  }, [present, reduced, finish, run.sequence, preset]);
   useLayoutEffect(() => {
     if (!measure || !present || !ref.current) return;
     const el = ref.current,
@@ -76,20 +77,27 @@ function Pane({
       inert={!present}
       aria-hidden={!present || undefined}
       onAnimationComplete={() => {
-        // Only the Schedule/Assistant timing trial uses actual exit completion.
+        // Pair-specific timing trials use actual exit completion.
         // A cancelled exit must not remove a page reused by rapid navigation.
-        if (shortRoute && !present && ref.current && getComputedStyle(ref.current).opacity === '0')
+        if (preset && !present && ref.current && getComputedStyle(ref.current).opacity === '0')
           finish(run.sequence);
       }}
       initial={
         reduced || run.sequence === 0
           ? false
           : {
-              x: run.axis === 'x' ? run.direction * 150 : 0,
-              y: run.axis === 'y' ? run.direction * 90 : 0,
+              x: run.axis === 'x' ? run.direction * (preset?.enterOffsetPx ?? 150) : 0,
+              y: run.axis === 'y' ? run.direction * (preset?.enterOffsetPx ?? 90) : 0,
               // Trial: ordinary full-page entries move/fade at 1:1. Existing
               // exit, section transitions and calendar depth zoom stay intact.
-              scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : page ? 1 : 1.008,
+              scale:
+                run.axis === 'z'
+                  ? run.direction > 0
+                    ? 0.88
+                    : 1.1
+                  : page
+                    ? (preset?.enterScale ?? 1)
+                    : 1.008,
               clipPath:
                 run.axis === 'z'
                   ? 'inset(4% 4% 4% 4% round 10px)'
@@ -107,12 +115,16 @@ function Pane({
               scale: 1,
               opacity: 1,
               clipPath: ordinaryPage ? 'none' : 'inset(0% 0% 0% 0% round 0px)',
-              transition: { duration: reduced ? 0 : shortRoute ? 0.32 : 0.76, ease: appleEase },
+              transition: {
+                duration: reduced ? 0 : (preset?.enterMs ?? 760) / 1000,
+                ease: preset?.ease ?? appleEase,
+              },
             }
           : {
-              x: run.axis === 'x' ? -run.direction * 90 : 0,
-              y: run.axis === 'y' ? -run.direction * 60 : 0,
-              scale: run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : 0.985,
+              x: run.axis === 'x' ? -run.direction * (preset?.exitOffsetPx ?? 90) : 0,
+              y: run.axis === 'y' ? -run.direction * (preset?.exitOffsetPx ?? 60) : 0,
+              scale:
+                run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : (preset?.exitScale ?? 0.985),
               clipPath:
                 run.axis === 'z'
                   ? 'inset(3% 3% 3% 3% round 10px)'
@@ -120,7 +132,10 @@ function Pane({
                     ? 'none'
                     : 'inset(0% 0% 0% 0% round 0px)',
               opacity: 0,
-              transition: { duration: reduced ? 0 : shortRoute ? 0.18 : 0.54, ease: appleEase },
+              transition: {
+                duration: reduced ? 0 : (preset?.exitMs ?? 540) / 1000,
+                ease: preset?.ease ?? appleEase,
+              },
             }
       }
       style={{
@@ -171,7 +186,7 @@ export function ViewSwitch({
       axis,
       origin,
       enterOpacity: 0,
-      shortRoute: false,
+      preset: undefined as RouteTransitionPreset | undefined,
     }),
     current = useRef({ key: viewKey, children, page }),
     outgoing = useRef<typeof current.current | null>(null);
@@ -200,9 +215,7 @@ export function ViewSwitch({
       axis,
       origin,
       enterOpacity,
-      shortRoute:
-        (current.current.page === 'schedule' && page === 'assistant') ||
-        (current.current.page === 'assistant' && page === 'schedule'),
+      preset: routeTransitionFor(current.current.page, page),
       sequence: previous.current.sequence + 1,
     };
   }
@@ -242,7 +255,7 @@ export function ViewSwitch({
         axis: previous.current.axis,
         origin: previous.current.origin,
         enterOpacity: previous.current.enterOpacity,
-        shortRoute: previous.current.shortRoute,
+        preset: previous.current.preset,
       }}
     >
       {layout === 'viewport' ? (

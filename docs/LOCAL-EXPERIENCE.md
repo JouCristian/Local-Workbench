@@ -18,6 +18,8 @@
 
 12. 日程 ↔ 工作台助手时长试点：仅这两个整页之间直接往返时，入场为 320ms、退场为 180ms。缓动、方向、位移、透明度及旧页退场缩放均保持原样。旧页通过动画完成回调清理，不再等待 560ms 定时器；快速返回时已重新成为当前页的节点不会被旧退场清理。其他路线和总览 ↔ 设置固定堆叠试点不受影响，助手内部动效不变。
 
+13. 日程 ↔ 任务与项目参数试点：入场 540ms / 60px / 缩放 1，退场 360ms / 40px / 缩放 .985，使用 SWUST 曲线，旧页退场完成后清理。打开 `src/presentation/routeTransitions.ts`，只修改最上面的 `scheduleTasksTransition` 数字并保存，然后再次在这两个页面间切换即可热更新验收，无需重启或打包。`enterMs` / `exitMs` 是毫秒，`enterOffsetPx` / `exitOffsetPx` 是正数像素（方向由导航决定），`enterScale` / `exitScale` 是比例，`ease` 是曲线控制点。下方 `scheduleAssistantTransition` 单独保留日程 ↔ 助手参数；其他路线不读取这两组配置。时长应为非负数、缩放应大于 0，建议调参时一次只改一个数值。
+
 ## 文件边界
 
 - 图片：PNG/JPEG/GIF/WebP，按实际文件头校验，单文件最多 5 MB。

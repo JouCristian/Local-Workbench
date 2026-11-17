@@ -5,12 +5,26 @@ import { mkdir, writeFile } from 'node:fs/promises';
 export async function auditRouteTransitions(page, { out, strict = true }) {
   await mkdir(out, { recursive: true });
   const nav = (name) => page.locator('.sidebar nav').getByRole('button', { name, exact: true });
+  const presets = await page.evaluate(async () => {
+    const module = await import('/src/presentation/routeTransitions.ts');
+    return { tasks: module.scheduleTasksTransition, assistant: module.scheduleAssistantTransition };
+  });
   const results = [];
   for (const theme of ['light', 'dark']) {
     await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
     await nav('总览').click();
     await page.waitForTimeout(900);
-    for (const name of ['任务与项目', '日程', '工作台助手', '日程', '工作台助手', '设置', '总览']) {
+    for (const name of [
+      '任务与项目',
+      '日程',
+      '任务与项目',
+      '日程',
+      '工作台助手',
+      '日程',
+      '工作台助手',
+      '设置',
+      '总览',
+    ]) {
       await nav(name).evaluate((button) => {
         const start = performance.now(),
           frames = [],
@@ -20,6 +34,19 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         );
         observer.observe({ type: 'longtask' });
         window.__transitionAudit = null;
+        let firstPose = null;
+        const initialPane = document.querySelector('.route-switch > [data-present="true"]');
+        const poses = new MutationObserver(() => {
+          const active = document.querySelector('.route-switch > [data-present="true"]');
+          if (!firstPose && active && active !== initialPane)
+            firstPose = new DOMMatrixReadOnly(getComputedStyle(active).transform);
+        });
+        poses.observe(document.querySelector('.route-switch'), {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'data-present'],
+        });
         let last = start,
           nativeTransform = false;
         const frame = (now) => {
@@ -43,6 +70,15 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
             exitDurations:
               previous?.getAnimations().map((animation) => animation.effect.getTiming().duration) ??
               [],
+            // Motion drives these transform values through its frame loop;
+            // getAnimations() exposes opacity only in this configuration.
+            entryOffsets: firstPose ? [Math.abs(firstPose.m42)] : [],
+            exitOffsets: previousStyle
+              ? [Math.abs(new DOMMatrixReadOnly(previousStyle.transform).m42)]
+              : [],
+            taskPair:
+              !!previous &&
+              [pane.dataset.page, previous.dataset.page].sort().join(':') === 'schedule:tasks',
             shortPair:
               !!previous &&
               [pane.dataset.page, previous.dataset.page].sort().join(':') === 'assistant:schedule',
@@ -67,6 +103,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           if (now - start < 1100) requestAnimationFrame(frame);
           else {
             observer.disconnect();
+            poses.disconnect();
             window.__transitionAudit = { frames, longs, nativeTransform };
           }
         };
@@ -112,18 +149,35 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         const removed = frames
           .slice(firstOutgoing + 1)
           .find((frame) => frame.previousOpacity === null);
-        if (frames.some((frame) => frame.shortPair)) {
+        const preset = frames.some((frame) => frame.taskPair)
+          ? presets.tasks
+          : frames.some((frame) => frame.shortPair)
+            ? presets.assistant
+            : null;
+        if (preset) {
           assert(
-            frames.some((frame) => frame.entryDurations.includes(320)),
-            `${name}: short entry duration missing`,
+            frames.some((frame) => frame.entryDurations.includes(preset.enterMs)),
+            `${name}: configured entry duration missing`,
           );
           assert(
-            frames.some((frame) => frame.exitDurations.includes(180)),
-            `${name}: short exit duration missing`,
+            frames.some((frame) => frame.exitDurations.includes(preset.exitMs)),
+            `${name}: configured exit duration missing`,
           );
           assert(
-            removed && removed.ms - frames[firstOutgoing].ms < 350,
-            `${name}: short exit retained the old cleanup delay`,
+            removed && removed.ms - frames[firstOutgoing].ms < preset.exitMs + 170,
+            `${name}: configured exit retained the old cleanup delay`,
+          );
+          assert(
+            frames.some((frame) =>
+              frame.entryOffsets.some((offset) => Math.abs(offset - preset.enterOffsetPx) < 0.01),
+            ),
+            `${name}: configured entry offset missing`,
+          );
+          assert(
+            frames.some((frame) =>
+              frame.exitOffsets.some((offset) => Math.abs(offset - preset.exitOffsetPx) < 0.5),
+            ),
+            `${name}: configured exit offset missing`,
           );
         }
         if (!internalPush)
