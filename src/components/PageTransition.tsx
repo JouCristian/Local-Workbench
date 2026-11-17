@@ -36,6 +36,7 @@ function Pane({
 }) {
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
+  const ordinaryPage = !!page && run.axis !== 'z';
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (present) return;
@@ -78,7 +79,11 @@ function Pane({
               // exit, section transitions and calendar depth zoom stay intact.
               scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : page ? 1 : 1.008,
               clipPath:
-                run.axis === 'z' ? 'inset(4% 4% 4% 4% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
+                run.axis === 'z'
+                  ? 'inset(4% 4% 4% 4% round 10px)'
+                  : ordinaryPage
+                    ? 'none'
+                    : 'inset(0% 0% 0% 0% round 0px)',
               opacity: run.enterOpacity ?? 0,
             }
       }
@@ -89,7 +94,7 @@ function Pane({
               y: 0,
               scale: 1,
               opacity: 1,
-              clipPath: 'inset(0% 0% 0% 0% round 0px)',
+              clipPath: ordinaryPage ? 'none' : 'inset(0% 0% 0% 0% round 0px)',
               transition: { duration: reduced ? 0 : 0.76, ease: appleEase },
             }
           : {
@@ -97,7 +102,11 @@ function Pane({
               y: run.axis === 'y' ? -run.direction * 60 : 0,
               scale: run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : 0.985,
               clipPath:
-                run.axis === 'z' ? 'inset(3% 3% 3% 3% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
+                run.axis === 'z'
+                  ? 'inset(3% 3% 3% 3% round 10px)'
+                  : ordinaryPage
+                    ? 'none'
+                    : 'inset(0% 0% 0% 0% round 0px)',
               opacity: 0,
               transition: { duration: reduced ? 0 : 0.54, ease: appleEase },
             }

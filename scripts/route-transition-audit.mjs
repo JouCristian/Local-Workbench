@@ -42,6 +42,8 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
             y: matrix.m42,
             scale: matrix.m11,
             opacity: Number(style.opacity),
+            clipPath: style.clipPath,
+            previousClipPath: previousStyle?.clipPath ?? null,
             transform: style.transform,
             background: style.backgroundColor,
             contentTransform: contentStyle.transform,
@@ -69,6 +71,14 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         assert(
           frames.every((frame) => Math.abs(frame.scale - 1) < 0.00001),
           `${name}: trial full-page entrance scaled`,
+        );
+        assert(
+          frames.every(
+            (frame) =>
+              frame.clipPath === 'none' &&
+              (frame.previousClipPath === null || frame.previousClipPath === 'none'),
+          ),
+          `${name}: ordinary page retained a clip-path`,
         );
         assert(
           frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
@@ -163,6 +173,10 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     const active = () => page.locator('.route-switch > [data-present="true"]');
     assert.equal(await active().getAttribute('data-axis'), 'z', 'Month entry lost depth intent');
     assert(
+      await active().evaluate((el) => getComputedStyle(el).clipPath !== 'none'),
+      'Month depth clipping was removed',
+    );
+    assert(
       await active().evaluate(
         (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 > 1,
       ),
@@ -178,6 +192,10 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     await active().locator('.month-day:not(.outside-month)').first().click();
     await page.waitForTimeout(120);
     assert.equal(await active().getAttribute('data-axis'), 'z', 'Day entry lost depth intent');
+    assert(
+      await active().evaluate((el) => getComputedStyle(el).clipPath !== 'none'),
+      'Day depth clipping was removed',
+    );
     assert(
       await active().evaluate(
         (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 < 1,
