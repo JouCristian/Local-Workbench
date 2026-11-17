@@ -38,6 +38,7 @@ type Store = {
   remove: (table: Table, id: string) => Promise<void>;
   toggle: (task: Task) => Promise<void>;
   toggleSchedule: (schedule: Schedule) => Promise<void>;
+  completeScheduleOnly: (schedule: Schedule) => Promise<void>;
   pendingSchedule: { schedule: Schedule; task: Task } | null;
   completingScheduleId: string | null;
   confirmScheduleCompletion: (completeTask: boolean) => Promise<void>;
@@ -235,6 +236,7 @@ export function Provider({ children }: { children: ReactNode }) {
         remove,
         toggle,
         toggleSchedule,
+        completeScheduleOnly: (schedule) => finishSchedule(schedule, true),
         pendingSchedule,
         completingScheduleId,
         cancelScheduleCompletion: () => setPendingSchedule(null),

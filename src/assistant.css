@@ -848,6 +848,71 @@
     padding-inline: 12px;
   }
 }
+
+.schedule-review-intro {
+  padding: 22px;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 8px 12px;
+}
+.schedule-review-intro > svg {
+  grid-row: span 2;
+  color: var(--primary);
+}
+.schedule-review-intro p {
+  margin: 0;
+  line-height: 1.6;
+}
+.schedule-review-intro > span {
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.7;
+}
+.schedule-review-list {
+  padding: 0 22px;
+  max-height: min(52dvh, 480px);
+}
+.schedule-review-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.schedule-review-row > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.schedule-review-row strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.schedule-review-row span,
+.schedule-review-row small {
+  font-size: 12px;
+  color: var(--text-2);
+}
+.schedule-review-row button {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--primary);
+}
+.schedule-review-footer {
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.schedule-review-footer > span {
+  font-size: 11px;
+  color: var(--text-3);
+  line-height: 1.6;
+}
+.schedule-review-error {
+  padding: 12px 22px;
+}
 @media (max-height: 660px) {
   .assistant-visual {
     height: 100px;
@@ -1695,7 +1760,7 @@
 
 /* Local experience iteration: shared reading width and a reserved conversation rail. */
 .assistant-conversation {
-  --assistant-reading-width: min(1000px, calc(100vw - 280px));
+  --assistant-reading-width: 88%;
   position: relative;
   padding-left: 52px;
 }
@@ -1762,6 +1827,9 @@
 }
 .assistant-toolbar-actions .assistant-model {
   min-width: 32px;
+}
+.assistant-conversation .assistant-message-assistant > .assistant-message-text.assistant-markdown {
+  max-width: 100%;
 }
 .dashboard-agenda-scroll .hour-timeline {
   margin-top: var(--agenda-center-space, 24px);

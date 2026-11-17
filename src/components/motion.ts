@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 // Subscribe to changes, rather than reading the preference only when a component mounts.
 const reducedQuery = '(prefers-reduced-motion: reduce)';
@@ -23,4 +23,18 @@ export const staticEntrance = {
 };
 export function useContentEntrance() {
   return useMotionPreference() ? staticEntrance : contentEntrance;
+}
+
+/** Decorative rendering yields to the route's existing 760ms transition. */
+export function useRouteTransition(key: string) {
+  const previous = useRef(key);
+  const [moving, setMoving] = useState(false);
+  useLayoutEffect(() => {
+    if (previous.current === key) return;
+    previous.current = key;
+    setMoving(true);
+    const timer = window.setTimeout(() => setMoving(false), 800);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return moving;
 }

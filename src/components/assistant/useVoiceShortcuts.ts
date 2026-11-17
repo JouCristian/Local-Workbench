@@ -20,6 +20,7 @@ export function useVoiceShortcuts({
       const state = current.current;
       if (
         !state.enabled ||
+        composer.current?.closest<HTMLElement>('[data-page]')?.dataset.present !== 'true' ||
         event.isComposing ||
         event.keyCode === 229 ||
         document.querySelector('dialog[open]')

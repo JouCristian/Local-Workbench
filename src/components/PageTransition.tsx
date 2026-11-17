@@ -26,6 +26,7 @@ function Pane({
   measure,
   present,
   finish,
+  fill,
 }: {
   viewKey: string;
   page?: string;
@@ -33,6 +34,7 @@ function Pane({
   measure: (height: number) => void;
   present: boolean;
   finish: (sequence: number) => void;
+  fill: boolean;
 }) {
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
@@ -43,14 +45,14 @@ function Pane({
     return () => clearTimeout(timer);
   }, [present, reduced, finish, run.sequence]);
   useLayoutEffect(() => {
-    if (!present || !ref.current) return;
+    if (fill || !present || !ref.current) return;
     const el = ref.current,
       update = () => measure(el.offsetHeight);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [present, measure]);
+  }, [present, measure, fill]);
   return (
     <motion.div
       ref={ref}
@@ -69,8 +71,7 @@ function Pane({
               x: run.axis === 'x' ? run.direction * 150 : 0,
               y: run.axis === 'y' ? run.direction * 90 : 0,
               scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : 1.008,
-              clipPath:
-                run.axis === 'z' ? 'inset(4% 4% 4% 4% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
+              clipPath: run.axis === 'z' ? 'inset(4% 4% 4% 4% round 10px)' : 'none',
               opacity: run.enterOpacity ?? 0,
             }
       }
@@ -81,15 +82,14 @@ function Pane({
               y: 0,
               scale: 1,
               opacity: 1,
-              clipPath: 'inset(0% 0% 0% 0% round 0px)',
+              clipPath: run.axis === 'z' ? 'inset(0% 0% 0% 0% round 0px)' : 'none',
               transition: { duration: reduced ? 0 : 0.76, ease: appleEase },
             }
           : {
               x: run.axis === 'x' ? -run.direction * 90 : 0,
               y: run.axis === 'y' ? -run.direction * 60 : 0,
               scale: run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : 0.985,
-              clipPath:
-                run.axis === 'z' ? 'inset(3% 3% 3% 3% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
+              clipPath: run.axis === 'z' ? 'inset(3% 3% 3% 3% round 10px)' : 'none',
               opacity: 0,
               transition: { duration: reduced ? 0 : 0.54, ease: appleEase },
             }
@@ -119,6 +119,7 @@ export function ViewSwitch({
   page,
   children,
   className = '',
+  fill = false,
 }: {
   viewKey: string;
   order?: number;
@@ -128,6 +129,7 @@ export function ViewSwitch({
   page?: string;
   children: ReactNode;
   className?: string;
+  fill?: boolean;
 }) {
   const reduced = useMotionPreference(),
     container = useRef<HTMLDivElement>(null),
@@ -142,7 +144,9 @@ export function ViewSwitch({
     }),
     current = useRef({ key: viewKey, children, page }),
     outgoing = useRef<typeof current.current | null>(null);
-  if (previous.current.key !== viewKey) {
+  let run = previous.current;
+  let nextOutgoing = outgoing.current;
+  if (run.key !== viewKey) {
     // During a rapid reversal the newest pane can still be almost transparent.
     // Keep the more visible outgoing pane as the background, rather than dropping
     // it and exposing the canvas beneath two newly transparent views.
@@ -159,8 +163,8 @@ export function ViewSwitch({
     const existing = panes.some((el) => el.dataset.view === viewKey);
     const discarded = retain ? active : prior;
     const enterOpacity = !existing && discarded ? Number(getComputedStyle(discarded).opacity) : 0;
-    if (!retain) outgoing.current = current.current;
-    previous.current = {
+    if (!retain) nextOutgoing = current.current;
+    run = {
       key: viewKey,
       order,
       direction: direction ?? (order >= previous.current.order ? 1 : -1),
@@ -170,20 +174,27 @@ export function ViewSwitch({
       sequence: previous.current.sequence + 1,
     };
   }
-  current.current = { key: viewKey, children, page };
+  const currentView = { key: viewKey, children, page };
+  // Navigation may render in interruptible React work. Only committed views may
+  // become the next transition's source; aborted renders must leave no ghost pane.
+  useLayoutEffect(() => {
+    previous.current = run;
+    outgoing.current = nextOutgoing;
+    current.current = currentView;
+  });
   const [finished, setFinished] = useState(0),
     finish = useCallback((sequence: number) => setFinished((old) => Math.max(old, sequence)), []);
-  const retained = finished !== previous.current.sequence ? outgoing.current : null;
+  const retained = finished !== run.sequence ? nextOutgoing : null;
   const [height, setHeight] = useState<number | null>(null),
     measure = useCallback((next: number) => setHeight((old) => (old === next ? old : next)), []);
   return (
     <TransitionContext.Provider
       value={{
-        direction: previous.current.direction,
-        sequence: previous.current.sequence,
-        axis: previous.current.axis,
-        origin: previous.current.origin,
-        enterOpacity: previous.current.enterOpacity,
+        direction: run.direction,
+        sequence: run.sequence,
+        axis: run.axis,
+        origin: run.origin,
+        enterOpacity: run.enterOpacity,
       }}
     >
       <motion.div
@@ -191,10 +202,11 @@ export function ViewSwitch({
         className={`view-switch ${className}`}
         data-switch={page ? 'route' : 'section'}
         initial={false}
-        animate={{ height: height ?? 'auto' }}
+        animate={fill ? undefined : { height: height ?? 'auto' }}
+        style={fill ? { height: '100%' } : undefined}
         transition={{ duration: reduced ? 0 : 0.54, ease: appleEase }}
       >
-        {[...(retained ? [retained] : []), current.current].map((view) => (
+        {[...(retained ? [retained] : []), currentView].map((view) => (
           <Pane
             key={view.key}
             viewKey={view.key}
@@ -202,6 +214,7 @@ export function ViewSwitch({
             measure={measure}
             present={view.key === viewKey}
             finish={finish}
+            fill={fill}
           >
             {view.children}
           </Pane>

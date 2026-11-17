@@ -2,7 +2,7 @@
 // this script cannot access Tauri, the personal database, microphone or paid APIs.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 const out = 'artifacts/local-experience';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -13,13 +13,29 @@ const page = await browser.newPage({
 page.setDefaultTimeout(12000);
 const errors = [],
   results = [];
-page.on('pageerror', (error) => errors.push(error.message));
+page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
 const pause = () => page.waitForTimeout(900);
 try {
+  const entry = await readFile('src/main.tsx', 'utf8');
+  const styles = [...entry.matchAll(/import '(.+\.css)'/g)]
+    .map((match) => `import '/src/${match[1].slice(2)}';`)
+    .join('\n');
+  await page.route(/\/src\/main\.tsx(?:\?.*)?$/, (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: styles + "\nimport '/src/App.tsx';",
+    }),
+  );
   await page.clock.setFixedTime(new Date('2026-11-17T10:04:00+08:00'));
   await page.goto('http://127.0.0.1:1420');
   await page.waitForTimeout(800);
   await page.evaluate(async () => {
+    window.__TAURI_INTERNALS__ = {
+      invoke: async (command) => {
+        if (command === 'plugin:app|version') return '0.1.0';
+        throw Error(`Unexpected native call in isolated UI test: ${command}`);
+      },
+    };
     const resources = performance.getEntriesByType('resource').map((r) => r.name);
     const module = (path) =>
       import(resources.find((url) => new URL(url).pathname === path) ?? path);
@@ -30,7 +46,11 @@ try {
     const React = reactModule.default ?? reactModule;
     const domModule = await module('/node_modules/.vite/deps/react-dom_client.js');
     const { createRoot } = domModule.default ?? domModule;
-    const { Provider } = await module('/src/state.tsx');
+    // Resolve App's exact HMR import: an older Context instance is not its Provider.
+    const appSource = await (await fetch('/src/App.tsx')).text();
+    const stateURL = appSource.match(/from\s+["']([^"']*\/state\.tsx[^"']*)["']/)?.[1];
+    if (!stateURL) throw Error('Cannot resolve actual Provider module');
+    const { Provider } = await import(stateURL);
     const { default: App } = await module('/src/App.tsx');
     const base = (title) => ({
       id: crypto.randomUUID(),
@@ -66,7 +86,42 @@ try {
         },
       ],
     };
+    const linkedTask = {
+      ...base('关联任务保留'),
+      notes: '',
+      status: 'todo',
+      priority: 'medium',
+      project_id: null,
+      stage_id: null,
+      due_date: null,
+      due_time: null,
+      archived_at: null,
+    };
+    data.tasks.push(linkedTask);
+    data.schedules.push(
+      {
+        ...base('已经结束的学习'),
+        date: '2026-11-17',
+        period: 'exact',
+        start_time: '08:00',
+        end_time: '09:00',
+        task_id: linkedTask.id,
+        completed_at: null,
+        notes: '',
+      },
+      {
+        ...base('昨晚整理'),
+        date: '2026-11-16',
+        period: 'evening',
+        start_time: null,
+        end_time: null,
+        task_id: null,
+        completed_at: null,
+        notes: '',
+      },
+    );
     r.load = async () => structuredClone(data);
+    r.directory = async () => '/mock/local-workbench';
     r.theme = async () => 'light';
     r.fontScale = async () => 'standard';
     r.preferences = async () => ({ accent: 'blue', layout: { columns: 0.6, rows: 0.72 } });
@@ -112,7 +167,21 @@ try {
       chats: 0,
       created: [],
       resolve: null,
+      data,
+      completions: [],
     });
+    r.setScheduleCompletion = async (schedule, completed, completeTask) => {
+      t.completions.push({ id: schedule.id, completeTask });
+      data.schedules = data.schedules.map((item) =>
+        item.id === schedule.id
+          ? {
+              ...item,
+              completed_at: completed ? new Date().toISOString() : null,
+              updated_at: new Date().toISOString(),
+            }
+          : item,
+      );
+    };
     a.configured = async () => true;
     a.conversations = async () => [conversation, other, ...t.created];
     a.messages = async (id) => (id === conversation.id ? structuredClone(rows) : []);
@@ -166,6 +235,7 @@ try {
       t.cancels++;
     };
     const old = document.getElementById('root');
+    if (old.childElementCount) throw Error('Unexpected app mounted before isolated fixtures');
     old.id = 'original-root';
     old.style.display = 'none';
     const root = document.createElement('div');
@@ -189,6 +259,46 @@ try {
       top: el.scrollTop,
     }));
   await app.locator('.dashboard-page').waitFor();
+  const review = () => app.getByRole('dialog', { name: '日程时间已过', exact: true });
+  await review().waitFor();
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: `${out}/schedule-review.png` });
+  assert.equal(await review().locator('.schedule-review-row').count(), 2);
+  await review().getByRole('button', { name: '标记日程完成：已经结束的学习', exact: true }).click();
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => window.__experience.data.tasks[0].status), 'todo');
+  assert.equal(await page.evaluate(() => window.__experience.completions[0].completeTask), false);
+  await review().getByRole('button', { name: '暂不处理', exact: true }).click();
+  await pause();
+  const restore = () =>
+    page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  await page.clock.setFixedTime(new Date('2026-11-17T11:01:00+08:00'));
+  await restore();
+  await review().waitFor();
+  assert.equal(
+    await review().locator('.schedule-review-row').count(),
+    1,
+    'Dismissed/completed entries repeated',
+  );
+  assert.match(await review().innerText(), /专注学习/);
+  await review().getByRole('button', { name: '暂不处理', exact: true }).click();
+  await pause();
+  await restore();
+  await page.waitForTimeout(1200);
+  assert.equal(await review().count(), 0);
+  await page.clock.setFixedTime(new Date('2026-11-17T10:04:00+08:00'));
+  results.push(
+    'Startup/resume review, same-session acknowledgement, fresh reload and execution-only completion',
+  );
+  // A remount resets the dashboard clock after the deliberately advanced fixture time.
+  await nav('任务与项目').click();
+  await pause();
+  await nav('总览').click();
   await pause();
   assert(Math.abs((await metrics()).error) < 3, 'Now line is not centered');
   await app.locator('.dashboard-agenda-scroll').evaluate((el) => {
@@ -395,11 +505,64 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await rail.getByRole('button').last().click();
   await page.waitForTimeout(100);
+  const ratio = () =>
+    app.locator('.assistant-composer-area').evaluate((el) => {
+      const parent = el.closest('.assistant-conversation');
+      return {
+        width: el.getBoundingClientRect().width,
+        ratio:
+          el.getBoundingClientRect().width /
+          (parent.clientWidth - parseFloat(getComputedStyle(parent).paddingLeft)),
+      };
+    });
+  const both = await ratio();
   await app.getByRole('button', { name: '收起助手侧栏', exact: true }).click();
+  await pause();
+  const one = await ratio();
+  assert(
+    one.width > both.width && Math.abs(one.ratio - both.ratio) < 0.01,
+    'Assistant sidebar changed reading proportion',
+  );
   await app.getByRole('button', { name: '收起侧边栏', exact: true }).click();
   await pause();
   const wide = await app.locator('.assistant-composer-area').boundingBox();
-  assert(wide.width <= 1001, 'Composer maximum width exceeded');
+  const expandedWidth = await app
+    .locator('.assistant-conversation')
+    .evaluate((el) => el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft));
+  assert(
+    Math.abs(wide.width / expandedWidth - 0.88) < 0.01,
+    'Composer did not scale with available space',
+  );
+  await nav('设置').click();
+  await pause();
+  const voiceStarts = await page.evaluate(() => window.__experience.starts);
+  await page.keyboard.press('Control+Shift+Space');
+  assert.equal(
+    await page.evaluate(() => window.__experience.starts),
+    voiceStarts,
+    'Inactive assistant intercepted voice shortcut',
+  );
+  await nav('工作台助手').click();
+  await pause();
+  assert.match(await input().inputValue(), /语音回填/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const name of ['设置', '工作台助手', '任务与项目', '工作台助手', '总览', '工作台助手']) {
+    await nav(name).click();
+    await page.waitForTimeout(100);
+  }
+  await pause();
+  assert.equal(
+    await app.locator('.page-transition[data-present="true"]').count(),
+    1,
+    'Rapid navigation retained an incorrect active pane',
+  );
+  assert.equal(
+    await app.locator('.assistant-composer').count(),
+    1,
+    'Rapid navigation duplicated assistant',
+  );
+  assert.match(await input().inputValue(), /语音回填/);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await page.screenshot({ path: `${out}/assistant-dark.png` });
   for (const width of [1100, 760, 480, 320]) {
@@ -429,12 +592,20 @@ try {
     if (width === 320) await page.screenshot({ path: `${out}/narrow-recording.png` });
     await page.keyboard.press('Escape');
   }
-  results.push('Reduced motion, dark theme, sidebar width cap and 320–1500px layouts');
+  results.push(
+    'Proportional sidebar resizing, interrupted route navigation, dark theme and 320–1500px layouts',
+  );
+  assert.deepEqual(
+    await page.locator('.error-banner').allTextContents(),
+    [],
+    'Unexpected global error banner',
+  );
   assert.deepEqual(errors, []);
   await writeFile(`${out}/results.json`, JSON.stringify({ results, errors }, null, 2));
   results.forEach((result) => console.log('PASS ' + result));
 } catch (error) {
   await page.screenshot({ path: `${out}/failure.png` });
+  if (errors.length) console.error('Browser errors:', errors);
   throw error;
 } finally {
   await browser.close();

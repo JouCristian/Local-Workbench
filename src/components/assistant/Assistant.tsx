@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import Strands from '../../vendor/strands/Strands';
-import { appleEase, useMotionPreference } from '../motion';
+import { appleEase, useMotionPreference, useRouteTransition } from '../motion';
 import { Select } from '../Controls';
 import { assistantRepository as api } from '../../data/assistant';
 import { acceptAgentDraft, partialMessage } from '../../data/assistantTurn';
@@ -65,9 +65,11 @@ import LineSidebar from '../../vendor/line-sidebar/LineSidebar';
 export function AssistantArtwork({
   controller,
   active,
+  transitionKey = '',
 }: {
   controller: ReturnType<typeof useAssistantController>;
   active: boolean;
+  transitionKey?: string;
 }) {
   const {
     artwork,
@@ -80,6 +82,7 @@ export function AssistantArtwork({
     composerFocused,
   } = controller;
   const reduced = useMotionPreference();
+  const transitioning = useRouteTransition(transitionKey);
   const host = useRef<HTMLDivElement>(null);
   const positioned = useRef(false);
   const x = useMotionValue(-3000),
@@ -191,9 +194,10 @@ export function AssistantArtwork({
     return () => controls.forEach((control) => control.stop());
   }, [target, reduced, x, y, orbScale]);
   useEffect(() => {
+    if (warm || transitioning) return;
     const idle = requestIdleCallback(() => setWarm(true), { timeout: 1000 });
     return () => cancelIdleCallback(idle);
-  }, []);
+  }, [warm, transitioning]);
   const busy = responsePhase !== 'idle';
   const routeAttached = !!artwork.layer.closest('[data-page="assistant"]');
   const visible =
@@ -235,7 +239,7 @@ export function AssistantArtwork({
               glass
               count={3}
               mode={busy ? 'output' : 'idle'}
-              paused={!visible}
+              paused={!visible || transitioning}
               speed={busy ? 0.65 : composerFocused ? 0.6 : 0.38}
               energy={busy ? 0.46 : composerFocused ? 0.4 : 0.26}
               waviness={busy ? 2.4 : 1.2}
@@ -259,14 +263,17 @@ export function AssistantArtwork({
   );
 }
 export function useAssistantController(active: boolean) {
-  const [artwork] = useState(() => ({
-    node: document.createElement('div'),
-    layer: document.createElement('div'),
-    parking: document.createElement('div'),
-  }));
-  artwork.node.className = 'assistant-artwork-node';
-  artwork.layer.className = 'assistant-artwork-layer';
-  artwork.parking.className = 'assistant-artwork-parking';
+  const [artwork] = useState(() => {
+    const elements = {
+      node: document.createElement('div'),
+      layer: document.createElement('div'),
+      parking: document.createElement('div'),
+    };
+    elements.node.className = 'assistant-artwork-node';
+    elements.layer.className = 'assistant-artwork-layer';
+    elements.parking.className = 'assistant-artwork-parking';
+    return elements;
+  });
   const [history, setHistory] = useState<Conversation[]>([]),
     [selected, setSelected] = useState<string | null>(null),
     [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -962,6 +969,7 @@ export function Assistant({
           )}
         </header>
         <ViewSwitch
+          fill
           viewKey={settings ? 'assistant-api' : 'assistant-chat'}
           order={settings ? 1 : 0}
           axis="x"
@@ -1081,6 +1089,7 @@ function AssistantConversation({
           <div className="assistant-orb-anchor" aria-hidden="true" />
         </div>
         <ViewSwitch
+          fill
           viewKey={`assistant-thread:${controller.viewSession}`}
           direction={controller.viewDirection}
           axis="y"
@@ -1354,7 +1363,7 @@ function AssistantMessages({
     nearBottom.current = true;
   }, [selected, sending]);
   useLayoutEffect(() => {
-    if (nearBottom.current && scroll.current)
+    if (nearBottom.current && scroll.current?.getClientRects().length)
       scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: 'instant' });
   }, [
     messages,
@@ -1364,6 +1373,7 @@ function AssistantMessages({
     controller.steps,
     controller.operations,
     controller.presentations,
+    controller.active,
   ]);
   useLayoutEffect(() => {
     const el = scroll.current;
@@ -1374,6 +1384,7 @@ function AssistantMessages({
     };
     el.addEventListener('assistant-navigate', navigating);
     const observer = new ResizeObserver(() => {
+      if (!el.getClientRects().length) return;
       if (nearBottom.current) el.scrollTop = el.scrollHeight;
       updateActive();
     });
@@ -1393,6 +1404,7 @@ function AssistantMessages({
       ref={scroll}
       onScroll={() => {
         const el = scroll.current;
+        if (!el?.getClientRects().length) return;
         if (el && performance.now() >= navigationUntil.current)
           nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
         updateActive();
