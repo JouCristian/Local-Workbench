@@ -675,7 +675,7 @@ try {
     await auditTaskFooter(page, { out: `${out}/transitions` });
     results.push('Task footer stays fixed throughout route entry; filter height still animates');
     results.push(
-      'All five routes in light/dark: frozen scale/fades/cleanup, interrupted navigation and stable end state',
+      'All five routes in light/dark: 1:1 entrance, original exit/fades/cleanup, interrupted navigation and stable end state',
     );
   }
   assert.deepEqual(

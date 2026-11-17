@@ -74,7 +74,9 @@ function Pane({
           : {
               x: run.axis === 'x' ? run.direction * 150 : 0,
               y: run.axis === 'y' ? run.direction * 90 : 0,
-              scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : 1.008,
+              // Trial: ordinary full-page entries move/fade at 1:1. Existing
+              // exit, section transitions and calendar depth zoom stay intact.
+              scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : page ? 1 : 1.008,
               clipPath:
                 run.axis === 'z' ? 'inset(4% 4% 4% 4% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
               opacity: run.enterOpacity ?? 0,

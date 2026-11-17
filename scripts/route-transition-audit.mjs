@@ -28,6 +28,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           const style = getComputedStyle(pane),
             matrix = new DOMMatrixReadOnly(style.transform);
           const contentStyle = getComputedStyle(pane.querySelector('.route-content'));
+          const previousStyle = previous ? getComputedStyle(previous) : null;
           if (!nativeTransform)
             nativeTransform = pane
               .getAnimations()
@@ -45,7 +46,10 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
             background: style.backgroundColor,
             contentTransform: contentStyle.transform,
             contentWillChange: contentStyle.willChange,
-            previousOpacity: previous ? Number(getComputedStyle(previous).opacity) : null,
+            previousOpacity: previousStyle ? Number(previousStyle.opacity) : null,
+            previousScale: previousStyle
+              ? new DOMMatrixReadOnly(previousStyle.transform).m11
+              : null,
           });
           last = now;
           if (now - start < 1100) requestAnimationFrame(frame);
@@ -63,9 +67,13 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
       );
       if (strict) {
         assert(
-          frames.every((frame) => frame.scale >= 1 - 0.00001 && frame.scale <= 1.00801) &&
-            frames.some((frame) => frame.scale > 1.0001),
-          `${name}: frozen entrance scale changed`,
+          frames.every((frame) => Math.abs(frame.scale - 1) < 0.00001),
+          `${name}: trial full-page entrance scaled`,
+        );
+        assert(
+          frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
+            frames.every((frame) => frame.previousScale === null || frame.previousScale >= 0.98499),
+          `${name}: original outgoing shrink was changed`,
         );
         assert(
           frames.every((frame) => frame.background === 'rgba(0, 0, 0, 0)'),
