@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
 import { auditTextRaster } from './text-raster-audit.mjs';
+import { auditTaskFooter } from './task-footer-audit.mjs';
 
 const out = `artifacts/transition-stability/${process.env.WORKBENCH_AUDIT_LABEL ?? 'after'}`;
 await mkdir(out, { recursive: true });
@@ -64,6 +65,8 @@ try {
           }),
     ),
   );
+  if (process.env.WORKBENCH_TEXT_AUDIT !== '1')
+    console.log(JSON.stringify(await auditTaskFooter(page, { out })));
 } finally {
   if (page && !page.isClosed()) {
     await page

@@ -45,7 +45,13 @@ function Pane({
   useLayoutEffect(() => {
     if (!measure || !present || !ref.current) return;
     const el = ref.current,
-      update = () => measure(el.offsetHeight);
+      update = (entries?: ResizeObserverEntry[]) => {
+        // Border-box sizes stay in layout coordinates, including fractional CSS
+        // pixels. Bounding rectangles include the outer route's animated scale.
+        const height =
+          entries?.[0]?.borderBoxSize?.[0]?.blockSize ?? parseFloat(getComputedStyle(el).height);
+        if (Number.isFinite(height)) measure(height);
+      };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(el);
@@ -178,7 +184,11 @@ export function ViewSwitch({
     finish = useCallback((sequence: number) => setFinished((old) => Math.max(old, sequence)), []);
   const retained = finished !== previous.current.sequence ? outgoing.current : null;
   const [height, setHeight] = useState<number | null>(null),
-    measure = useCallback((next: number) => setHeight((old) => (old === next ? old : next)), []);
+    measure = useCallback(
+      (next: number) =>
+        setHeight((old) => (old !== null && Math.abs(old - next) < 1 / 128 ? old : next)),
+      [],
+    );
   const frameProps = {
     ref: container,
     className: `view-switch ${className}`,
@@ -213,7 +223,10 @@ export function ViewSwitch({
         <motion.div
           {...frameProps}
           initial={false}
-          animate={{ height: height ?? 'auto' }}
+          // Establish a numeric first height without an auto-to-pixel animation:
+          // Motion's auto measurement would include the ancestor's current scale.
+          style={{ height: height ?? 'auto' }}
+          animate={height === null ? undefined : { height }}
           transition={{ duration: reduced ? 0 : 0.54, ease: appleEase }}
         >
           {panes}

@@ -22,12 +22,15 @@ export async function auditTextRaster(page, { out, contentLayers = false }) {
       ? [
           [
             'baseline',
-            '.page-transition .route-content { will-change: auto; backface-visibility: visible; }',
+            '.page-transition .route-content { will-change: transform; transform: none; backface-visibility: visible; }',
           ],
-          ['content-hint', '.page-transition .route-content { will-change: transform; }'],
+          [
+            'content-plane',
+            '.page-transition .route-content { will-change: transform; transform: translateZ(0); }',
+          ],
           [
             'backface-hint',
-            '.page-transition .route-content { will-change: auto; backface-visibility: hidden; }',
+            '.page-transition .route-content { will-change: transform; transform: none; backface-visibility: hidden; }',
           ],
         ]
       : [
@@ -61,6 +64,7 @@ export async function auditTextRaster(page, { out, contentLayers = false }) {
                 transform: style.transform,
                 opacity: style.opacity,
                 willChange: style.willChange,
+                contentTransform: getComputedStyle(pane.querySelector('.route-content')).transform,
                 color: getComputedStyle(title).color,
                 border: getComputedStyle(panel).borderTopColor,
                 x: rect.x,

@@ -4,6 +4,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
+import { auditTaskFooter } from './task-footer-audit.mjs';
 const out = 'artifacts/local-experience';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -671,6 +672,8 @@ try {
     await page.setViewportSize({ width: 1500, height: 1020 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await auditRouteTransitions(page, { out: `${out}/transitions` });
+    await auditTaskFooter(page, { out: `${out}/transitions` });
+    results.push('Task footer stays fixed throughout route entry; filter height still animates');
     results.push(
       'All five routes in light/dark: frozen scale/fades/cleanup, interrupted navigation and stable end state',
     );
