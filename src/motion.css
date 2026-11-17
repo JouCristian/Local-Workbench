@@ -292,9 +292,7 @@ textarea,
   height: 100%;
   min-height: 0;
 }
-/* A single incoming fade covers an opaque outgoing page, keeping dark surfaces
-   from dimming together. Ordinary navigation never scales the whole text layer. */
-.page-transition[data-axis='x'],
-.page-transition[data-axis='y'] {
-  background: var(--canvas);
+/* Hint the content layer only; keep transition parameters and page lifetime intact. */
+.page-transition .route-content {
+  will-change: transform;
 }

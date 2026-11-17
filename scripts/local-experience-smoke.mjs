@@ -672,7 +672,7 @@ try {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await auditRouteTransitions(page, { out: `${out}/transitions` });
     results.push(
-      'All five routes in light/dark: native transforms, fixed scale, single fade and stable end state',
+      'All five routes in light/dark: frozen scale/fades/cleanup, interrupted navigation and stable end state',
     );
   }
   assert.deepEqual(

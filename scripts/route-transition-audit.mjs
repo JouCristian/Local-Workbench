@@ -59,22 +59,26 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         () => window.__transitionAudit,
       );
       if (strict) {
-        assert(nativeTransform, `${name}: transform did not use native animation`);
         assert(
-          frames.every((frame) => Math.abs(frame.scale - 1) < 0.00001),
-          `${name}: page scaled`,
+          frames.every((frame) => frame.scale >= 1 - 0.00001 && frame.scale <= 1.00801) &&
+            frames.some((frame) => frame.scale > 1.0001),
+          `${name}: frozen entrance scale changed`,
         );
         assert(
-          frames.every((frame) => frame.transform !== 'none'),
-          `${name}: transform context reset`,
+          frames.every((frame) => frame.background === 'rgba(0, 0, 0, 0)'),
+          `${name}: opaque page backing was added`,
         );
         assert(
-          frames.every((frame) => frame.background !== 'rgba(0, 0, 0, 0)'),
-          `${name}: transparent page backing`,
+          frames.some((frame) => frame.previousOpacity !== null && frame.previousOpacity < 0.9),
+          `${name}: outgoing page did not fade`,
         );
+        const firstOutgoing = frames.findIndex((frame) => frame.previousOpacity !== null);
+        const removed = frames
+          .slice(firstOutgoing + 1)
+          .find((frame) => frame.previousOpacity === null);
         assert(
-          frames.every((frame) => frame.previousOpacity === null || frame.previousOpacity > 0.999),
-          `${name}: both pages faded`,
+          firstOutgoing >= 0 && removed && removed.ms - frames[firstOutgoing].ms < 700,
+          `${name}: outgoing page was retained past frozen cleanup timing`,
         );
         assert(
           frames.every(

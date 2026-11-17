@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { mkdir } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
+import { auditTextRaster } from './text-raster-audit.mjs';
 
 const out = `artifacts/transition-stability/${process.env.WORKBENCH_AUDIT_LABEL ?? 'after'}`;
 await mkdir(out, { recursive: true });
@@ -29,6 +30,11 @@ try {
   if (!browser) throw Error('Native audit window unavailable; start Vite on port 1420 first.');
   page = browser.contexts()[0].pages()[0];
   await page.locator('.dashboard-page').waitFor({ timeout: 30000 });
+  if (process.env.WORKBENCH_AUDIT_MAXIMIZED === '1') {
+    const maximize = page.getByRole('button', { name: '最大化窗口', exact: true });
+    if (await maximize.count()) await maximize.click();
+    await page.waitForTimeout(300);
+  }
   await page.waitForTimeout(1800);
   const review = page.getByRole('dialog', { name: '日程时间已过', exact: true });
   if (await review.count()) {
@@ -47,10 +53,15 @@ try {
   }
   console.log(
     JSON.stringify(
-      await auditRouteTransitions(page, {
-        out,
-        strict: process.env.WORKBENCH_AUDIT_BASELINE !== '1',
-      }),
+      process.env.WORKBENCH_TEXT_AUDIT === '1'
+        ? await auditTextRaster(page, {
+            out,
+            contentLayers: process.env.WORKBENCH_TEXT_CONTENT_LAYERS === '1',
+          })
+        : await auditRouteTransitions(page, {
+            out,
+            strict: process.env.WORKBENCH_AUDIT_BASELINE !== '1',
+          }),
     ),
   );
 } finally {

@@ -19,25 +19,6 @@ type TransitionRun = {
   enterOpacity?: number;
 };
 const TransitionContext = createContext<TransitionRun>({ direction: 1, sequence: 0, axis: 'x' });
-// Direct transforms let Motion use native compositor animations, rather than
-// rebuilding x/y/scale on each JS frame. Keep an identity transform at rest too.
-const pageTransform = (run: TransitionRun, phase: 'enter' | 'exit' | 'rest') => {
-  if (run.axis === 'z') {
-    const scale = {
-      enter: run.direction > 0 ? 0.88 : 1.1,
-      exit: run.direction > 0 ? 1.12 : 0.82,
-      rest: 1,
-    }[phase];
-    return `translate3d(0, 0, 0) scale(${scale})`;
-  }
-  const distance =
-    phase === 'rest'
-      ? 0
-      : phase === 'enter'
-        ? run.direction * (run.axis === 'x' ? 150 : 90)
-        : -run.direction * (run.axis === 'x' ? 90 : 60);
-  return `translate3d(${run.axis === 'x' ? distance : 0}px, ${run.axis === 'y' ? distance : 0}px, 0)`;
-};
 function Pane({
   viewKey,
   page,
@@ -55,17 +36,12 @@ function Pane({
 }) {
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
-  const surfaceMove = !!page && run.axis !== 'z';
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (present) return;
-    if (surfaceMove) {
-      if (reduced) finish(run.sequence);
-      return;
-    }
     const timer = setTimeout(() => finish(run.sequence), reduced ? 0 : 560);
     return () => clearTimeout(timer);
-  }, [present, reduced, finish, run.sequence, surfaceMove]);
+  }, [present, reduced, finish, run.sequence]);
   useLayoutEffect(() => {
     if (!measure || !present || !ref.current) return;
     const el = ref.current,
@@ -86,54 +62,35 @@ function Pane({
       data-direction={run.direction}
       inert={!present}
       aria-hidden={!present || undefined}
-      onAnimationComplete={() => {
-        // A solid outgoing surface stays behind the incoming page until it fully
-        // covers it. No timer removes a still-visible page mid-crossfade.
-        if (surfaceMove && present) finish(run.sequence);
-      }}
       initial={
         reduced || run.sequence === 0
           ? false
           : {
-              ...(page
-                ? { transform: pageTransform(run, 'enter') }
-                : {
-                    x: run.axis === 'x' ? run.direction * 150 : 0,
-                    y: run.axis === 'y' ? run.direction * 90 : 0,
-                    scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : 1.008,
-                  }),
+              x: run.axis === 'x' ? run.direction * 150 : 0,
+              y: run.axis === 'y' ? run.direction * 90 : 0,
+              scale: run.axis === 'z' ? (run.direction > 0 ? 0.88 : 1.1) : 1.008,
               clipPath:
-                run.axis === 'z'
-                  ? 'inset(4% 4% 4% 4% round 10px)'
-                  : surfaceMove
-                    ? 'none'
-                    : 'inset(0% 0% 0% 0% round 0px)',
+                run.axis === 'z' ? 'inset(4% 4% 4% 4% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
               opacity: run.enterOpacity ?? 0,
             }
       }
       animate={
         present
           ? {
-              ...(page ? { transform: pageTransform(run, 'rest') } : { x: 0, y: 0, scale: 1 }),
+              x: 0,
+              y: 0,
+              scale: 1,
               opacity: 1,
-              clipPath: surfaceMove ? 'none' : 'inset(0% 0% 0% 0% round 0px)',
+              clipPath: 'inset(0% 0% 0% 0% round 0px)',
               transition: { duration: reduced ? 0 : 0.76, ease: appleEase },
             }
           : {
-              ...(page
-                ? { transform: pageTransform(run, 'exit') }
-                : {
-                    x: run.axis === 'x' ? -run.direction * 90 : 0,
-                    y: run.axis === 'y' ? -run.direction * 60 : 0,
-                    scale: run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : 0.985,
-                  }),
+              x: run.axis === 'x' ? -run.direction * 90 : 0,
+              y: run.axis === 'y' ? -run.direction * 60 : 0,
+              scale: run.axis === 'z' ? (run.direction > 0 ? 1.12 : 0.82) : 0.985,
               clipPath:
-                run.axis === 'z'
-                  ? 'inset(3% 3% 3% 3% round 10px)'
-                  : surfaceMove
-                    ? 'none'
-                    : 'inset(0% 0% 0% 0% round 0px)',
-              opacity: surfaceMove ? 1 : 0,
+                run.axis === 'z' ? 'inset(3% 3% 3% 3% round 10px)' : 'inset(0% 0% 0% 0% round 0px)',
+              opacity: 0,
               transition: { duration: reduced ? 0 : 0.54, ease: appleEase },
             }
       }
