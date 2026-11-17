@@ -36,6 +36,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
                 animation.effect?.getKeyframes().some((keyframe) => keyframe.transform),
               );
           frames.push({
+            pushTrial: !!pane.querySelector('.overview-settings-push[data-moving="true"]'),
             ms: now - start,
             gap: now - last,
             x: matrix.m41,
@@ -68,6 +69,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         () => window.__transitionAudit,
       );
       if (strict) {
+        const internalPush = frames.some((frame) => frame.pushTrial);
         assert(
           frames.every((frame) => Math.abs(frame.scale - 1) < 0.00001),
           `${name}: trial full-page entrance scaled`,
@@ -80,27 +82,32 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           ),
           `${name}: ordinary page retained a clip-path`,
         );
-        assert(
-          frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
-            frames.every((frame) => frame.previousScale === null || frame.previousScale >= 0.98499),
-          `${name}: original outgoing shrink was changed`,
-        );
+        if (!internalPush)
+          assert(
+            frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
+              frames.every(
+                (frame) => frame.previousScale === null || frame.previousScale >= 0.98499,
+              ),
+            `${name}: original outgoing shrink was changed`,
+          );
         assert(
           frames.every((frame) => frame.background === 'rgba(0, 0, 0, 0)'),
           `${name}: opaque page backing was added`,
         );
-        assert(
-          frames.some((frame) => frame.previousOpacity !== null && frame.previousOpacity < 0.9),
-          `${name}: outgoing page did not fade`,
-        );
+        if (!internalPush)
+          assert(
+            frames.some((frame) => frame.previousOpacity !== null && frame.previousOpacity < 0.9),
+            `${name}: outgoing page did not fade`,
+          );
         const firstOutgoing = frames.findIndex((frame) => frame.previousOpacity !== null);
         const removed = frames
           .slice(firstOutgoing + 1)
           .find((frame) => frame.previousOpacity === null);
-        assert(
-          firstOutgoing >= 0 && removed && removed.ms - frames[firstOutgoing].ms < 700,
-          `${name}: outgoing page was retained past frozen cleanup timing`,
-        );
+        if (!internalPush)
+          assert(
+            firstOutgoing >= 0 && removed && removed.ms - frames[firstOutgoing].ms < 700,
+            `${name}: outgoing page was retained past frozen cleanup timing`,
+          );
         assert(
           frames.every(
             (frame, index) =>

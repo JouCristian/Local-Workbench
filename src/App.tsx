@@ -1,6 +1,7 @@
 import { menuIntent, dateIntent, zoomIntent, type MotionIntent } from './presentation/navigation';
 import { activeData } from './domain/records';
 import { ViewSwitch } from './components/PageTransition';
+import { OverviewSettingsTrial } from './components/OverviewSettingsPush';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
@@ -337,11 +338,13 @@ export default function App() {
                     layout="viewport"
                     className="route-switch"
                     viewKey={
-                      page === 'calendar'
-                        ? `calendar:${calendarVisit}`
-                        : page === 'tasks'
-                          ? `${page}:${selectedProject}`
-                          : page
+                      page === 'dashboard' || page === 'settings'
+                        ? 'overview-settings-push'
+                        : page === 'calendar'
+                          ? `calendar:${calendarVisit}`
+                          : page === 'tasks'
+                            ? `${page}:${selectedProject}`
+                            : page
                     }
                     page={page}
                     axis={routeMotion.axis}
@@ -349,74 +352,76 @@ export default function App() {
                     origin={routeMotion.origin}
                     order={pages.findIndex((item) => item.id === navigationPage)}
                   >
-                    <div
-                      className={`route-scroll ${page === 'assistant' ? 'route-scroll-assistant' : ''}`}
-                    >
+                    <OverviewSettingsTrial page={page}>
                       <div
-                        className={`route-content ${page === 'assistant' ? 'route-content-assistant' : ''}`}
+                        className={`route-scroll ${page === 'assistant' ? 'route-scroll-assistant' : ''}`}
                       >
-                        {page === 'dashboard' && (
-                          <Dashboard
-                            today={today}
-                            visitKey={dashboardVisit}
-                            edit={setEditor}
-                            onCalendar={() => openCalendar(today)}
-                            onDateSelect={(date) => {
-                              setScheduleDate(date);
-                              navigate('schedule', dateIntent(today, date));
-                            }}
-                            onProjectSelect={(id) => {
-                              setRouteMotion({ axis: 'x', direction: 1 });
-                              setSelectedProject(id);
-                              setPage('tasks');
-                            }}
-                          />
-                        )}{' '}
-                        {page === 'calendar' && (
-                          <CalendarPage
-                            key={calendarDate}
-                            today={today}
-                            initialDate={calendarDate}
-                            onBack={() => navigate('dashboard', zoomIntent(1))}
-                            onDateSelect={(date, origin) => {
-                              setScheduleDate(date);
-                              navigate('schedule', zoomIntent(1, origin));
-                            }}
-                          />
-                        )}
-                        {page === 'tasks' && (
-                          <Tasks
-                            key={selectedProject}
-                            initialProject={selectedProject}
-                            edit={setEditor}
-                          />
-                        )}{' '}
-                        {page === 'schedule' && (
-                          <SchedulePage
-                            today={today}
-                            date={scheduleDate}
-                            setDate={setScheduleDate}
-                            edit={setEditor}
-                            onCalendar={() => openCalendar(scheduleDate)}
-                          />
-                        )}{' '}
-                        {page === 'assistant' && <Assistant controller={assistant} />}
-                        {page === 'settings' && (
-                          <Settings
-                            onAssistantSettings={() => {
-                              assistant.setSettings(true);
-                              navigate('assistant');
-                            }}
-                          />
-                        )}
-                        {!['assistant', 'dashboard', 'calendar'].includes(page) && (
-                          <footer className="workspace-footer">
-                            <span>Local Workbench</span>
-                            <span>你的计划，只属于你。</span>
-                          </footer>
-                        )}
+                        <div
+                          className={`route-content ${page === 'assistant' ? 'route-content-assistant' : ''}`}
+                        >
+                          {page === 'dashboard' && (
+                            <Dashboard
+                              today={today}
+                              visitKey={dashboardVisit}
+                              edit={setEditor}
+                              onCalendar={() => openCalendar(today)}
+                              onDateSelect={(date) => {
+                                setScheduleDate(date);
+                                navigate('schedule', dateIntent(today, date));
+                              }}
+                              onProjectSelect={(id) => {
+                                setRouteMotion({ axis: 'x', direction: 1 });
+                                setSelectedProject(id);
+                                setPage('tasks');
+                              }}
+                            />
+                          )}{' '}
+                          {page === 'calendar' && (
+                            <CalendarPage
+                              key={calendarDate}
+                              today={today}
+                              initialDate={calendarDate}
+                              onBack={() => navigate('dashboard', zoomIntent(1))}
+                              onDateSelect={(date, origin) => {
+                                setScheduleDate(date);
+                                navigate('schedule', zoomIntent(1, origin));
+                              }}
+                            />
+                          )}
+                          {page === 'tasks' && (
+                            <Tasks
+                              key={selectedProject}
+                              initialProject={selectedProject}
+                              edit={setEditor}
+                            />
+                          )}{' '}
+                          {page === 'schedule' && (
+                            <SchedulePage
+                              today={today}
+                              date={scheduleDate}
+                              setDate={setScheduleDate}
+                              edit={setEditor}
+                              onCalendar={() => openCalendar(scheduleDate)}
+                            />
+                          )}{' '}
+                          {page === 'assistant' && <Assistant controller={assistant} />}
+                          {page === 'settings' && (
+                            <Settings
+                              onAssistantSettings={() => {
+                                assistant.setSettings(true);
+                                navigate('assistant');
+                              }}
+                            />
+                          )}
+                          {!['assistant', 'dashboard', 'calendar'].includes(page) && (
+                            <footer className="workspace-footer">
+                              <span>Local Workbench</span>
+                              <span>你的计划，只属于你。</span>
+                            </footer>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    </OverviewSettingsTrial>
                   </ViewSwitch>
                 )}
               </div>
