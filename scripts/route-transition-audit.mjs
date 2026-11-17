@@ -10,7 +10,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     await page.evaluate((theme) => (document.documentElement.dataset.theme = theme), theme);
     await nav('总览').click();
     await page.waitForTimeout(900);
-    for (const name of ['任务与项目', '日程', '工作台助手', '设置', '总览']) {
+    for (const name of ['任务与项目', '日程', '工作台助手', '日程', '工作台助手', '设置', '总览']) {
       await nav(name).evaluate((button) => {
         const start = performance.now(),
           frames = [],
@@ -37,6 +37,15 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
               );
           frames.push({
             pushTrial: !!pane.querySelector('.overview-settings-push[data-moving="true"]'),
+            entryDurations: pane
+              .getAnimations()
+              .map((animation) => animation.effect.getTiming().duration),
+            exitDurations:
+              previous?.getAnimations().map((animation) => animation.effect.getTiming().duration) ??
+              [],
+            shortPair:
+              !!previous &&
+              [pane.dataset.page, previous.dataset.page].sort().join(':') === 'assistant:schedule',
             ms: now - start,
             gap: now - last,
             x: matrix.m41,
@@ -103,6 +112,20 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         const removed = frames
           .slice(firstOutgoing + 1)
           .find((frame) => frame.previousOpacity === null);
+        if (frames.some((frame) => frame.shortPair)) {
+          assert(
+            frames.some((frame) => frame.entryDurations.includes(320)),
+            `${name}: short entry duration missing`,
+          );
+          assert(
+            frames.some((frame) => frame.exitDurations.includes(180)),
+            `${name}: short exit duration missing`,
+          );
+          assert(
+            removed && removed.ms - frames[firstOutgoing].ms < 350,
+            `${name}: short exit retained the old cleanup delay`,
+          );
+        }
         if (!internalPush)
           assert(
             firstOutgoing >= 0 && removed && removed.ms - frames[firstOutgoing].ms < 700,

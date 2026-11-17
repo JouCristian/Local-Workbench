@@ -17,6 +17,7 @@ type TransitionRun = {
   axis: 'x' | 'y' | 'z';
   origin?: string;
   enterOpacity?: number;
+  shortRoute?: boolean;
 };
 const TransitionContext = createContext<TransitionRun>({ direction: 1, sequence: 0, axis: 'x' });
 function Pane({
@@ -37,12 +38,17 @@ function Pane({
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
   const ordinaryPage = !!page && run.axis !== 'z';
+  const shortRoute = !!page && !!run.shortRoute;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (present) return;
+    if (shortRoute) {
+      if (reduced) finish(run.sequence);
+      return;
+    }
     const timer = setTimeout(() => finish(run.sequence), reduced ? 0 : 560);
     return () => clearTimeout(timer);
-  }, [present, reduced, finish, run.sequence]);
+  }, [present, reduced, finish, run.sequence, shortRoute]);
   useLayoutEffect(() => {
     if (!measure || !present || !ref.current) return;
     const el = ref.current,
@@ -69,6 +75,12 @@ function Pane({
       data-direction={run.direction}
       inert={!present}
       aria-hidden={!present || undefined}
+      onAnimationComplete={() => {
+        // Only the Schedule/Assistant timing trial uses actual exit completion.
+        // A cancelled exit must not remove a page reused by rapid navigation.
+        if (shortRoute && !present && ref.current && getComputedStyle(ref.current).opacity === '0')
+          finish(run.sequence);
+      }}
       initial={
         reduced || run.sequence === 0
           ? false
@@ -95,7 +107,7 @@ function Pane({
               scale: 1,
               opacity: 1,
               clipPath: ordinaryPage ? 'none' : 'inset(0% 0% 0% 0% round 0px)',
-              transition: { duration: reduced ? 0 : 0.76, ease: appleEase },
+              transition: { duration: reduced ? 0 : shortRoute ? 0.32 : 0.76, ease: appleEase },
             }
           : {
               x: run.axis === 'x' ? -run.direction * 90 : 0,
@@ -108,7 +120,7 @@ function Pane({
                     ? 'none'
                     : 'inset(0% 0% 0% 0% round 0px)',
               opacity: 0,
-              transition: { duration: reduced ? 0 : 0.54, ease: appleEase },
+              transition: { duration: reduced ? 0 : shortRoute ? 0.18 : 0.54, ease: appleEase },
             }
       }
       style={{
@@ -159,6 +171,7 @@ export function ViewSwitch({
       axis,
       origin,
       enterOpacity: 0,
+      shortRoute: false,
     }),
     current = useRef({ key: viewKey, children, page }),
     outgoing = useRef<typeof current.current | null>(null);
@@ -187,6 +200,9 @@ export function ViewSwitch({
       axis,
       origin,
       enterOpacity,
+      shortRoute:
+        (current.current.page === 'schedule' && page === 'assistant') ||
+        (current.current.page === 'assistant' && page === 'schedule'),
       sequence: previous.current.sequence + 1,
     };
   }
@@ -226,6 +242,7 @@ export function ViewSwitch({
         axis: previous.current.axis,
         origin: previous.current.origin,
         enterOpacity: previous.current.enterOpacity,
+        shortRoute: previous.current.shortRoute,
       }}
     >
       {layout === 'viewport' ? (
