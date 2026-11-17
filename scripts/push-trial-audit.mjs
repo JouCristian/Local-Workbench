@@ -44,21 +44,25 @@ export async function auditPushTrial(page, { out }) {
           const front = viewport.dataset.coverFront;
           const foregroundIndex = scenes.findIndex((el) => el.dataset.pushPage === front);
           const backgroundIndex = scenes.findIndex((el) => el.dataset.pushPage !== front);
-          const progress = 1 - (boxes[foregroundIndex].top - viewportTop) / viewport.clientHeight;
+          const progress =
+            foregroundIndex < 0
+              ? 0
+              : 1 - (boxes[foregroundIndex].top - viewportTop) / viewport.clientHeight;
           return {
             y: -progress * viewport.clientHeight,
             h: viewport.clientHeight,
             parallaxError:
-              backgroundIndex < 0
+              backgroundIndex < 0 || foregroundIndex < 0
                 ? null
                 : boxes[backgroundIndex].top -
                   viewportTop +
                   progress * viewport.clientHeight * 0.15,
             gap:
-              backgroundIndex < 0
+              backgroundIndex < 0 || foregroundIndex < 0
                 ? null
                 : boxes[foregroundIndex].top - boxes[backgroundIndex].bottom,
-            foreground: getComputedStyle(scenes.find((el) => el.dataset.pushPage === front)).zIndex,
+            foreground:
+              foregroundIndex < 0 ? '2' : getComputedStyle(scenes[foregroundIndex]).zIndex,
             front,
             styles: scenes.map((el) => {
               const s = getComputedStyle(el);
@@ -108,6 +112,7 @@ export async function auditPushTrial(page, { out }) {
         if (frame.parallaxError !== null)
           assert(Math.abs(frame.parallaxError) < 0.2, 'Background lost the shared 15% progress');
         assert.equal(frame.foreground, '2', 'Foreground layer order changed');
+        assert.equal(frame.front, 'settings', 'Fixed page stack changed on return');
         const previous = trace.frames[index - 1];
         if (previous && previous.front !== frame.front)
           assert(
@@ -142,19 +147,13 @@ export async function auditPushTrial(page, { out }) {
         trace.frames.some((f) => f.y < -1),
         'Forward push did not move upward',
       );
-      if (sequence[0][1] === 850)
-        assert(
-          trace.frames.some((f) => f.front === 'dashboard' && f.y < -1 && f.y > -f.h + 1),
-          'Overview did not cover upward on normal return',
-        );
-      else
-        assert(
-          trace.frames.some((frame, index) => {
-            const previous = trace.frames[index - 1];
-            return previous && frame.front === previous.front && frame.y > previous.y + 0.5;
-          }),
-          'Interrupted cover did not reverse downward from its current position',
-        );
+      assert(
+        trace.frames.some((frame, index) => {
+          const previous = trace.frames[index - 1];
+          return previous && frame.front === previous.front && frame.y > previous.y + 0.5;
+        }),
+        'Settings did not slide down to reveal Overview on return',
+      );
       records.push({ theme, sequence, ...trace });
     }
     await nav('设置').click();
@@ -211,6 +210,6 @@ export async function auditPushTrial(page, { out }) {
     themes: 2,
     sequences: records.length,
     checks:
-      'upward normal entry both ways, immediate downward reversal, synchronized 15% parallax, rest, reading position, third-route interruption, reduced motion',
+      'fixed stack, settings covers upward and exits downward, immediate reversal, synchronized 15% parallax, rest, reading position, third-route interruption, reduced motion',
   };
 }
