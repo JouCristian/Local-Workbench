@@ -6,7 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
 import { auditTextRaster } from './text-raster-audit.mjs';
 import { auditTaskFooter } from './task-footer-audit.mjs';
-import { auditPushTrial } from './push-trial-audit.mjs';
+import { auditContentTransitions } from './content-transition-audit.mjs';
 
 const out = `artifacts/transition-stability/${process.env.WORKBENCH_AUDIT_LABEL ?? 'after'}`;
 await mkdir(out, { recursive: true });
@@ -68,7 +68,7 @@ try {
   );
   if (process.env.WORKBENCH_TEXT_AUDIT !== '1') {
     console.log(JSON.stringify(await auditTaskFooter(page, { out })));
-    console.log(JSON.stringify(await auditPushTrial(page, { out: `${out}/push` })));
+    console.log(JSON.stringify(await auditContentTransitions(page, { out })));
   }
 } finally {
   if (page && !page.isClosed()) {

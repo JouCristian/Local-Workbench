@@ -5,9 +5,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 export async function auditRouteTransitions(page, { out, strict = true }) {
   await mkdir(out, { recursive: true });
   const nav = (name) => page.locator('.sidebar nav').getByRole('button', { name, exact: true });
-  const presets = await page.evaluate(async () => {
+  const preset = await page.evaluate(async () => {
     const module = await import('/src/presentation/routeTransitions.ts');
-    return { tasks: module.scheduleTasksTransition, assistant: module.scheduleAssistantTransition };
+    return module.scheduleTasksTransition;
   });
   const results = [];
   for (const theme of ['light', 'dark']) {
@@ -63,7 +63,6 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
                 animation.effect?.getKeyframes().some((keyframe) => keyframe.transform),
               );
           frames.push({
-            pushTrial: !!pane.querySelector('.overview-settings-push[data-moving="true"]'),
             entryDurations: pane
               .getAnimations()
               .map((animation) => animation.effect.getTiming().duration),
@@ -76,12 +75,6 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
             exitOffsets: previousStyle
               ? [Math.abs(new DOMMatrixReadOnly(previousStyle.transform).m42)]
               : [],
-            taskPair:
-              !!previous &&
-              [pane.dataset.page, previous.dataset.page].sort().join(':') === 'schedule:tasks',
-            shortPair:
-              !!previous &&
-              [pane.dataset.page, previous.dataset.page].sort().join(':') === 'assistant:schedule',
             ms: now - start,
             gap: now - last,
             x: matrix.m41,
@@ -115,7 +108,6 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
         () => window.__transitionAudit,
       );
       if (strict) {
-        const internalPush = frames.some((frame) => frame.pushTrial);
         assert(
           frames.every((frame) => Math.abs(frame.scale - 1) < 0.00001),
           `${name}: trial full-page entrance scaled`,
@@ -128,63 +120,50 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           ),
           `${name}: ordinary page retained a clip-path`,
         );
-        if (!internalPush)
-          assert(
-            frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
-              frames.every(
-                (frame) => frame.previousScale === null || frame.previousScale >= 0.98499,
-              ),
-            `${name}: original outgoing shrink was changed`,
-          );
+        assert(
+          frames.some((frame) => frame.previousScale !== null && frame.previousScale < 0.999) &&
+            frames.every(
+              (frame) =>
+                frame.previousScale === null || frame.previousScale >= preset.exitScale - 0.00001,
+            ),
+          `${name}: outgoing scale does not match the shared preset`,
+        );
         assert(
           frames.every((frame) => frame.background === 'rgba(0, 0, 0, 0)'),
           `${name}: opaque page backing was added`,
         );
-        if (!internalPush)
-          assert(
-            frames.some((frame) => frame.previousOpacity !== null && frame.previousOpacity < 0.9),
-            `${name}: outgoing page did not fade`,
-          );
+        assert(
+          frames.some((frame) => frame.previousOpacity !== null && frame.previousOpacity < 0.9),
+          `${name}: outgoing page did not fade`,
+        );
         const firstOutgoing = frames.findIndex((frame) => frame.previousOpacity !== null);
         const removed = frames
           .slice(firstOutgoing + 1)
           .find((frame) => frame.previousOpacity === null);
-        const preset = frames.some((frame) => frame.taskPair)
-          ? presets.tasks
-          : frames.some((frame) => frame.shortPair)
-            ? presets.assistant
-            : null;
-        if (preset) {
-          assert(
-            frames.some((frame) => frame.entryDurations.includes(preset.enterMs)),
-            `${name}: configured entry duration missing`,
-          );
-          assert(
-            frames.some((frame) => frame.exitDurations.includes(preset.exitMs)),
-            `${name}: configured exit duration missing`,
-          );
-          assert(
-            removed && removed.ms - frames[firstOutgoing].ms < preset.exitMs + 170,
-            `${name}: configured exit retained the old cleanup delay`,
-          );
-          assert(
-            frames.some((frame) =>
-              frame.entryOffsets.some((offset) => Math.abs(offset - preset.enterOffsetPx) < 0.01),
-            ),
-            `${name}: configured entry offset missing`,
-          );
-          assert(
-            frames.some((frame) =>
-              frame.exitOffsets.some((offset) => Math.abs(offset - preset.exitOffsetPx) < 0.5),
-            ),
-            `${name}: configured exit offset missing`,
-          );
-        }
-        if (!internalPush)
-          assert(
-            firstOutgoing >= 0 && removed && removed.ms - frames[firstOutgoing].ms < 700,
-            `${name}: outgoing page was retained past frozen cleanup timing`,
-          );
+        assert(
+          frames.some((frame) => frame.entryDurations.includes(preset.enterMs)),
+          `${name}: configured entry duration missing`,
+        );
+        assert(
+          frames.some((frame) => frame.exitDurations.includes(preset.exitMs)),
+          `${name}: configured exit duration missing`,
+        );
+        assert(
+          removed && removed.ms - frames[firstOutgoing].ms < preset.exitMs + 170,
+          `${name}: configured exit retained the old cleanup delay`,
+        );
+        assert(
+          frames.some((frame) =>
+            frame.entryOffsets.some((offset) => Math.abs(offset - preset.enterOffsetPx) < 0.01),
+          ),
+          `${name}: configured entry offset missing`,
+        );
+        assert(
+          frames.some((frame) =>
+            frame.exitOffsets.some((offset) => Math.abs(offset - preset.exitOffsetPx) < 0.5),
+          ),
+          `${name}: configured exit offset missing`,
+        );
         assert(
           frames.every(
             (frame, index) =>
@@ -262,9 +241,9 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     );
     assert(
       await active().evaluate(
-        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 > 1,
+        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 === 1,
       ),
-      'Month entry lost zoom',
+      'Month entry did not use the shared 1:1 entrance',
     );
     await page.waitForTimeout(800);
     await active().getByRole('button', { name: '查看年份', exact: true }).click();
@@ -282,9 +261,9 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     );
     assert(
       await active().evaluate(
-        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 < 1,
+        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 === 1,
       ),
-      'Day entry lost zoom',
+      'Day entry did not use the shared 1:1 entrance',
     );
     await page.waitForTimeout(800);
     await nav('总览').click();

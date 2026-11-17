@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
 import { auditTaskFooter } from './task-footer-audit.mjs';
-import { auditPushTrial } from './push-trial-audit.mjs';
+import { auditContentTransitions } from './content-transition-audit.mjs';
 const out = 'artifacts/local-experience';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -673,11 +673,11 @@ try {
     await page.setViewportSize({ width: 1500, height: 1020 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await auditRouteTransitions(page, { out: `${out}/transitions` });
-    await auditPushTrial(page, { out: `${out}/push` });
+    await auditContentTransitions(page, { out: `${out}/transitions` });
     await auditTaskFooter(page, { out: `${out}/transitions` });
     results.push('Task footer stays fixed throughout route entry; filter height still animates');
     results.push(
-      'All five routes in light/dark: 1:1 entrance, original exit/fades/cleanup, interrupted navigation and stable end state',
+      'All five routes in light/dark: shared transition preset, exit-completion cleanup, interrupted navigation and stable end state',
     );
   }
   assert.deepEqual(
