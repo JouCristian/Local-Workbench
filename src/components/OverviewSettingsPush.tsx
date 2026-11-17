@@ -24,6 +24,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
   const run = useRef<{
     scenes: { el: HTMLElement; animation: Animation }[];
     destination: number;
+    handoff: boolean;
   } | null>(null);
   const settling = useRef(false);
   const paused = useRef(false);
@@ -53,9 +54,10 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
       return;
     }
     if (!run.current && selected === origin) return;
+    if (run.current && (run.current.destination === selected || run.current.handoff)) return;
     if (!run.current && front !== selected) {
       // Change stacking only at rest: the newly incoming page can be positioned
-      // offscreen before paint. Mid-flight reversal retains the existing planes.
+      // below the viewport before paint. Interrupted requests hand off upward.
       setFront(selected);
       return;
     }
@@ -66,8 +68,12 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     const positions = scenes.map((el) => ({ el, transform: getComputedStyle(el).transform }));
     const foreground = positions.find(({ el }) => el.dataset.pushPage === pages[front])!;
     const y = new DOMMatrixReadOnly(foreground.transform).m42;
-    const target = -(selected - origin) * height;
+    const target = -height;
     const distance = Math.min(1, Math.abs(target - y) / height);
+    // Keep only the latest requested page. Finish this cover quickly before
+    // starting the next one, rather than reversing or swapping overlapping planes.
+    const handoff = !!run.current;
+    const duration = handoff ? Math.max(60, Math.min(140, 680 * distance)) : 680;
     positions.forEach(({ el, transform }) => (el.style.transform = transform));
     run.current?.scenes.forEach(({ animation }) => animation.cancel());
     const animated = positions.map(({ el, transform }) => ({
@@ -76,10 +82,10 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
         [
           { transform },
           {
-            transform: `translateY(${-(selected - origin) * (el.dataset.pushPage === pages[front] ? 100 : 15)}%)`,
+            transform: `translateY(${el.dataset.pushPage === pages[front] ? -100 : -15}%)`,
           },
         ],
-        { duration: Math.max(120, 680 * distance), easing: appleEaseCss, fill: 'forwards' },
+        { duration, easing: appleEaseCss, fill: 'forwards' },
       ),
     }));
     // One timeline, duration and easing keep the two compositor animations in
@@ -87,17 +93,13 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
     const startTime = document.timeline.currentTime;
     if (typeof startTime === 'number')
       animated.forEach(({ animation }) => (animation.startTime = startTime));
-    const current = { scenes: animated, destination: selected };
+    const current = { scenes: animated, destination: front, handoff };
     run.current = current;
     setMoving(true);
     animated.find(({ el }) => el.dataset.pushPage === pages[front])!.animation.onfinish = () => {
       if (run.current !== current) return;
-      if (current.destination === origin) {
-        release();
-      } else {
-        settling.current = true;
-        setOrigin(current.destination);
-      }
+      settling.current = true;
+      setOrigin(current.destination);
       setMoving(false);
     };
   }, [selected, origin, front, reduced]);
@@ -149,7 +151,7 @@ function PushPair({ page, children }: { page: PairPage; children: ReactNode }) {
               aria-hidden={key !== page || undefined}
               inert={key !== page}
               style={{
-                top: `${slot === 0 ? -origin * (front === 0 ? 100 : 15) : (1 - origin) * (front === 1 ? 100 : 15)}%`,
+                top: `${slot === front ? (origin === front ? 0 : 100) : origin === front ? -15 : 0}%`,
                 zIndex: slot === front ? 2 : 1,
               }}
             >

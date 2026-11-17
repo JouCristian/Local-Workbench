@@ -18,17 +18,17 @@ export async function auditPushTrial(page, { out }) {
       ],
       [
         ['设置', 40],
-        ['总览', 750],
+        ['总览', 1000],
       ],
       [
         ['设置', 100],
         ['总览', 100],
         ['设置', 100],
-        ['总览', 750],
+        ['总览', 1000],
       ],
       [
         ['设置', 180],
-        ['总览', 750],
+        ['总览', 1000],
       ],
     ]) {
       const trace = await page.evaluate(async (sequence) => {
@@ -41,27 +41,23 @@ export async function auditPushTrial(page, { out }) {
           const scenes = [...rail.children];
           const boxes = scenes.map((el) => el.getBoundingClientRect());
           const viewportTop = viewport.getBoundingClientRect().top;
-          const settings = scenes.findIndex((el) => el.dataset.pushPage === 'settings');
-          const dashboard = scenes.findIndex((el) => el.dataset.pushPage === 'dashboard');
           const front = viewport.dataset.coverFront;
-          const progress =
-            front === 'settings'
-              ? 1 - (boxes[settings].top - viewportTop) / viewport.clientHeight
-              : dashboard < 0
-                ? 1
-                : -(boxes[dashboard].top - viewportTop) / viewport.clientHeight;
+          const foregroundIndex = scenes.findIndex((el) => el.dataset.pushPage === front);
+          const backgroundIndex = scenes.findIndex((el) => el.dataset.pushPage !== front);
+          const progress = 1 - (boxes[foregroundIndex].top - viewportTop) / viewport.clientHeight;
           return {
             y: -progress * viewport.clientHeight,
             h: viewport.clientHeight,
             parallaxError:
-              boxes.length < 2
+              backgroundIndex < 0
                 ? null
-                : front === 'settings'
-                  ? boxes[dashboard].top - viewportTop + progress * viewport.clientHeight * 0.15
-                  : boxes[settings].top -
-                    viewportTop -
-                    (1 - progress) * viewport.clientHeight * 0.15,
-            gap: boxes.length === 2 ? boxes[settings].top - boxes[dashboard].bottom : null,
+                : boxes[backgroundIndex].top -
+                  viewportTop +
+                  progress * viewport.clientHeight * 0.15,
+            gap:
+              backgroundIndex < 0
+                ? null
+                : boxes[foregroundIndex].top - boxes[backgroundIndex].bottom,
             foreground: getComputedStyle(scenes.find((el) => el.dataset.pushPage === front)).zIndex,
             front,
             styles: scenes.map((el) => {
@@ -90,6 +86,8 @@ export async function auditPushTrial(page, { out }) {
           retargets.push({
             before: before.y,
             after: read().y,
+            beforeFront: before.front,
+            afterFront: read().front,
             elapsed: performance.now() - start,
             height: before.h,
             sameRail: rail === viewport.firstElementChild,
@@ -105,11 +103,19 @@ export async function auditPushTrial(page, { out }) {
           moving: viewport.dataset.moving,
         };
       }, sequence);
-      for (const frame of trace.frames) {
+      for (const [index, frame] of trace.frames.entries()) {
         if (frame.gap !== null) assert(frame.gap < 0.1, 'Cover navigation exposed a gap');
         if (frame.parallaxError !== null)
           assert(Math.abs(frame.parallaxError) < 0.2, 'Background lost the shared 15% progress');
         assert.equal(frame.foreground, '2', 'Foreground layer order changed');
+        const previous = trace.frames[index - 1];
+        if (previous && previous.front === frame.front)
+          assert(frame.y <= previous.y + 0.2, 'Cover reversed downward during interruption');
+        if (previous && previous.front !== frame.front)
+          assert(
+            Math.abs(previous.y + previous.h) < 0.2,
+            'Layer order switched before cover completed',
+          );
         assert(
           frame.styles.every(
             (s) => s.scale === 1 && s.opacity === '1' && !s.background.endsWith(', 0)'),
@@ -125,7 +131,9 @@ export async function auditPushTrial(page, { out }) {
       // initial velocity, rather than falsely treating elapsed motion as a jump.
       assert(
         trace.retargets.every(
-          (r) => Math.abs(r.after - r.before) < 2 + r.height * r.elapsed * 0.025,
+          (r) =>
+            r.beforeFront !== r.afterFront ||
+            Math.abs(r.after - r.before) < 2 + r.height * r.elapsed * 0.025,
         ),
         `Retarget position jumped: ${JSON.stringify(trace.retargets)}`,
       );
@@ -139,7 +147,7 @@ export async function auditPushTrial(page, { out }) {
       if (sequence[0][1] === 750)
         assert(
           trace.frames.some((f) => f.front === 'dashboard' && f.y < -1 && f.y > -f.h + 1),
-          'Overview did not cover downward on normal return',
+          'Overview did not cover upward on normal return',
         );
       records.push({ theme, sequence, ...trace });
     }
@@ -197,6 +205,6 @@ export async function auditPushTrial(page, { out }) {
     themes: 2,
     sequences: records.length,
     checks:
-      'bidirectional incoming cover, synchronized 15% parallax, continuous reversal, rest, reading position, third-route interruption, reduced motion',
+      'upward incoming cover both ways, synchronized 15% parallax, latest-request handoff, rest, reading position, third-route interruption, reduced motion',
   };
 }
