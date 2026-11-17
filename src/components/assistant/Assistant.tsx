@@ -59,6 +59,7 @@ import { insertTranscript } from '../../domain/voice';
 import { useVoiceShortcuts } from './useVoiceShortcuts';
 import { AttachmentPreview } from './AttachmentPreview';
 import LineSidebar from '../../vendor/line-sidebar/LineSidebar';
+import { useConversationReading, type ConversationReading } from './useConversationReading';
 
 // The artwork stays outside thread transitions, inside its route's animation.
 // Parking the same portal between routes retains a single WebGL context.
@@ -259,6 +260,7 @@ export function AssistantArtwork({
   );
 }
 export function useAssistantController(active: boolean) {
+  const readingPositions = useRef(new Map<string, ConversationReading>());
   const [artwork] = useState(() => {
     const elements = {
       node: document.createElement('div'),
@@ -763,6 +765,7 @@ export function useAssistantController(active: boolean) {
     messages.slice(-24).some((m) => m.attachments.some((a) => a.kind === 'image'));
   return {
     active,
+    readingPositions,
     previewAttachment,
     setPreviewAttachment,
     pasteAttachments,
@@ -1341,54 +1344,24 @@ function AssistantMessages({
     agentPhase,
   } = controller;
   const reduced = useMotionPreference(),
-    scroll = useRef<HTMLDivElement>(null),
-    nearBottom = useRef(true),
-    navigationUntil = useRef(0);
+    scroll = useRef<HTMLDivElement>(null);
   const updateActive = useCallback(() => {
     const el = scroll.current;
-    if (!el || el.closest<HTMLElement>('[data-present]')?.dataset.present !== 'true') return;
+    if (!el || el.closest('[data-present="false"]')) return;
     const boundary = el.getBoundingClientRect().top + 48;
     const users = Array.from(el.querySelectorAll<HTMLElement>('.assistant-message-user'));
     const current =
       users.filter((node) => node.getBoundingClientRect().top <= boundary).at(-1) ?? users[0];
     if (current?.dataset.messageId) onActiveMessage(current.dataset.messageId);
   }, [onActiveMessage]);
-  useLayoutEffect(() => {
-    nearBottom.current = true;
-  }, [selected, sending]);
-  useLayoutEffect(() => {
-    if (nearBottom.current && scroll.current?.getClientRects().length)
-      scroll.current.scrollTo({ top: scroll.current.scrollHeight, behavior: 'instant' });
-  }, [
-    messages,
-    stream,
+  const onScroll = useConversationReading({
+    scroll,
+    positions: controller.readingPositions.current,
+    conversation: selected ?? 'new-conversation',
+    active: controller.active && !controller.settings,
     sending,
-    pendingMessage,
-    controller.steps,
-    controller.operations,
-    controller.presentations,
-    controller.active,
-  ]);
-  useLayoutEffect(() => {
-    const el = scroll.current;
-    if (!el) return;
-    const navigating = () => {
-      nearBottom.current = false;
-      navigationUntil.current = performance.now() + 600;
-    };
-    el.addEventListener('assistant-navigate', navigating);
-    const observer = new ResizeObserver(() => {
-      if (!el.getClientRects().length) return;
-      if (nearBottom.current) el.scrollTop = el.scrollHeight;
-      updateActive();
-    });
-    observer.observe(el);
-    if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => {
-      observer.disconnect();
-      el.removeEventListener('assistant-navigate', navigating);
-    };
-  }, [updateActive]);
+    updateActive,
+  });
   const displayedMessages = pendingMessage
     ? [...messages, { ...pendingMessage, text: stream }]
     : messages;
@@ -1396,13 +1369,7 @@ function AssistantMessages({
     <div
       className={`assistant-chat-scroll ${messages.length ? 'has-messages' : ''}`}
       ref={scroll}
-      onScroll={() => {
-        const el = scroll.current;
-        if (!el?.getClientRects().length) return;
-        if (el && performance.now() >= navigationUntil.current)
-          nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        updateActive();
-      }}
+      onScroll={onScroll}
     >
       {
         <div className="assistant-messages">

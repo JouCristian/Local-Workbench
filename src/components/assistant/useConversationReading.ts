@@ -1,0 +1,85 @@
+import { useLayoutEffect, useRef, type RefObject } from 'react';
+
+export type ConversationReading = { top: number; followBottom: boolean };
+
+/** Reading positions live in the persistent controller, not in route DOM nodes. */
+export function useConversationReading({
+  scroll,
+  positions,
+  conversation,
+  active,
+  sending,
+  updateActive,
+}: {
+  scroll: RefObject<HTMLDivElement | null>;
+  positions: Map<string, ConversationReading>;
+  conversation: string;
+  active: boolean;
+  sending: boolean;
+  updateActive: () => void;
+}) {
+  const navigationUntil = useRef(0);
+  const wasSending = useRef(sending);
+  const isPresent = () =>
+    active && !!scroll.current && !scroll.current.closest('[data-present="false"]');
+
+  useLayoutEffect(() => {
+    if (sending && !wasSending.current) {
+      positions.set(conversation, {
+        top: positions.get(conversation)?.top ?? 0,
+        followBottom: true,
+      });
+    }
+    wasSending.current = sending;
+  }, [sending, conversation, positions]);
+
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el) return;
+    const restore = () => {
+      if (!isPresent() || !el.getClientRects().length) return;
+      const saved = positions.get(conversation) ?? { top: 0, followBottom: true };
+      el.scrollTop = saved.followBottom ? el.scrollHeight : saved.top;
+      if (!positions.has(conversation))
+        positions.set(conversation, { ...saved, top: el.scrollTop });
+      updateActive();
+    };
+    const navigating = () => {
+      if (!isPresent()) return;
+      positions.set(conversation, { top: el.scrollTop, followBottom: false });
+      navigationUntil.current = performance.now() + 600;
+    };
+    el.addEventListener('assistant-navigate', navigating);
+    // Rapid reversals move existing panes in the DOM. Browsers can reset their
+    // scroll offsets during that move, so restore before the next paint too.
+    const mutations = new MutationObserver(restore);
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      if (parent.hasAttribute('data-present'))
+        mutations.observe(parent, { attributes: true, attributeFilter: ['data-present'] });
+      if (parent.classList.contains('view-switch')) mutations.observe(parent, { childList: true });
+    }
+    const resize = new ResizeObserver(restore);
+    resize.observe(el);
+    if (el.firstElementChild) resize.observe(el.firstElementChild);
+    restore();
+    return () => {
+      mutations.disconnect();
+      resize.disconnect();
+      el.removeEventListener('assistant-navigate', navigating);
+      // Do not read during teardown: a departing/reordered pane may already be
+      // detached or have a zero offset. The last active scroll is authoritative.
+    };
+  }, [active, conversation, positions, sending, scroll, updateActive]);
+
+  return () => {
+    const el = scroll.current;
+    if (!el || !isPresent() || !el.getClientRects().length) return;
+    positions.set(conversation, {
+      top: el.scrollTop,
+      followBottom:
+        performance.now() >= navigationUntil.current &&
+        el.scrollHeight - el.scrollTop - el.clientHeight < 80,
+    });
+    updateActive();
+  };
+}

@@ -343,6 +343,54 @@ try {
   const id = await page.evaluate(() => window.__experience.conversation.id);
   await app.locator(`[data-conversation-id="${id}"] > button:first-child`).click();
   await pause();
+  const chatScroll = () =>
+    app.locator(
+      '.page-transition[data-present="true"] .assistant-view-switch > [data-present="true"] .assistant-thread-switch > [data-present="true"] .assistant-chat-scroll',
+    );
+  const readAt = async (top) => {
+    await chatScroll().evaluate((el, top) => {
+      el.scrollTop = top;
+      el.dispatchEvent(new Event('scroll', { bubbles: true }));
+    }, top);
+    await page.waitForTimeout(80);
+  };
+  const assertReading = async (top, label) =>
+    assert(Math.abs((await chatScroll().evaluate((el) => el.scrollTop)) - top) < 3, label);
+  for (const delay of [150, 950]) {
+    for (const top of [1100, 0]) {
+      await readAt(top);
+      await nav('设置').click();
+      await page.waitForTimeout(delay);
+      await nav('工作台助手').click();
+      await pause();
+      await assertReading(top, `Reading position lost after ${delay}ms route return`);
+    }
+    await readAt(1100);
+    await app.getByRole('button', { name: 'API 与隐私设置', exact: true }).click();
+    await page.waitForTimeout(delay);
+    await app.getByRole('button', { name: '回到对话', exact: true }).click();
+    await pause();
+    await assertReading(1100, `Reading position lost after ${delay}ms API return`);
+  }
+  const otherId = await page.evaluate(() => window.__experience.other.id);
+  await app.locator(`[data-conversation-id="${otherId}"] > button:first-child`).click();
+  await pause();
+  await assertReading(0, 'Empty conversation inherited another reading position');
+  await app.locator(`[data-conversation-id="${id}"] > button:first-child`).click();
+  await pause();
+  await assertReading(1100, 'Conversation switch lost saved reading position');
+  await readAt(1e6);
+  await nav('任务与项目').click();
+  await pause();
+  await nav('工作台助手').click();
+  await pause();
+  assert(
+    await chatScroll().evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 3),
+    'Bottom-following conversation did not return to bottom',
+  );
+  results.push(
+    'Reading position survives rapid/normal route and API returns, thread switches and bottom following',
+  );
   const rail = app.getByRole('navigation', { name: '当前对话导航' });
   assert.equal(await rail.getByRole('button').count(), 8);
   const composerBefore = await input().boundingBox();
