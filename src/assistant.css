@@ -1088,6 +1088,11 @@
   padding: 0;
   height: 100%;
 }
+.assistant-view-host,
+.assistant-cached-view {
+  height: 100%;
+  min-height: 0;
+}
 .assistant-artwork-parking {
   position: fixed;
   left: -5000px;

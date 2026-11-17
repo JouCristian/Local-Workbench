@@ -36,6 +36,11 @@ import {
   AssistantArtwork,
   useAssistantController,
 } from './components/assistant/Assistant';
+import {
+  AssistantViewCache,
+  AssistantViewHost,
+  createAssistantViewCache,
+} from './components/assistant/AssistantViewCache';
 
 const pages = [
   { id: 'dashboard', label: '总览', icon: LayoutDashboard },
@@ -51,6 +56,7 @@ export default function App() {
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
   const [compact, setCompact] = useState(() => window.innerWidth <= 760);
   const assistant = useAssistantController(page === 'assistant');
+  const [assistantCache] = useState(createAssistantViewCache);
   const sidebar = useRef<HTMLElement>(null),
     sidebarToggle = useRef<HTMLButtonElement>(null);
   const [today, setToday] = useState(localDate());
@@ -400,7 +406,7 @@ export default function App() {
                             onCalendar={() => openCalendar(scheduleDate)}
                           />
                         )}{' '}
-                        {page === 'assistant' && <Assistant controller={assistant} />}
+                        {page === 'assistant' && <AssistantViewHost cache={assistantCache} />}
                         {page === 'settings' && (
                           <Settings
                             onAssistantSettings={() => {
@@ -451,9 +457,12 @@ export default function App() {
             </AnimatePresence>
           </div>
         </div>
+        <AssistantViewCache cache={assistantCache} active={!loading && page === 'assistant'}>
+          <Assistant controller={assistant} />
+        </AssistantViewCache>
         <AssistantArtwork
           controller={assistant}
-          active={page === 'assistant' && !(compact && !collapsed)}
+          active={!loading && page === 'assistant' && !(compact && !collapsed)}
         />
         <ScheduleCompletion />
         <ScheduleReview

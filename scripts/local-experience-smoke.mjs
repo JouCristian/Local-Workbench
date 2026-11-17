@@ -6,6 +6,7 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { auditRouteTransitions } from './route-transition-audit.mjs';
 import { auditTaskFooter } from './task-footer-audit.mjs';
 import { auditContentTransitions } from './content-transition-audit.mjs';
+import { auditAssistantCache } from './assistant-cache-audit.mjs';
 const out = 'artifacts/local-experience';
 await mkdir(out, { recursive: true });
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -669,6 +670,7 @@ try {
   results.push(
     'Proportional sidebar resizing, interrupted route navigation, dark theme and 320–1500px layouts',
   );
+  results.push(await auditAssistantCache(page, { out: `${out}/cache` }));
   if (process.env.WORKBENCH_ROUTE_AUDIT === '1') {
     await page.setViewportSize({ width: 1500, height: 1020 });
     await page.emulateMedia({ reducedMotion: 'no-preference' });

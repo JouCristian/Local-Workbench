@@ -39,6 +39,10 @@ function Pane({
     run = useContext(TransitionContext);
   const ordinaryPage = !!page && run.axis !== 'z';
   const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (page && ref.current)
+      ref.current.dataset.motionState = reduced || run.sequence === 0 ? 'settled' : 'moving';
+  }, [page, present, reduced, run.sequence]);
   useEffect(() => {
     if (!present && reduced) finish(run.sequence);
   }, [present, reduced, finish, run.sequence]);
@@ -71,8 +75,14 @@ function Pane({
       onAnimationComplete={() => {
         // All switches clear old content when its exit actually completes.
         // A cancelled exit must not remove a page reused by rapid navigation.
-        if (!present && ref.current && getComputedStyle(ref.current).opacity === '0')
+        const el = ref.current;
+        if (!el) return;
+        const opacity = getComputedStyle(el).opacity;
+        if (present && opacity === '1') el.dataset.motionState = 'settled';
+        if (!present && opacity === '0') {
+          el.dataset.motionState = 'settled';
           finish(run.sequence);
+        }
       }}
       initial={
         reduced || run.sequence === 0

@@ -35,7 +35,7 @@ export function useConversationReading({
 
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (!el) return;
+    if (!el || !active) return;
     const restore = () => {
       if (!isPresent() || !el.getClientRects().length) return;
       const saved = positions.get(conversation) ?? { top: 0, followBottom: true };

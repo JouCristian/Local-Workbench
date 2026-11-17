@@ -1,13 +1,13 @@
 // Adapted from React Bits Line Sidebar, David Haz, MIT + Commons Clause.
 // Controlled chat position, keyboard buttons and SWUST motion replace demo state.
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion } from 'motion/react';
 import { appleEase, useMotionPreference } from '../../components/motion';
 import './LineSidebar.css';
 
 type Item = { id: string; label: string };
-export default function LineSidebar({
+export default memo(function LineSidebar({
   items,
   activeId,
   onItemClick,
@@ -146,4 +146,4 @@ export default function LineSidebar({
       )}
     </nav>
   );
-}
+});

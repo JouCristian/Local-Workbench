@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import { ViewSwitch } from '../PageTransition';
@@ -46,7 +46,6 @@ import { AgentActivity } from './AgentActivity';
 import { OperationCard } from './OperationCards';
 import { OperationReference } from './OperationReference';
 import {
-  latestPresentation,
   operationPresentations,
   type AgentOperation,
   type AgentStep,
@@ -96,6 +95,22 @@ export function AssistantArtwork({
     light: boolean;
   } | null>(null);
   const [warm, setWarm] = useState(false);
+  const [routeMoving, setRouteMoving] = useState(false);
+  useLayoutEffect(() => {
+    if (!active) {
+      setRouteMoving(false);
+      return;
+    }
+    const route = document.querySelector<HTMLElement>(
+      '.page-transition[data-page="assistant"][data-present="true"]',
+    );
+    if (!route) return;
+    const update = () => setRouteMoving(route.dataset.motionState === 'moving');
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(route, { attributes: true, attributeFilter: ['data-motion-state'] });
+    return () => observer.disconnect();
+  }, [active]);
   const [welcome, setWelcome] = useState<{ left: number; top: number; width: number } | null>(null);
   useLayoutEffect(() => {
     const update = () =>
@@ -236,7 +251,7 @@ export function AssistantArtwork({
               glass
               count={3}
               mode={busy ? 'output' : 'idle'}
-              paused={!visible}
+              paused={!visible || !active || routeMoving}
               speed={busy ? 0.65 : composerFocused ? 0.6 : 0.38}
               energy={busy ? 0.46 : composerFocused ? 0.4 : 0.26}
               waviness={busy ? 2.4 : 1.2}
@@ -339,7 +354,25 @@ export function useAssistantController(active: boolean) {
   });
   // Conversations keep creation order. Streaming replies must not reorder the list.
   const refreshHistory = () =>
-    api.conversations().then((rows) => setHistory(sortConversations(rows)));
+    api.conversations().then((rows) => {
+      const next = sortConversations(rows);
+      setHistory((current) =>
+        current.length === next.length &&
+        current.every((item, i) => {
+          const other = next[i];
+          return (
+            item.id === other.id &&
+            item.title === other.title &&
+            item.created_at === other.created_at &&
+            item.updated_at === other.updated_at &&
+            (item.pinned_at ?? null) === (other.pinned_at ?? null) &&
+            (item.title_manual ?? 0) === (other.title_manual ?? 0)
+          );
+        })
+          ? current
+          : next,
+      );
+    });
   const refreshConfig = () => {
     void api
       .configured()
@@ -1040,32 +1073,48 @@ function AssistantConversation({
   });
   useEffect(() => () => navigationAnimation.current?.stop(), []);
   useEffect(() => () => clearTimeout(pasteFallback.current), []);
-  const navigateMessage = (id: string) => {
-    const scroll = conversation.current?.querySelector<HTMLElement>(
-      '.assistant-thread-switch > [data-present="true"] .assistant-chat-scroll',
-    );
-    const target = scroll?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-    if (!scroll || !target) return;
-    navigationAnimation.current?.stop();
-    scroll.dispatchEvent(new Event('assistant-navigate'));
-    const top =
-      scroll.scrollTop +
-      target.getBoundingClientRect().top -
-      scroll.getBoundingClientRect().top -
-      16;
-    navigationAnimation.current = animate(
-      scroll.scrollTop,
-      Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight)),
-      {
-        duration: reduced ? 0 : 0.54,
-        ease: appleEase,
-        onUpdate: (value) => {
-          scroll.scrollTop = value;
+  const navigateMessage = useCallback(
+    (id: string) => {
+      const scroll = conversation.current?.querySelector<HTMLElement>(
+        '.assistant-thread-switch > [data-present="true"] .assistant-chat-scroll',
+      );
+      const target = scroll?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+      if (!scroll || !target) return;
+      navigationAnimation.current?.stop();
+      scroll.dispatchEvent(new Event('assistant-navigate'));
+      const top =
+        scroll.scrollTop +
+        target.getBoundingClientRect().top -
+        scroll.getBoundingClientRect().top -
+        16;
+      navigationAnimation.current = animate(
+        scroll.scrollTop,
+        Math.max(0, Math.min(top, scroll.scrollHeight - scroll.clientHeight)),
+        {
+          duration: reduced ? 0 : 0.54,
+          ease: appleEase,
+          onUpdate: (value) => {
+            scroll.scrollTop = value;
+          },
         },
-      },
-    );
-    setActiveMessage(id);
-  };
+      );
+      setActiveMessage(id);
+    },
+    [reduced],
+  );
+  const navigationItems = useMemo(
+    () =>
+      messages
+        .filter((message) => message.role === 'user')
+        .map((message) => ({
+          id: message.id,
+          label:
+            message.text.trim() ||
+            message.attachments.map((attachment) => attachment.name).join('、') ||
+            '附件消息',
+        })),
+    [messages],
+  );
   return (
     <div
       ref={conversation}
@@ -1075,12 +1124,7 @@ function AssistantConversation({
     >
       <div className="assistant-middle">
         <LineSidebar
-          items={messages
-            .filter((m) => m.role === 'user')
-            .map((m) => ({
-              id: m.id,
-              label: m.text.trim() || m.attachments.map((a) => a.name).join('、') || '附件消息',
-            }))}
+          items={navigationItems}
           activeId={activeMessage}
           onItemClick={navigateMessage}
         />
@@ -1328,6 +1372,20 @@ function AssistantConversation({
   );
 }
 
+type AssistantController = ReturnType<typeof useAssistantController>;
+type MessageActions = Pick<
+  AssistantController,
+  | 'setPreviewAttachment'
+  | 'updateMessage'
+  | 'reviewDraft'
+  | 'afterDraftAction'
+  | 'continueMessage'
+  | 'retryDraft'
+  | 'updateOperation'
+  | 'afterOperation'
+  | 'registerOperationEditor'
+>;
+
 function AssistantMessages({
   controller,
   onActiveMessage,
@@ -1335,18 +1393,25 @@ function AssistantMessages({
   controller: ReturnType<typeof useAssistantController>;
   onActiveMessage: (id: string) => void;
 }) {
-  const {
-    selected,
-    newMessageIds,
-    pendingMessage,
-    messages,
-    sending,
-    stream,
-    updateMessage,
-    agentPhase,
-  } = controller;
-  const reduced = useMotionPreference(),
-    scroll = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const latest = useRef(controller);
+  latest.current = controller;
+  // Cached message elements keep stable handlers, but each action reads the
+  // latest controller (model, permissions, input and operation revisions).
+  const actions = useMemo<MessageActions>(
+    () => ({
+      setPreviewAttachment: (attachment) => latest.current.setPreviewAttachment(attachment),
+      updateMessage: (message) => latest.current.updateMessage(message),
+      reviewDraft: (message) => latest.current.reviewDraft(message),
+      afterDraftAction: (event) => latest.current.afterDraftAction(event),
+      continueMessage: () => latest.current.continueMessage(),
+      retryDraft: () => latest.current.retryDraft(),
+      updateOperation: (operation) => latest.current.updateOperation(operation),
+      afterOperation: (id) => latest.current.afterOperation(id),
+      registerOperationEditor: (...args) => latest.current.registerOperationEditor(...args),
+    }),
+    [],
+  );
   const updateActive = useCallback(() => {
     const el = scroll.current;
     if (!el || el.closest('[data-present="false"]')) return;
@@ -1359,229 +1424,267 @@ function AssistantMessages({
   const onScroll = useConversationReading({
     scroll,
     positions: controller.readingPositions.current,
-    conversation: selected ?? 'new-conversation',
+    conversation: controller.selected ?? 'new-conversation',
     active: controller.active && !controller.settings,
-    sending,
+    sending: controller.sending,
     updateActive,
   });
-  const displayedMessages = pendingMessage
-    ? [...messages, { ...pendingMessage, text: stream }]
-    : messages;
   return (
     <div
-      className={`assistant-chat-scroll ${messages.length ? 'has-messages' : ''}`}
+      className={`assistant-chat-scroll ${controller.messages.length ? 'has-messages' : ''}`}
       ref={scroll}
       onScroll={onScroll}
     >
-      {
-        <div className="assistant-messages">
-          {displayedMessages.map((m) => (
-            <motion.article
-              key={m.id}
-              data-message-id={m.id}
-              initial={newMessageIds.includes(m.id) ? { opacity: 0, y: 16, scale: 0.985 } : false}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: reduced ? 0 : 0.65, ease: appleEase }}
-              className={`assistant-message assistant-message-${m.role}`}
-              aria-label={m.role === 'user' ? '我的消息' : '助手回复'}
-            >
-              {m.role === 'assistant' && (
-                <span className="assistant-message-author">
-                  <Sparkles size={14} />
-                  工作台助手
-                </span>
-              )}
-              {m.role === 'assistant' && (
-                <AgentActivity steps={controller.steps.filter((s) => s.message_id === m.id)} />
-              )}
-              <div
-                className={`assistant-message-text ${m.role === 'assistant' && m.text ? 'assistant-markdown' : ''}`}
-              >
-                {(m.text ? (
-                  m.role === 'assistant' ? (
-                    <MarkdownMessage text={m.text} />
-                  ) : (
-                    m.text
-                  )
-                ) : null) ||
-                  (pendingMessage?.id === m.id ? (
-                    <ThoughtLine
-                      label={
-                        controller.steps
-                          .filter((s) => s.message_id === m.id && s.state === 'running')
-                          .at(-1)?.label ??
-                        (agentPhase === 'understanding'
-                          ? '正在理解需求'
-                          : agentPhase === 'drafting'
-                            ? '正在整理表单'
-                            : '正在回答')
-                      }
-                      glyph="none"
-                      collapsible={false}
-                      showTimer={false}
-                      color="var(--primary)"
-                      fontSize={13}
-                      settleDuration={320}
-                      style={
-                        {
-                          '--tl-ease-out': 'var(--motion-ease)',
-                          '--tl-ease-in-out': 'var(--motion-ease)',
-                        } as React.CSSProperties
-                      }
-                    />
-                  ) : null)}
-              </div>
-              {controller.operations
-                .filter((op) =>
-                  operationPresentations(op, controller.presentations).some(
-                    (p) => p.message_id === m.id,
-                  ),
-                )
-                .map((op) => {
-                  const latest = latestPresentation(op, controller.presentations);
-                  return op.superseded_by || latest.message_id !== m.id ? (
-                    <OperationReference
-                      key={op.id}
-                      operation={op}
-                      latest={latest}
-                      operations={controller.operations}
-                    />
-                  ) : (
-                    <OperationCard
-                      key={op.id}
-                      operation={op}
-                      disabled={sending}
-                      update={controller.updateOperation}
-                      feedback={controller.afterOperation}
-                      register={controller.registerOperationEditor}
-                    />
-                  );
-                })}
-              {m.attachments.length > 0 && (
-                <div className="assistant-message-files">
-                  {m.attachments.map((a) => (
-                    <button
-                      type="button"
-                      key={a.id}
-                      className="attachment-open"
-                      aria-label={`预览附件 ${a.name}`}
-                      onClick={() => controller.setPreviewAttachment(a)}
-                    >
-                      {a.kind === 'image' ? (
-                        <img src={a.content} alt={a.name} />
-                      ) : (
-                        <Paperclip size={14} />
-                      )}
-                      <span>{a.name}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {(m.proposals.length > 0 || m.draft_state !== 'none') && (
-                <DraftForms
-                  message={m}
-                  update={updateMessage}
-                  disabled={sending}
-                  review={() => controller.reviewDraft(m)}
-                  afterAction={controller.afterDraftAction}
-                />
-              )}
-              {m.notice && (
-                <div className="assistant-turn-notice" role="status">
-                  <span>{m.notice}</span>
-                  {m.response_status === 'partial' ? (
-                    <button
-                      className="text-button"
-                      disabled={sending}
-                      onClick={() => void controller.continueMessage()}
-                    >
-                      从这里继续
-                    </button>
-                  ) : m.related_draft_id ? (
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        document
-                          .querySelector<HTMLElement>(
-                            `.page-transition[data-page="assistant"][data-present="true"] .assistant-thread-switch > [data-present="true"] [data-message-id="${m.related_draft_id}"]`,
-                          )
-                          ?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
-                      }
-                    >
-                      查看草稿
-                    </button>
-                  ) : m.notice.includes('意图') ? (
-                    <button
-                      className="text-button"
-                      disabled={sending}
-                      onClick={() =>
-                        document
-                          .querySelector<HTMLTextAreaElement>(
-                            '.page-transition[data-page="assistant"][data-present="true"] .assistant-composer textarea',
-                          )
-                          ?.focus({ preventScroll: true })
-                      }
-                    >
-                      继续说明
-                    </button>
-                  ) : (
-                    <button
-                      className="text-button"
-                      disabled={sending}
-                      onClick={() => void controller.retryDraft()}
-                    >
-                      重新整理表单
-                    </button>
-                  )}
-                </div>
-              )}
-              {pendingMessage?.id !== m.id && (
-                <time className="assistant-message-time" dateTime={m.created_at}>
-                  {formatDate(localDate(new Date(m.created_at)))}{' '}
-                  {new Date(m.created_at).toLocaleTimeString('zh-CN', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </time>
-              )}
-            </motion.article>
-          ))}
-          {controller.operations
-            .filter(
-              (op) =>
-                !displayedMessages.some(
-                  (m) => m.id === latestPresentation(op, controller.presentations).message_id,
-                ),
-            )
-            .map((op) => (
-              <div className="agent-recovery" key={op.id}>
-                <p>保留的操作预览</p>
-                {op.superseded_by ? (
-                  <OperationReference
-                    operation={op}
-                    latest={latestPresentation(op, controller.presentations)}
-                    operations={controller.operations}
-                  />
-                ) : (
-                  <OperationCard
-                    operation={op}
-                    disabled={sending}
-                    update={controller.updateOperation}
-                    feedback={controller.afterOperation}
-                    register={controller.registerOperationEditor}
-                  />
-                )}
-              </div>
-            ))}
-          {controller.steps.some((s) => !displayedMessages.some((m) => m.id === s.message_id)) && (
-            <AgentActivity
-              steps={controller.steps.filter(
-                (s) => !displayedMessages.some((m) => m.id === s.message_id),
-              )}
-            />
-          )}
-        </div>
-      }
+      <MessageContent controller={controller} actions={actions} />
     </div>
   );
 }
+
+const MessageContent = memo(
+  function MessageContent({
+    controller,
+    actions,
+  }: {
+    controller: AssistantController;
+    actions: MessageActions;
+  }) {
+    const { newMessageIds, pendingMessage, messages, sending, stream, agentPhase } = controller;
+    const reduced = useMotionPreference();
+    const displayedMessages = pendingMessage
+      ? [...messages, { ...pendingMessage, text: stream }]
+      : messages;
+    const stepsByMessage = useMemo(() => {
+      const map = new Map<string, AgentStep[]>();
+      for (const step of controller.steps) {
+        const group = map.get(step.message_id) ?? [];
+        group.push(step);
+        map.set(step.message_id, group);
+      }
+      return map;
+    }, [controller.steps]);
+    const operationIndex = useMemo(() => {
+      const byMessage = new Map<string, { op: AgentOperation; latest: OperationPresentation }[]>();
+      const latestById = new Map<string, OperationPresentation>();
+      for (const op of controller.operations) {
+        const placements = operationPresentations(op, controller.presentations);
+        const latest = placements.at(-1)!;
+        latestById.set(op.id, latest);
+        for (const id of new Set(placements.map((p) => p.message_id))) {
+          const group = byMessage.get(id) ?? [];
+          group.push({ op, latest });
+          byMessage.set(id, group);
+        }
+      }
+      return { byMessage, latestById };
+    }, [controller.operations, controller.presentations]);
+    const displayedIds = new Set(displayedMessages.map((m) => m.id));
+    const orphanOperations = controller.operations.filter(
+      (op) => !displayedIds.has(operationIndex.latestById.get(op.id)!.message_id),
+    );
+    const orphanSteps = controller.steps.filter((step) => !displayedIds.has(step.message_id));
+    return (
+      <div className="assistant-messages">
+        {displayedMessages.map((m) => (
+          <motion.article
+            key={m.id}
+            data-message-id={m.id}
+            initial={newMessageIds.includes(m.id) ? { opacity: 0, y: 16, scale: 0.985 } : false}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ duration: reduced ? 0 : 0.65, ease: appleEase }}
+            className={`assistant-message assistant-message-${m.role}`}
+            aria-label={m.role === 'user' ? '我的消息' : '助手回复'}
+          >
+            {m.role === 'assistant' && (
+              <span className="assistant-message-author">
+                <Sparkles size={14} />
+                工作台助手
+              </span>
+            )}
+            {m.role === 'assistant' && <AgentActivity steps={stepsByMessage.get(m.id) ?? []} />}
+            <div
+              className={`assistant-message-text ${m.role === 'assistant' && m.text ? 'assistant-markdown' : ''}`}
+            >
+              {(m.text ? (
+                m.role === 'assistant' ? (
+                  <MarkdownMessage text={m.text} />
+                ) : (
+                  m.text
+                )
+              ) : null) ||
+                (pendingMessage?.id === m.id ? (
+                  <ThoughtLine
+                    label={
+                      (stepsByMessage.get(m.id) ?? []).filter((s) => s.state === 'running').at(-1)
+                        ?.label ??
+                      (agentPhase === 'understanding'
+                        ? '正在理解需求'
+                        : agentPhase === 'drafting'
+                          ? '正在整理表单'
+                          : '正在回答')
+                    }
+                    glyph="none"
+                    collapsible={false}
+                    showTimer={false}
+                    color="var(--primary)"
+                    fontSize={13}
+                    settleDuration={320}
+                    style={
+                      {
+                        '--tl-ease-out': 'var(--motion-ease)',
+                        '--tl-ease-in-out': 'var(--motion-ease)',
+                      } as React.CSSProperties
+                    }
+                  />
+                ) : null)}
+            </div>
+            {(operationIndex.byMessage.get(m.id) ?? []).map(({ op, latest }) => {
+              return op.superseded_by || latest.message_id !== m.id ? (
+                <OperationReference
+                  key={op.id}
+                  operation={op}
+                  latest={latest}
+                  operations={controller.operations}
+                />
+              ) : (
+                <OperationCard
+                  key={op.id}
+                  operation={op}
+                  disabled={sending}
+                  update={actions.updateOperation}
+                  feedback={actions.afterOperation}
+                  register={actions.registerOperationEditor}
+                />
+              );
+            })}
+            {m.attachments.length > 0 && (
+              <div className="assistant-message-files">
+                {m.attachments.map((a) => (
+                  <button
+                    type="button"
+                    key={a.id}
+                    className="attachment-open"
+                    aria-label={`预览附件 ${a.name}`}
+                    onClick={() => actions.setPreviewAttachment(a)}
+                  >
+                    {a.kind === 'image' ? (
+                      <img src={a.content} alt={a.name} />
+                    ) : (
+                      <Paperclip size={14} />
+                    )}
+                    <span>{a.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {(m.proposals.length > 0 || m.draft_state !== 'none') && (
+              <DraftForms
+                message={m}
+                update={actions.updateMessage}
+                disabled={sending}
+                review={() => actions.reviewDraft(m)}
+                afterAction={actions.afterDraftAction}
+              />
+            )}
+            {m.notice && (
+              <div className="assistant-turn-notice" role="status">
+                <span>{m.notice}</span>
+                {m.response_status === 'partial' ? (
+                  <button
+                    className="text-button"
+                    disabled={sending}
+                    onClick={() => void actions.continueMessage()}
+                  >
+                    从这里继续
+                  </button>
+                ) : m.related_draft_id ? (
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      document
+                        .querySelector<HTMLElement>(
+                          `.page-transition[data-page="assistant"][data-present="true"] .assistant-thread-switch > [data-present="true"] [data-message-id="${m.related_draft_id}"]`,
+                        )
+                        ?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+                    }
+                  >
+                    查看草稿
+                  </button>
+                ) : m.notice.includes('意图') ? (
+                  <button
+                    className="text-button"
+                    disabled={sending}
+                    onClick={() =>
+                      document
+                        .querySelector<HTMLTextAreaElement>(
+                          '.page-transition[data-page="assistant"][data-present="true"] .assistant-composer textarea',
+                        )
+                        ?.focus({ preventScroll: true })
+                    }
+                  >
+                    继续说明
+                  </button>
+                ) : (
+                  <button
+                    className="text-button"
+                    disabled={sending}
+                    onClick={() => void actions.retryDraft()}
+                  >
+                    重新整理表单
+                  </button>
+                )}
+              </div>
+            )}
+            {pendingMessage?.id !== m.id && (
+              <time className="assistant-message-time" dateTime={m.created_at}>
+                {formatDate(localDate(new Date(m.created_at)))}{' '}
+                {new Date(m.created_at).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </time>
+            )}
+          </motion.article>
+        ))}
+        {orphanOperations.map((op) => (
+          <div className="agent-recovery" key={op.id}>
+            <p>保留的操作预览</p>
+            {op.superseded_by ? (
+              <OperationReference
+                operation={op}
+                latest={operationIndex.latestById.get(op.id)!}
+                operations={controller.operations}
+              />
+            ) : (
+              <OperationCard
+                operation={op}
+                disabled={sending}
+                update={actions.updateOperation}
+                feedback={actions.afterOperation}
+                register={actions.registerOperationEditor}
+              />
+            )}
+          </div>
+        ))}
+        {orphanSteps.length > 0 && <AgentActivity steps={orphanSteps} />}
+      </div>
+    );
+  },
+  (previous, next) => {
+    // Background turns continue in the controller; refresh the parked UI once
+    // it becomes active, without rebuilding it on each streamed chunk offscreen.
+    if (!next.controller.active) return true;
+    const keys = [
+      'selected',
+      'newMessageIds',
+      'pendingMessage',
+      'messages',
+      'sending',
+      'stream',
+      'agentPhase',
+      'operations',
+      'presentations',
+      'steps',
+    ] as const;
+    return keys.every((key) => previous.controller[key] === next.controller[key]);
+  },
+);
