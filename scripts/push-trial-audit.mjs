@@ -13,8 +13,8 @@ export async function auditPushTrial(page, { out }) {
     await settle();
     for (const sequence of [
       [
-        ['设置', 750],
-        ['总览', 750],
+        ['设置', 850],
+        ['总览', 850],
       ],
       [
         ['设置', 40],
@@ -109,8 +109,6 @@ export async function auditPushTrial(page, { out }) {
           assert(Math.abs(frame.parallaxError) < 0.2, 'Background lost the shared 15% progress');
         assert.equal(frame.foreground, '2', 'Foreground layer order changed');
         const previous = trace.frames[index - 1];
-        if (previous && previous.front === frame.front)
-          assert(frame.y <= previous.y + 0.2, 'Cover reversed downward during interruption');
         if (previous && previous.front !== frame.front)
           assert(
             Math.abs(previous.y + previous.h) < 0.2,
@@ -144,10 +142,18 @@ export async function auditPushTrial(page, { out }) {
         trace.frames.some((f) => f.y < -1),
         'Forward push did not move upward',
       );
-      if (sequence[0][1] === 750)
+      if (sequence[0][1] === 850)
         assert(
           trace.frames.some((f) => f.front === 'dashboard' && f.y < -1 && f.y > -f.h + 1),
           'Overview did not cover upward on normal return',
+        );
+      else
+        assert(
+          trace.frames.some((frame, index) => {
+            const previous = trace.frames[index - 1];
+            return previous && frame.front === previous.front && frame.y > previous.y + 0.5;
+          }),
+          'Interrupted cover did not reverse downward from its current position',
         );
       records.push({ theme, sequence, ...trace });
     }
@@ -205,6 +211,6 @@ export async function auditPushTrial(page, { out }) {
     themes: 2,
     sequences: records.length,
     checks:
-      'upward incoming cover both ways, synchronized 15% parallax, latest-request handoff, rest, reading position, third-route interruption, reduced motion',
+      'upward normal entry both ways, immediate downward reversal, synchronized 15% parallax, rest, reading position, third-route interruption, reduced motion',
   };
 }
