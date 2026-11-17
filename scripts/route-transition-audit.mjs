@@ -27,6 +27,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           const previous = document.querySelector('.route-switch > [data-present="false"]');
           const style = getComputedStyle(pane),
             matrix = new DOMMatrixReadOnly(style.transform);
+          const contentStyle = getComputedStyle(pane.querySelector('.route-content'));
           if (!nativeTransform)
             nativeTransform = pane
               .getAnimations()
@@ -42,6 +43,8 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
             opacity: Number(style.opacity),
             transform: style.transform,
             background: style.backgroundColor,
+            contentTransform: contentStyle.transform,
+            contentWillChange: contentStyle.willChange,
             previousOpacity: previous ? Number(getComputedStyle(previous).opacity) : null,
           });
           last = now;
@@ -94,6 +97,12 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           settled.length > 0 &&
             settled.every((frame) => frame.x === 0 && frame.y === 0 && frame.opacity === 1),
           `${name}: late reset ${JSON.stringify(settled.map(({ ms, x, y, opacity }) => ({ ms, x, y, opacity })))}`,
+        );
+        assert(
+          settled.every(
+            (frame) => frame.contentTransform === 'none' && frame.contentWillChange === 'auto',
+          ),
+          `${name}: static content retained a forced raster layer`,
         );
       }
       results.push({

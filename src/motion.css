@@ -292,9 +292,3 @@ textarea,
   height: 100%;
   min-height: 0;
 }
-/* Keep a fixed drawing plane on content only. The animated pane retains the
-   frozen scale, opacity, timing and cleanup recipe. */
-.page-transition .route-content {
-  will-change: transform;
-  transform: translateZ(0);
-}
