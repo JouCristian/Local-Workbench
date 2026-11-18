@@ -118,8 +118,10 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
                 key={value}
                 aria-pressed={theme === value}
                 className={`theme-option ${theme === value ? 'selected' : ''}`}
-                onClick={() => void setTheme(value).catch(() => {})}
-                disabled={busy || !themeReady || themeSaving}
+                onClick={() => {
+                  if (!themeSaving && theme !== value) void setTheme(value).catch(() => {});
+                }}
+                disabled={busy || !themeReady}
               >
                 <span className={`theme-preview ${value}`}>
                   <span />

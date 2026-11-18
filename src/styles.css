@@ -1324,29 +1324,37 @@ kbd,
   gap: 7px;
 }
 .theme-preview {
+  --preview-canvas: var(--light-canvas);
+  --preview-sidebar: var(--light-sidebar);
+  --preview-border: var(--light-border);
   height: 60px;
   width: 100%;
   display: flex;
   gap: 4px;
   padding: 8px;
-  border: 1px solid var(--border);
-  background: var(--canvas);
+  border: 1px solid var(--preview-border);
+  background: var(--preview-canvas);
   border-radius: 4px;
 }
 .theme-preview span {
-  background: var(--border);
+  background: var(--preview-border);
   flex: 1;
   border-radius: 2px;
 }
 .theme-preview span:first-child {
   flex: 0.4;
-  background: var(--sidebar);
+  background: var(--preview-sidebar);
 }
 .theme-preview.dark {
-  background: var(--text);
+  --preview-canvas: var(--dark-canvas);
+  --preview-sidebar: var(--dark-sidebar);
+  --preview-border: var(--dark-border);
 }
 .theme-preview.system {
-  background: linear-gradient(90deg, var(--canvas) 50%, var(--text) 50%);
+  background: linear-gradient(90deg, var(--light-canvas) 58%, var(--dark-canvas) 58%);
+}
+.theme-preview.system span:last-child {
+  background: var(--dark-border);
 }
 .font-size-setting {
   border-top: 1px solid var(--border);

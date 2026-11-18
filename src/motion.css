@@ -2,6 +2,37 @@
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-sidebar: 420ms;
   --motion-fast: 180ms;
+  --motion-theme: 480ms;
+}
+
+:root:active-view-transition-type(color-scheme)::view-transition {
+  pointer-events: none;
+}
+:root:active-view-transition-type(color-scheme)::view-transition-group(root) {
+  animation: none;
+}
+:root:active-view-transition-type(color-scheme)::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+:root:active-view-transition-type(color-scheme)::view-transition-old(root) {
+  z-index: 1;
+  animation: theme-crossfade var(--motion-theme) var(--motion-ease) both;
+  mix-blend-mode: normal;
+}
+@keyframes theme-crossfade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:active-view-transition-type(color-scheme)::view-transition-old(root) {
+    animation: none;
+    opacity: 0;
+  }
 }
 /* A single width drives the grid and drawer, so reversal continues from the current size. */
 .app-shell {

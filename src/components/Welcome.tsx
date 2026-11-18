@@ -4,8 +4,8 @@ import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { useStore } from '../state';
 import { appleEase, useMotionPreference } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
-import mark from '../assets/welcome-mark.svg';
-import darkMark from '../assets/welcome-mark-dark.svg';
+import mark from '../assets/welcome-mark.svg?inline';
+import darkMark from '../assets/welcome-mark-dark.svg?inline';
 import '../welcome.css';
 
 export const localModePreference = 'local-workbench:continue-locally';
@@ -277,8 +277,10 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
         <button
           type="button"
           className="welcome-text-button"
-          disabled={themeSaving}
-          onClick={onContinue}
+          aria-disabled={themeSaving}
+          onClick={() => {
+            if (!themeSaving) onContinue();
+          }}
         >
           继续使用本地模式
         </button>

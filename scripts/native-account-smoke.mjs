@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -80,6 +81,32 @@ try {
   const themeToggle = welcome.locator('.welcome-theme-toggle');
   const waitForTheme = (theme) =>
     page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
+  const themeFade = async (button, scheme) => {
+    await button.click();
+    await waitForTheme(scheme);
+    await page.waitForFunction(() => {
+      const oldPage = getComputedStyle(document.documentElement, '::view-transition-old(root)');
+      return oldPage.animationName === 'theme-crossfade' && Number(oldPage.opacity) < 0.95;
+    });
+    const timing = await page.evaluate(async () => {
+      const animation = document
+        .getAnimations()
+        .find((item) => item.animationName === 'theme-crossfade');
+      const root = document.documentElement;
+      const { animationDuration: duration, animationTimingFunction: easing } = getComputedStyle(
+        root,
+        '::view-transition-old(root)',
+      );
+      const { animationName: geometry } = getComputedStyle(root, '::view-transition-group(root)');
+      await animation.finished;
+      return { duration, easing, geometry };
+    });
+    assert.deepEqual(timing, {
+      duration: '0.48s',
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      geometry: 'none',
+    });
+  };
   const savedTheme = () => {
     const connection = new DatabaseSync(databasePath, { readOnly: true });
     try {
@@ -94,6 +121,16 @@ try {
   assert.equal(savedTheme(), undefined, 'Following the system should not write a preference.');
   await page.emulateMedia({ colorScheme: 'light' });
   await waitForTheme('light');
+  const titlebar = page.getByRole('banner', { name: '窗口标题栏' });
+  const minimize = titlebar.getByRole('button', { name: '最小化窗口' });
+  const maximize = titlebar.getByRole('button', { name: '最大化窗口' });
+  const restoreWindow = titlebar.getByRole('button', { name: '还原窗口' });
+  const close = titlebar.getByRole('button', { name: '关闭窗口' });
+  await Promise.all([minimize.waitFor(), maximize.waitFor(), close.waitFor()]);
+  await maximize.click();
+  await restoreWindow.waitFor();
+  await restoreWindow.click();
+  await maximize.waitFor();
   assert(await page.locator('.app-shell').evaluate((element) => element.inert));
   await page.keyboard.press('Control+n');
   assert.equal(await page.locator('dialog[open]').count(), 0);
@@ -158,8 +195,7 @@ try {
   assert.equal(focus.outline, 'none');
   assert.notEqual(focus.glow, 'none');
   await name.fill('示例账户');
-  await themeToggle.click();
-  await waitForTheme('dark');
+  await themeFade(themeToggle, 'dark');
   assert.equal(await themeToggle.getAttribute('aria-label'), '切换到浅色模式');
   assert.equal(await name.inputValue(), '示例账户', 'Changing theme erased the form.');
   assert((await logoBrightness()) > 180, 'Welcome mark should use a light outline in dark mode.');
@@ -364,9 +400,50 @@ try {
   await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
   const darkOption = page.getByRole('button', { name: '深色', exact: true });
   const lightOption = page.getByRole('button', { name: '浅色', exact: true });
+  const systemOption = page.getByRole('button', { name: '跟随系统', exact: true });
   assert.equal(await darkOption.getAttribute('aria-pressed'), 'true');
-  await lightOption.click();
-  await waitForTheme('light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.evaluate(() => {
+    const root = document.documentElement;
+    const options = [...document.querySelectorAll('.theme-option')];
+    const samples = { themeWrites: 0, frames: 0, dimmed: false, animated: false };
+    const observer = new MutationObserver((records) => (samples.themeWrites += records.length));
+    observer.observe(root, { attributeFilter: ['data-theme'] });
+    let frame;
+    const read = () => {
+      samples.frames++;
+      samples.dimmed ||= options.some(
+        (option) => option.disabled || getComputedStyle(option).opacity !== '1',
+      );
+      samples.animated ||= root.matches(':active-view-transition-type(color-scheme)');
+      frame = requestAnimationFrame(read);
+    };
+    frame = requestAnimationFrame(read);
+    window.finishThemeAudit = () => {
+      samples.themeWrites += observer.takeRecords().length;
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      return samples;
+    };
+  });
+  for (const [button, preference] of [
+    [systemOption, 'system'],
+    [darkOption, 'dark'],
+    [systemOption, 'system'],
+    [darkOption, 'dark'],
+  ]) {
+    await button.click();
+    await page
+      .locator(`.theme-option[aria-pressed="true"]`)
+      .filter({ hasText: preference === 'dark' ? '深色' : '跟随系统' })
+      .waitFor();
+    assert.equal(savedTheme(), preference);
+  }
+  const { frames, ...unchanged } = await page.evaluate(() => window.finishThemeAudit());
+  assert(frames > 0);
+  assert.deepEqual(unchanged, { themeWrites: 0, dimmed: false, animated: false });
+  await page.screenshot({ path: `${output}/settings-dark.png` });
+  await themeFade(lightOption, 'light');
   assert.equal(savedTheme(), 'light');
   const nav = page.getByRole('navigation', { name: '主要导航' });
   for (const [label, locator] of [
@@ -395,6 +472,11 @@ try {
   assert(stillFrame === (await canvasPixels()), 'Reduced motion should keep particles static.');
   await themeToggle.click();
   await waitForTheme('dark');
+  assert(
+    !(await page.evaluate(() =>
+      document.documentElement.matches(':active-view-transition-type(color-scheme)'),
+    )),
+  );
   const darkStillFrame = await canvasPixels();
   assert.notEqual(darkStillFrame, stillFrame, 'Theme changing did not repaint the canvas.');
   await page.waitForTimeout(250);
@@ -406,12 +488,30 @@ try {
   await waitForTheme('dark');
   assert.equal(savedTheme(), 'dark');
   assert.equal(await welcome.count(), 0, 'Local choice did not survive reload.');
+  await account.click();
+  await page.getByRole('button', { name: '查看登录界面' }).click();
+  await welcome.waitFor();
+  await minimize.click();
+  await page.waitForFunction(
+    () => window.__TAURI_INTERNALS__.invoke('plugin:window|is_minimized', { label: 'main' }),
+    null,
+    { polling: 100, timeout: 5000 },
+  );
+  const exited = once(child, 'exit', { signal: AbortSignal.timeout(9000) });
+  // The minimized WebView still accepts DOM evaluation, even though pointer input is hidden.
+  const [exitCode] = await Promise.all([
+    exited.then(([code]) => code),
+    close.evaluate((button) => {
+      setTimeout(() => button.click(), 0);
+    }),
+  ]);
+  assert.equal(exitCode, 0, 'The welcome close button did not exit the native app.');
   assert.deepEqual(issues, []);
   assert.deepEqual([...external], []);
   const metrics = { medianFrameMs: intervals[60], p95FrameMs: intervals[114] };
   await writeFile(`${output}/result.json`, JSON.stringify(metrics, null, 2));
   console.log(
-    'Windows WebView2: shared theme and persistence, welcome transitions, local mode, profile, reduced motion, and core pages passed.',
+    'Windows WebView2: theme fade, same-color preferences, welcome window controls, account transitions, and core pages passed.',
     metrics,
   );
 } finally {

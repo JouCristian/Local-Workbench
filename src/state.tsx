@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from 'react';
 import { repository } from './data/repository';
+import { useColorScheme } from './presentation/themeTransition';
 import {
   emptyData,
   type Data,
@@ -89,7 +90,8 @@ export function Provider({ children }: { children: ReactNode }) {
     () => matchMedia('(prefers-color-scheme: dark)').matches,
   );
   const theme = savedTheme ?? 'system';
-  const colorScheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+  const targetScheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
+  const colorScheme = useColorScheme(targetScheme, savedTheme !== null);
   const [fontScale, updateFontScale] = useState('standard');
   const [accent, updateAccent] = useState<Accent>('blue');
   const [dashboardLayout, updateLayout] = useState<DashboardLayout>({ ...defaultLayout });
@@ -137,9 +139,6 @@ export function Provider({ children }: { children: ReactNode }) {
     media.addEventListener('change', sync);
     return () => media.removeEventListener('change', sync);
   }, []);
-  useLayoutEffect(() => {
-    document.documentElement.dataset.theme = colorScheme;
-  }, [colorScheme]);
   async function mutate<T>(work: () => Promise<T>): Promise<T> {
     setBusy(true);
     try {
