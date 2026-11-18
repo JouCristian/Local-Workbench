@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, UserRound } from 'lucide-react';
 import { AnimatePresence, LayoutGroup, motion, useIsPresent } from 'motion/react';
 import { appleEase, useMotionPreference } from './motion';
@@ -9,7 +9,51 @@ import '../welcome.css';
 export const localModePreference = 'local-workbench:continue-locally';
 
 type Mode = 'intro' | 'login' | 'register';
-const spring = { type: 'spring', stiffness: 420, damping: 38 } as const;
+const spring = { type: 'spring', stiffness: 280, damping: 32 } as const;
+
+function WelcomeText({
+  text,
+  delay = 0,
+  measure = text,
+  icon,
+  reduced,
+}: {
+  text: string;
+  delay?: number;
+  measure?: string;
+  icon?: ReactNode;
+  reduced: boolean;
+}) {
+  return (
+    <span className="welcome-text-motion" aria-hidden="true">
+      <span className="welcome-text-line welcome-text-measure">
+        {icon}
+        {measure}
+      </span>
+      {reduced ? (
+        <span className="welcome-text-line">
+          {icon}
+          {text}
+        </span>
+      ) : (
+        <AnimatePresence initial={false} mode="wait">
+          <motion.span
+            className="welcome-text-line"
+            key={text}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -5, transition: { duration: 0.18, ease: appleEase } }}
+            transition={{ duration: 0.36, ease: appleEase, delay }}
+            data-welcome-text
+          >
+            {icon}
+            {text}
+          </motion.span>
+        </AnimatePresence>
+      )}
+    </span>
+  );
+}
 
 function PasswordField({ label, confirm = false }: { label: string; confirm?: boolean }) {
   const [visible, setVisible] = useState(false);
@@ -47,6 +91,13 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
   const form = useRef<HTMLFormElement>(null);
   const expanded = mode !== 'intro';
   const registering = mode === 'register';
+  const title = registering ? '创建账户' : '欢迎回来';
+  const subtitle = registering ? '注册以使用个人工作台' : '登录以继续使用工作台';
+  const primaryLabel = registering ? '注册账户' : expanded ? '登录工作台' : '登录';
+  const alternateLabel = registering ? '登录' : '注册';
+  const status = notice
+    ? `${registering ? '注册' : '登录'}暂未开放，可继续使用本地模式。`
+    : '账户功能暂未开放';
   const transition = { layout: reduced ? { duration: 0 } : spring };
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -63,15 +114,15 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
     exit: {
       opacity: 0,
       y: reduced ? 0 : 7,
-      transition: { duration: reduced ? 0 : 0.13, ease: appleEase },
+      transition: { duration: reduced ? 0 : 0.2, ease: appleEase },
     },
     transition: {
       opacity: {
-        duration: reduced ? 0 : 0.21,
+        duration: reduced ? 0 : 0.34,
         ease: appleEase,
-        delay: reduced ? 0 : 0.045 * index,
+        delay: reduced ? 0 : 0.075 * index,
       },
-      y: reduced ? { duration: 0 } : { ...spring, delay: 0.045 * index },
+      y: reduced ? { duration: 0 } : { ...spring, delay: 0.075 * index },
     },
   });
   return (
@@ -111,10 +162,18 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
                 transition={transition}
                 className="welcome-copy"
               >
-                <h1 id="welcome-title" ref={heading} tabIndex={-1}>
-                  {registering ? '创建账户' : '欢迎回来'}
+                <h1 id="welcome-title" ref={heading} tabIndex={-1} aria-label={title}>
+                  <WelcomeText text={title} reduced={reduced} />
                 </h1>
-                <p>{registering ? '注册以使用个人工作台' : '登录以继续使用工作台'}</p>
+                <p>
+                  <span className="sr-only">{subtitle}</span>
+                  <WelcomeText
+                    text={subtitle}
+                    measure="登录以继续使用工作台"
+                    delay={0.07}
+                    reduced={reduced}
+                  />
+                </p>
               </motion.div>
               <form
                 className="welcome-form"
@@ -157,9 +216,9 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
                   transition={transition}
                   type="submit"
                   className="welcome-submit"
+                  aria-label={primaryLabel}
                 >
-                  <UserRound aria-hidden="true" />
-                  {registering ? '注册账户' : expanded ? '登录工作台' : '登录'}
+                  <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
                 </motion.button>
                 <motion.button
                   layout="position"
@@ -167,9 +226,10 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
                   transition={transition}
                   type="button"
                   className="welcome-switch welcome-text-button"
+                  aria-label={alternateLabel}
                   onClick={() => changeMode(registering ? 'login' : 'register')}
                 >
-                  {registering ? '登录' : '注册'}
+                  <WelcomeText text={alternateLabel} reduced={reduced} />
                 </motion.button>
                 {expanded && (
                   <div className="welcome-helper">
@@ -180,12 +240,15 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
                     >
                       返回
                     </button>
-                    <p role="status">
-                      {notice
-                        ? registering
-                          ? '注册暂未开放，可继续使用本地模式。'
-                          : '登录暂未开放，可继续使用本地模式。'
-                        : '账户功能暂未开放'}
+                    <p>
+                      <span className="sr-only" role="status">
+                        {status}
+                      </span>
+                      <WelcomeText
+                        text={status}
+                        measure="登录暂未开放，可继续使用本地模式。"
+                        reduced={reduced}
+                      />
                     </p>
                   </div>
                 )}

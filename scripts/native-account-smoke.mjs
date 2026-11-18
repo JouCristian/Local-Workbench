@@ -125,7 +125,42 @@ try {
   assert.equal(await password.getAttribute('type'), 'password');
   await password.press('Enter');
   assert.match(await welcome.getByRole('status').innerText(), /登录暂未开放/);
-  await welcome.getByRole('button', { name: '注册', exact: true }).click();
+  const copyFrames = await welcome.evaluate(async (element) => {
+    const register = element.querySelector('.welcome-switch');
+    const title = element.querySelector('#welcome-title');
+    const samples = [];
+    const start = performance.now();
+    register.click();
+    await new Promise((done) => {
+      const record = (now) => {
+        const nodes = [...title.querySelectorAll('[data-welcome-text]')];
+        samples.push({
+          text: nodes[0]?.textContent,
+          opacity: nodes[0] ? Number(getComputedStyle(nodes[0]).opacity) : null,
+          count: nodes.length,
+          height: title.offsetHeight,
+        });
+        if (now - start < 780) requestAnimationFrame(record);
+        else done();
+      };
+      requestAnimationFrame(record);
+    });
+    return samples;
+  });
+  assert(
+    copyFrames.every(({ count }) => count <= 1),
+    'Titles overlapped during the handoff.',
+  );
+  assert.equal(new Set(copyFrames.map(({ height }) => height)).size, 1, 'Title height shifted.');
+  for (const text of ['欢迎回来', '创建账户']) {
+    assert(
+      copyFrames.some(
+        (frame) => frame.text === text && frame.opacity > 0.03 && frame.opacity < 0.97,
+      ),
+      `${text} switched without an opacity transition.`,
+    );
+  }
+  assert.equal(copyFrames.at(-1).text, '创建账户');
   const confirmation = welcome.getByLabel('确认密码', { exact: true });
   await confirmation.waitFor();
   assert.equal(await name.inputValue(), '');
@@ -211,6 +246,9 @@ try {
   await welcome.waitFor();
   await canvas.waitFor();
   assert(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
+  await welcome.getByRole('button', { name: '注册', exact: true }).click();
+  assert.equal(await welcome.locator('#welcome-title').innerText(), '创建账户');
+  assert.equal(await welcome.locator('[data-welcome-text]').count(), 0);
   await page.waitForTimeout(120);
   const canvasPixels = () => canvas.evaluate((element) => element.toDataURL());
   const stillFrame = await canvasPixels();

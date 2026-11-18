@@ -97,6 +97,23 @@
   font-size: clamp(1.03rem, 2.22vh, 1.5rem);
   line-height: 1.42;
 }
+.welcome-text-motion {
+  display: inline-grid;
+  max-width: 100%;
+  vertical-align: top;
+  overflow: clip;
+  overflow-clip-margin: 2px;
+}
+.welcome-text-line {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: inherit;
+  gap: inherit;
+}
+.welcome-text-measure {
+  visibility: hidden;
+}
 .welcome-form {
   position: relative;
   margin-top: var(--welcome-form-gap);
@@ -178,11 +195,18 @@
   color: var(--welcome-canvas);
   font-size: clamp(1.18rem, 2.55vh, 1.72rem);
   font-weight: 630;
+  transition:
+    width 480ms var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease);
 }
 .welcome-submit svg {
   width: clamp(19px, 2.65vh, 25px);
   height: auto;
   stroke-width: 1.65;
+}
+.welcome-submit .welcome-text-motion {
+  justify-content: center;
+  gap: inherit;
 }
 .welcome-content[data-mode='intro'] .welcome-submit {
   width: 94.5%;
@@ -218,6 +242,9 @@
   text-align: right;
   color: var(--welcome-muted);
   font-size: 0.88rem;
+}
+.welcome-helper .welcome-text-line {
+  justify-content: flex-end;
 }
 .workbench-welcome button:focus-visible,
 .titlebar-welcome button:focus-visible {
