@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { chromium } from 'playwright';
+
+const output = 'artifacts/account-ui';
+await mkdir(output, { recursive: true });
+const profile = await mkdtemp(join(tmpdir(), 'workbench-account-webview-'));
+const child = spawn(resolve('src-tauri/target/debug/local-workbench.exe'), [], {
+  windowsHide: true,
+  stdio: 'ignore',
+  env: {
+    ...process.env,
+    WEBVIEW2_USER_DATA_FOLDER: profile,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=19383',
+  },
+});
+let browser, page;
+try {
+  for (let attempt = 0; attempt < 35; attempt++) {
+    try {
+      browser = await chromium.connectOverCDP('http://127.0.0.1:19383', { timeout: 800 });
+      break;
+    } catch {
+      if (child.exitCode !== null) throw new Error('Native window exited before startup.');
+      await new Promise((done) => setTimeout(done, 350));
+    }
+  }
+  assert(browser, 'Native WebView2 did not become available.');
+  page = browser.contexts()[0].pages()[0];
+  const issues = [];
+  const external = new Set();
+  page.on('pageerror', (error) => issues.push(error.message));
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (!['127.0.0.1', 'ipc.localhost', 'tauri.localhost'].includes(url.hostname)) {
+      external.add(url.origin);
+      return route.abort();
+    }
+    return route.continue();
+  });
+  const welcome = page.locator('.workbench-welcome');
+  const canvas = welcome.locator('canvas');
+  const next = welcome.getByRole('button', { name: '继续使用本地模式' });
+  const continueLocal = async () => {
+    await next.click();
+    await welcome.waitFor({ state: 'detached' });
+    const notice = page.getByRole('dialog', { name: '日程时间已过' });
+    await notice.waitFor({ timeout: 1800 }).catch(() => {});
+    if (await notice.isVisible()) await notice.getByRole('button', { name: '暂不处理' }).click();
+  };
+  await welcome.getByRole('heading', { name: '欢迎回来。' }).waitFor();
+  assert(await page.locator('.app-shell').evaluate((element) => element.inert));
+  await page.keyboard.press('Control+n');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  const initial = await canvas.evaluate((element) => ({
+    width: element.width,
+    height: element.height,
+  }));
+  assert(initial.width > 300 && initial.height > 200 && initial.width * initial.height < 482000);
+  const view = { width: 1380, height: 920 };
+  await page.setViewportSize(view);
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${output}/welcome.png` });
+  const frameA = await canvas.screenshot();
+  const intervals = await page.evaluate(
+    () =>
+      new Promise((done) => {
+        const samples = [];
+        let last;
+        function sample(now) {
+          if (last !== undefined) samples.push(now - last);
+          last = now;
+          if (samples.length < 120) requestAnimationFrame(sample);
+          else done(samples.sort((a, b) => a - b));
+        }
+        requestAnimationFrame(sample);
+      }),
+  );
+  const frameB = await canvas.screenshot();
+  assert(!frameA.equals(frameB), 'Side Rays image did not change.');
+  assert(intervals[114] < 50, 'WebView2 frame callbacks show sustained gaps.');
+  const name = welcome.getByRole('textbox', { name: '账户名称' });
+  assert(!(await name.evaluate((element) => element === document.activeElement)));
+  await name.click();
+  await page.waitForTimeout(230);
+  const focus = await name.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { outline: style.outlineStyle, glow: style.boxShadow };
+  });
+  assert.equal(focus.outline, 'none');
+  assert.notEqual(focus.glow, 'none');
+  await name.fill('示例账户');
+  const password = welcome.getByLabel('密码', { exact: true });
+  await password.fill('fixture-only');
+  await welcome.getByRole('button', { name: '显示密码' }).click();
+  assert.equal(await password.getAttribute('type'), 'text');
+  await welcome.getByRole('button', { name: '隐藏密码' }).click();
+  assert.equal(await password.getAttribute('type'), 'password');
+  await password.press('Enter');
+  assert.match(await welcome.getByRole('status').innerText(), /登录暂未开放/);
+  await welcome.getByRole('button', { name: '创建账户' }).click();
+  assert.match(await welcome.getByRole('status').innerText(), /创建账户暂未开放/);
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
+    null,
+  );
+  await page.setViewportSize({ width: 360, height: 480 });
+  await next.scrollIntoViewIfNeeded();
+  assert(await welcome.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  await page.screenshot({ path: `${output}/welcome-narrow.png` });
+  await page.setViewportSize(view);
+  await continueLocal();
+  await page.locator('.dashboard-page').waitFor();
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
+    '1',
+  );
+  const account = page.getByRole('button', { name: '个人资料', exact: true });
+  const nameLabel = account.locator('.sidebar-account-name');
+  const expand = page.getByRole('button', { name: '展开侧边栏' });
+  if (await expand.isVisible()) await expand.click();
+  await nameLabel.waitFor();
+  await account.click();
+  await page.getByRole('heading', { name: '个人资料' }).waitFor();
+  assert.equal(await account.getAttribute('aria-current'), 'page');
+  await page.waitForTimeout(480);
+  await page.screenshot({
+    path: `${output}/profile.png`,
+    style: '.sidebar-project, .nav-count { visibility: hidden !important; }',
+  });
+  await page.getByRole('button', { name: '收起侧边栏' }).click();
+  await nameLabel.waitFor({ state: 'hidden' });
+  await page.waitForTimeout(430);
+  const centerOffset = await account.evaluate((element) => {
+    const avatar = element.querySelector('.account-avatar').getBoundingClientRect();
+    const button = element.getBoundingClientRect();
+    return Math.abs(avatar.x + avatar.width / 2 - button.x - button.width / 2);
+  });
+  assert(centerOffset < 2, 'Collapsed profile avatar is not centered.');
+  await page.setViewportSize({ width: 360, height: 480 });
+  await page.waitForTimeout(460);
+  assert(await account.isVisible());
+  assert(!(await nameLabel.isVisible()));
+  assert(
+    await account.evaluate((element) => {
+      const avatar = element.querySelector('.account-avatar').getBoundingClientRect();
+      const sidebar = element.closest('.sidebar').getBoundingClientRect();
+      return Math.abs(avatar.x + avatar.width / 2 - sidebar.x - sidebar.width / 2) < 2;
+    }),
+  );
+  await page.setViewportSize(view);
+  await page.getByRole('button', { name: /外观设置/ }).click();
+  await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
+  const nav = page.getByRole('navigation', { name: '主要导航' });
+  for (const [label, locator] of [
+    ['任务与项目', '.tasks-page'],
+    ['日程', '.schedule-page'],
+    ['工作台助手', '.assistant-main'],
+    ['总览', '.dashboard-page'],
+  ]) {
+    await nav.getByRole('button', { name: label, exact: true }).click();
+    await page.locator(locator).waitFor();
+  }
+  await account.click();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: '查看登录界面' }).click();
+  await welcome.waitFor();
+  assert.equal(await canvas.count(), 0);
+  await continueLocal();
+  assert(await page.getByRole('heading', { name: '个人资料' }).isVisible());
+  await page.reload();
+  await page.locator('.dashboard-page').waitFor();
+  assert.equal(await welcome.count(), 0, 'Local choice did not survive reload.');
+  assert.deepEqual(issues, []);
+  assert.deepEqual([...external], []);
+  const metrics = { medianFrameMs: intervals[60], p95FrameMs: intervals[114] };
+  await writeFile(`${output}/result.json`, JSON.stringify(metrics, null, 2));
+  console.log(
+    'Windows WebView2: welcome, local mode persistence, profile navigation, collapsed avatar, reduced motion, and core pages passed.',
+    metrics,
+  );
+} finally {
+  if (page && !page.isClosed()) {
+    await page
+      .getByRole('button', { name: '关闭窗口' })
+      .click({ noWaitAfter: true })
+      .catch(() => {});
+  }
+  if (child.exitCode === null) child.kill();
+  await browser?.close().catch(() => {});
+}

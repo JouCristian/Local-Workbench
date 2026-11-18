@@ -43,12 +43,6 @@
   display: block;
   width: 204px;
 }
-.sidebar-bottom,
-.sidebar-collapsed .sidebar-bottom {
-  display: block;
-  width: 204px;
-  flex-shrink: 0;
-}
 .nav-item,
 .sidebar-collapsed .nav-item {
   position: relative;
@@ -74,7 +68,6 @@
 .brand div,
 .workspace-label,
 .sidebar-projects,
-.sidebar-bottom,
 .nav-item > span {
   opacity: 1;
   visibility: visible;
@@ -85,7 +78,6 @@
 .sidebar-collapsed .brand div,
 .sidebar-collapsed .workspace-label,
 .sidebar-collapsed .sidebar-projects,
-.sidebar-collapsed .sidebar-bottom,
 .sidebar-collapsed .nav-item > span {
   opacity: 0;
   visibility: hidden;
@@ -236,8 +228,7 @@ textarea,
     justify-content: flex-start;
   }
   .compact-shell .sidebar-projects,
-  .compact-shell .workspace-label,
-  .compact-shell .sidebar-bottom {
+  .compact-shell .workspace-label {
     width: 226px;
   }
 }

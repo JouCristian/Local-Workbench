@@ -5,7 +5,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { useStore } from '../state';
 import workbenchLogo from '../../src-tauri/icons/source.svg';
 
-export function Titlebar() {
+export function Titlebar({ welcome = false }: { welcome?: boolean }) {
   const { report } = useStore();
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
@@ -37,10 +37,14 @@ export function Titlebar() {
     if (isTauri()) void getCurrentWindow()[command]().catch(report);
   }
   return (
-    <header className="titlebar" aria-label="窗口标题栏">
+    <header className={`titlebar${welcome ? ' titlebar-welcome' : ''}`} aria-label="窗口标题栏">
       <div className="titlebar-drag" data-tauri-drag-region>
-        <img src={workbenchLogo} alt="" width={16} height={16} />
-        <span>Local Workbench</span>
+        {!welcome && (
+          <>
+            <img src={workbenchLogo} alt="" width={16} height={16} />
+            <span>Local Workbench</span>
+          </>
+        )}
       </div>
       <div className="window-controls">
         <button type="button" aria-label="最小化窗口" onClick={() => action('minimize')}>

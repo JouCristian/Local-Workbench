@@ -31,6 +31,9 @@ try {
   }
   if (!browser) throw Error('Native audit window unavailable; start Vite on port 1420 first.');
   page = browser.contexts()[0].pages()[0];
+  const welcome = page.getByRole('button', { name: '继续使用本地模式' });
+  await page.locator('.workbench-welcome, .dashboard-page').first().waitFor({ timeout: 30000 });
+  if (await welcome.isVisible()) await welcome.click();
   await page.locator('.dashboard-page').waitFor({ timeout: 30000 });
   if (process.env.WORKBENCH_AUDIT_MAXIMIZED === '1') {
     const maximize = page.getByRole('button', { name: '最大化窗口', exact: true });

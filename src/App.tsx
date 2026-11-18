@@ -9,6 +9,8 @@ import { ViewSwitch } from './components/PageTransition';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
+import { Welcome, localModePreference } from './components/Welcome';
+import { AccountAvatar, localProfileName } from './components/AccountAvatar';
 import workbenchLogo from '../src-tauri/icons/source.svg';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
 import { ScheduleReview } from './components/ScheduleReview';
@@ -24,7 +26,6 @@ import {
   AlertCircle,
   RefreshCw,
   CheckCircle2,
-  HardDrive,
   Sparkles,
 } from 'lucide-react';
 import { useStore } from './state';
@@ -33,6 +34,7 @@ import { Dashboard } from './pages/Dashboard';
 import { Tasks } from './pages/Tasks';
 import { SchedulePage } from './pages/Schedule';
 import { Settings } from './pages/Settings';
+import { Profile } from './pages/Profile';
 import { CalendarPage } from './pages/Calendar';
 import { Editor, type EditorSpec } from './components/Editor';
 import { appleEase, useMotionPreference } from './components/motion';
@@ -46,6 +48,7 @@ import {
   AssistantViewHost,
   createAssistantViewCache,
 } from './components/assistant/AssistantViewCache';
+import './account.css';
 
 const pages = [
   { id: 'dashboard', label: '总览', icon: LayoutDashboard },
@@ -54,13 +57,21 @@ const pages = [
   { id: 'assistant', label: '工作台助手', icon: Sparkles },
   { id: 'settings', label: '设置', icon: SettingsIcon },
 ];
-export default function App() {
+export default function App({ startAtWelcome = false }: { startAtWelcome?: boolean }) {
   const { data, loading, error, toast, reload, report } = useStore();
+  const [welcome, setWelcome] = useState(() => {
+    if (!startAtWelcome) return false;
+    try {
+      return localStorage.getItem(localModePreference) !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [page, setPage] = useState('dashboard'),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
   const [compact, setCompact] = useState(() => window.innerWidth <= 760);
-  const assistant = useAssistantController(page === 'assistant');
+  const assistant = useAssistantController(!welcome && page === 'assistant');
   const [assistantCache] = useState(createAssistantViewCache);
   const sidebar = useRef<HTMLElement>(null),
     sidebarToggle = useRef<HTMLButtonElement>(null);
@@ -72,6 +83,8 @@ export default function App() {
   const [calendarVisit, setCalendarVisit] = useState(0);
   const transitionKey = `${page}:${page === 'tasks' ? selectedProject : page === 'calendar' ? calendarVisit : page === 'assistant' ? `${assistant.settings}:${assistant.viewSession}` : ''}`;
   const navigationPage = page === 'calendar' ? 'dashboard' : page;
+  const order = (id: string) =>
+    id === 'profile' ? Number.MAX_SAFE_INTEGER : pages.findIndex((item) => item.id === id);
   const [routeMotion, setRouteMotion] = useState<MotionIntent>({ axis: 'y', direction: 1 });
   const navigate = (destination: string, intent?: MotionIntent) => {
     if (destination === 'assistant' && page !== 'assistant') assistant.focusLatestOnEntry();
@@ -81,10 +94,7 @@ export default function App() {
       intent ??
         (page === 'calendar' && destination === 'dashboard'
           ? calendarLevelIntent(1)
-          : menuIntent(
-              pages.findIndex((item) => item.id === navigationPage),
-              pages.findIndex((item) => item.id === destination),
-            )),
+          : menuIntent(order(navigationPage), order(destination))),
     );
     setPage(destination);
     if (compact) setCollapsed(true);
@@ -98,6 +108,7 @@ export default function App() {
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (
+        !welcome &&
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === 'j' &&
         !event.repeat &&
@@ -110,7 +121,7 @@ export default function App() {
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [page, compact]);
+  }, [page, compact, welcome]);
   const reduced = useMotionPreference();
   useEffect(() => {
     if (reduced) document.getAnimations().forEach((animation) => animation.finish());
@@ -135,6 +146,7 @@ export default function App() {
     window.addEventListener('focus', update);
     const shortcut = (e: KeyboardEvent) => {
       if (
+        !welcome &&
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === 'n' &&
         !document.querySelector('dialog[open]')
@@ -149,15 +161,25 @@ export default function App() {
       window.removeEventListener('focus', update);
       window.removeEventListener('keydown', shortcut);
     };
-  }, []);
+  }, [welcome]);
+  const continueLocally = () => {
+    try {
+      localStorage.setItem(localModePreference, '1');
+    } catch {
+      // The current window can still enter local mode when storage is unavailable.
+    }
+    setWelcome(false);
+    requestAnimationFrame(() => sidebarToggle.current?.focus({ preventScroll: true }));
+  };
   const active = activeData(data);
   const unfinished = active.tasks.filter((t) => t.status !== 'done').length;
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
       <div className="desktop-shell">
-        <Titlebar />
+        <Titlebar welcome={welcome} />
         <div
           className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''} ${compact ? 'compact-shell' : ''}`}
+          inert={welcome}
         >
           <AnimatePresence>
             {compact && !collapsed && (
@@ -253,7 +275,7 @@ export default function App() {
                   onClick={() => {
                     setRouteMotion(
                       menuIntent(
-                        pages.findIndex((item) => item.id === page),
+                        order(navigationPage),
                         pages.length + active.projects.findIndex((project) => project.id === p.id),
                       ),
                     );
@@ -269,14 +291,19 @@ export default function App() {
               ))}
               {!active.projects.length && <span className="sidebar-empty">还没有项目</span>}
             </div>
-            <div className="sidebar-bottom" aria-hidden={collapsed}>
-              <div className="local-status">
-                <span />
-                <span>本地空间</span>
-                <HardDrive size={14} />
-              </div>
-              <p>无需联网，随时开始。</p>
-            </div>
+            <button
+              type="button"
+              className="sidebar-account"
+              aria-label="个人资料"
+              aria-current={page === 'profile' ? 'page' : undefined}
+              title="个人资料"
+              onClick={() => navigate('profile')}
+            >
+              <AccountAvatar />
+              <span className="sidebar-account-name" aria-hidden={collapsed}>
+                {localProfileName}
+              </span>
+            </button>
           </aside>
           <main inert={compact && !collapsed}>
             <header className="topbar">
@@ -294,7 +321,11 @@ export default function App() {
                 <span className="breadcrumb">
                   我的工作台 <span>/</span>{' '}
                   <strong>
-                    {page === 'calendar' ? '日历' : pages.find((p) => p.id === page)?.label}
+                    {page === 'calendar'
+                      ? '日历'
+                      : page === 'profile'
+                        ? '个人资料'
+                        : pages.find((p) => p.id === page)?.label}
                   </strong>
                 </span>
               </div>
@@ -356,7 +387,7 @@ export default function App() {
                     page={page}
                     axis={routeMotion.axis}
                     direction={routeMotion.direction}
-                    order={pages.findIndex((item) => item.id === navigationPage)}
+                    order={order(navigationPage)}
                   >
                     <div
                       className={`route-scroll ${page === 'assistant' ? 'route-scroll-assistant' : page === 'schedule' ? 'route-scroll-schedule' : ''}`}
@@ -418,7 +449,15 @@ export default function App() {
                             }}
                           />
                         )}
-                        {!['assistant', 'dashboard', 'calendar', 'schedule'].includes(page) && (
+                        {page === 'profile' && (
+                          <Profile
+                            onAppearance={() => navigate('settings')}
+                            onWelcome={() => setWelcome(true)}
+                          />
+                        )}
+                        {!['assistant', 'dashboard', 'calendar', 'schedule', 'profile'].includes(
+                          page,
+                        ) && (
                           <footer className="workspace-footer">
                             <span>Local Workbench</span>
                             <span>你的计划，只属于你。</span>
@@ -460,17 +499,21 @@ export default function App() {
             </AnimatePresence>
           </div>
         </div>
-        <AssistantViewCache cache={assistantCache} active={!loading && page === 'assistant'}>
+        <AssistantViewCache
+          cache={assistantCache}
+          active={!welcome && !loading && page === 'assistant'}
+        >
           <Assistant controller={assistant} />
         </AssistantViewCache>
         <AssistantArtwork
           controller={assistant}
-          active={!loading && page === 'assistant' && !(compact && !collapsed)}
+          active={!welcome && !loading && page === 'assistant' && !(compact && !collapsed)}
         />
         <ScheduleCompletion />
         <ScheduleReview
           transitionKey={transitionKey}
           blocked={
+            welcome ||
             !!editor ||
             !!assistant.previewAttachment ||
             assistant.voice.busy ||
@@ -478,6 +521,9 @@ export default function App() {
             assistant.picking
           }
         />
+        <AnimatePresence initial={false}>
+          {welcome && <Welcome onContinue={continueLocally} />}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

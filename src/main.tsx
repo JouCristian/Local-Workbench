@@ -14,7 +14,7 @@ import './assistant.css';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Provider>
-      <App />
+      <App startAtWelcome />
     </Provider>
   </StrictMode>,
 );

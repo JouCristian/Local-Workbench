@@ -25,6 +25,18 @@
   --scroll-thumb: #bcc4ce;
   --scroll-hover: #8a94a3;
   --titlebar-height: 34px;
+  --welcome-canvas: #131219;
+  --welcome-text: #f7f7f8;
+  --welcome-muted: #b9b7c1;
+  --welcome-accent: #8bc3ff;
+  --welcome-border: #514d5a;
+  --welcome-field: rgb(255 255 255 / 0.045);
+  --welcome-focus: rgb(131 190 255 / 0.25);
+  --welcome-action: #faf9f8;
+  --welcome-action-hover: #e7effc;
+  --welcome-hover: rgb(255 255 255 / 0.10);
+  --welcome-light: rgb(153 180 216 / 0.22);
+  --welcome-beam: rgb(141 177 232 / 0.10);
   --assistant-spectrum-1: #f76a8c;
   --assistant-spectrum-2: #f2a05d;
   --assistant-spectrum-3: #eed686;

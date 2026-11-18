@@ -360,33 +360,10 @@ button.primary {
   padding: 10px;
   color: var(--text-3);
 }
-.sidebar-bottom {
-  padding: 20px 10px 0;
-  font-size: 0.8rem;
-  color: var(--text-3);
-}
-.local-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.local-status > span:first-child {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--done);
-}
-.local-status svg {
-  margin-left: auto;
-}
-.sidebar-bottom p {
-  margin-top: 6px;
-}
 .sidebar-collapsed .brand div,
 .sidebar-collapsed .workspace-label,
 .sidebar-collapsed .nav-item > span,
-.sidebar-collapsed .sidebar-projects,
-.sidebar-collapsed .sidebar-bottom {
+.sidebar-collapsed .sidebar-projects {
   display: none;
 }
 .sidebar-collapsed .sidebar {
