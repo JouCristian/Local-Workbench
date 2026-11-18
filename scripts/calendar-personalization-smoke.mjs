@@ -258,6 +258,8 @@ try {
           present: el.dataset.present === 'true',
           opacity: Number(getComputedStyle(el).opacity),
           scale: new DOMMatrix(getComputedStyle(el).transform).m11,
+          y: new DOMMatrix(getComputedStyle(el).transform).m42,
+          clipPath: getComputedStyle(el).clipPath,
         })),
       );
       requestAnimationFrame(frame);
@@ -266,15 +268,16 @@ try {
   });
   await page.getByRole('button', { name: '查看月历', exact: true }).evaluate((el) => el.click());
   let pane = await currentRoute('calendar');
-  assert.equal(await pane.getAttribute('data-axis'), 'z');
+  assert.equal(await pane.getAttribute('data-axis'), 'depth');
   assert.equal(await pane.getAttribute('data-direction'), '-1');
   await settle();
   const depthFrames = await page.evaluate(() => {
     window.__depthCapture = false;
     return window.__depthFrames;
   });
-  assert(depthFrames.some((frame) => frame.some((pane) => !pane.present && pane.scale < 0.98)));
-  assert(depthFrames.some((frame) => frame.some((pane) => pane.present && pane.scale > 1.015)));
+  assert(depthFrames.some((frame) => frame.some((pane) => !pane.present && pane.y > 0)));
+  assert(depthFrames.some((frame) => frame.some((pane) => pane.present && pane.y < 0)));
+  assert(depthFrames.flat().every((pane) => pane.scale === 1 && pane.clipPath === 'none'));
   assert(
     depthFrames.every(
       (frame) => frame.length <= 2 && frame.reduce((sum, pane) => sum + pane.opacity, 0) > 0.4,
@@ -300,11 +303,11 @@ try {
   const section = page.locator(
     '.calendar-page [data-switch="section"] > .view-switch-pane[data-present="true"]',
   );
-  assert.equal(await section.getAttribute('data-axis'), 'z');
+  assert.equal(await section.getAttribute('data-axis'), 'depth');
   assert.equal(await section.getAttribute('data-direction'), '1');
   await page.locator(`.month-day[data-date="${today}"]`).click();
   pane = await currentRoute('schedule');
-  assert.equal(await pane.getAttribute('data-axis'), 'z');
+  assert.equal(await pane.getAttribute('data-axis'), 'depth');
   assert.equal(await pane.getAttribute('data-direction'), '1');
   await settle();
   assert.match(
@@ -314,7 +317,7 @@ try {
   await page.getByRole('button', { name: '查看月历', exact: true }).click();
   await settle();
   results.push(
-    'Overview zooms out into full month, month zooms out to year, year expands to month, date drills into the existing schedule; all read the same fixture data',
+    'Overview, month, year, and daily schedule use directional depth transitions without scaling; all read the same fixture data',
   );
   // Interrupt depth changes repeatedly; obsolete panes must not accumulate.
   for (let i = 0; i < 3; i++) {

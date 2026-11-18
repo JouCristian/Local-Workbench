@@ -45,6 +45,8 @@ export async function auditContentTransitions(page, { out }) {
             opacity: style.opacity,
             enter: active.getAnimations().map((a) => a.effect.getTiming().duration),
             exit: old?.getAnimations().map((a) => a.effect.getTiming().duration) ?? [],
+            clipPath: style.clipPath,
+            oldClipPath: old ? getComputedStyle(old).clipPath : null,
             oldOffset: oldMatrix ? Math.hypot(oldMatrix.m41, oldMatrix.m42) : null,
             oldScale: oldMatrix?.m11 ?? null,
           });
@@ -70,19 +72,26 @@ export async function auditContentTransitions(page, { out }) {
         frames.every((f) => Math.abs(f.scale - 1) < 0.00001),
         `${label}: entry scaled`,
       );
-      if (first.axis !== 'z') {
-        assert(Math.abs(first.offset - preset.enterOffsetPx) < 0.01, `${label}: entry offset`);
-        assert(
-          frames.some(
-            (f) => f.oldOffset !== null && Math.abs(f.oldOffset - preset.exitOffsetPx) < 0.5,
-          ),
-          `${label}: exit offset`,
-        );
-      }
+      const depth = first.axis === 'depth';
+      const calendar = selector.startsWith('.calendar-page');
+      const exitOffset = depth ? 16 : preset.exitOffsetPx;
+      const exitScale = calendar ? 1 : preset.exitScale;
+      assert(Math.abs(first.offset - (depth ? 24 : preset.enterOffsetPx)) < 0.01, `${label}: entry offset`);
       assert(
-        frames.some((f) => f.oldScale !== null && Math.abs(f.oldScale - preset.exitScale) < 0.001),
-        `${label}: exit scale`,
+        frames.some(
+          (f) => f.oldOffset !== null && Math.abs(f.oldOffset - exitOffset) < 0.5,
+        ),
+        `${label}: exit offset`,
       );
+      assert(frames.some((f) => f.oldScale !== null && Math.abs(f.oldScale - exitScale) < 0.001), `${label}: exit scale`);
+      if (calendar)
+        assert(
+          frames.every(
+            (f) => f.clipPath === 'none' && (f.oldClipPath === null || f.oldClipPath === 'none') &&
+              (f.oldScale === null || f.oldScale === 1),
+          ),
+          `${label}: calendar zoom or clipping returned`,
+        );
     }
     assert.equal(result.panes, 1, `${label}: stale content remained`);
     assert.equal(result.frames.at(-1).opacity, '1', `${label}: did not settle`);

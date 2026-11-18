@@ -1079,7 +1079,10 @@ function AssistantConversation({
     input,
     composer,
   });
-  useEffect(() => () => navigationAnimation.current?.stop(), []);
+  useLayoutEffect(
+    () => () => navigationAnimation.current?.stop(),
+    [controller.active],
+  );
   useEffect(() => () => clearTimeout(pasteFallback.current), []);
   const navigateMessage = useCallback(
     (id: string) => {

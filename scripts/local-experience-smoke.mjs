@@ -421,8 +421,23 @@ try {
   });
   await page.waitForTimeout(150);
   await assertLatest('Window restore did not open latest message');
+  await readAt(1100);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await assertReading(1100, 'Brief focus switch interrupted history reading');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.clock.setFixedTime(new Date('2026-11-17T10:10:00+08:00'));
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    const el = document.querySelector('.page-transition[data-present="true"] .assistant-chat-scroll');
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  await page.waitForTimeout(150);
+  await assertLatest('Long window absence kept a stale scroll reset');
+  await page.clock.setFixedTime(new Date('2026-11-17T10:04:00+08:00'));
   results.push(
-    'Route/window return opens latest message; active history reading, API returns and thread positions stay stable',
+    'Route/window return and long focus loss open latest; active reading, API returns and thread positions stay stable',
   );
   const rail = app.getByRole('navigation', { name: '当前对话导航' });
   assert.equal(await rail.getByRole('button').count(), 8);

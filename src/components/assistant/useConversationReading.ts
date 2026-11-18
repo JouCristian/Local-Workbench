@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { onWindowRestored } from '../../data/windowLifecycle';
 
 export type ConversationReading = { top: number; followBottom: boolean };
+const longWindowAbsence = 5 * 60 * 1000;
 
 /** Reading positions live in the persistent controller, not in route DOM nodes. */
 export function useConversationReading({
@@ -20,12 +21,11 @@ export function useConversationReading({
   updateActive: () => void;
 }) {
   const navigationUntil = useRef(0);
+  const restoringLatest = useRef(false);
+  const unfocusedAt = useRef<number | null>(null);
   const wasSending = useRef(sending);
-  const isPresent = () =>
-    active &&
-    !document.hidden &&
-    !!scroll.current &&
-    !scroll.current.closest('[data-present="false"]');
+  const canRead = (el: HTMLDivElement) =>
+    active && !document.hidden && el.clientHeight > 0 && !el.closest('[data-present="false"]');
 
   useLayoutEffect(() => {
     if (sending && !wasSending.current) {
@@ -42,7 +42,7 @@ export function useConversationReading({
     if (!el || !active) return;
     navigationUntil.current = 0;
     const restore = () => {
-      if (!isPresent() || !el.getClientRects().length) return;
+      if (!canRead(el)) return;
       const saved = positions.get(conversation) ?? { top: 0, followBottom: true };
       el.scrollTop = saved.followBottom ? el.scrollHeight : saved.top;
       if (!positions.has(conversation))
@@ -50,18 +50,36 @@ export function useConversationReading({
       updateActive();
     };
     const navigating = () => {
-      if (!isPresent()) return;
+      if (!canRead(el)) return;
+      restoringLatest.current = false;
       positions.set(conversation, { top: el.scrollTop, followBottom: false });
       navigationUntil.current = performance.now() + 600;
     };
     let resumeFrame = 0;
-    const stopRestored = onWindowRestored(() => {
+    const resumeLatest = () => {
       navigationUntil.current = 0;
       positions.set(conversation, { top: el.scrollTop, followBottom: true });
+      restoringLatest.current = true;
       restore();
       cancelAnimationFrame(resumeFrame);
-      resumeFrame = requestAnimationFrame(restore);
-    });
+      resumeFrame = requestAnimationFrame(() => {
+        if (restoringLatest.current) restore();
+        restoringLatest.current = false;
+      });
+    };
+    if (positions.get(conversation)?.followBottom !== false) resumeLatest();
+    else restore();
+    const stopRestored = onWindowRestored(resumeLatest);
+    const blur = () => {
+      unfocusedAt.current = Date.now();
+    };
+    const focus = () => {
+      if (unfocusedAt.current !== null && Date.now() - unfocusedAt.current >= longWindowAbsence)
+        resumeLatest();
+      unfocusedAt.current = null;
+    };
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
     el.addEventListener('assistant-navigate', navigating);
     // Rapid reversals move existing panes in the DOM. Browsers can reset their
     // scroll offsets during that move, so restore before the next paint too.
@@ -74,12 +92,14 @@ export function useConversationReading({
     const resize = new ResizeObserver(restore);
     resize.observe(el);
     if (el.firstElementChild) resize.observe(el.firstElementChild);
-    restore();
     return () => {
       mutations.disconnect();
       resize.disconnect();
       stopRestored();
       cancelAnimationFrame(resumeFrame);
+      restoringLatest.current = false;
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
       el.removeEventListener('assistant-navigate', navigating);
       // Do not read during teardown: a departing/reordered pane may already be
       // detached or have a zero offset. The last active scroll is authoritative.
@@ -88,7 +108,7 @@ export function useConversationReading({
 
   return () => {
     const el = scroll.current;
-    if (!el || !isPresent() || !el.getClientRects().length) return;
+    if (!el || !canRead(el) || restoringLatest.current) return;
     positions.set(conversation, {
       top: el.scrollTop,
       followBottom:

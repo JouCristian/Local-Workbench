@@ -1,4 +1,9 @@
-import { menuIntent, dateIntent, zoomIntent, type MotionIntent } from './presentation/navigation';
+import {
+  menuIntent,
+  dateIntent,
+  calendarLevelIntent,
+  type MotionIntent,
+} from './presentation/navigation';
 import { activeData } from './domain/records';
 import { ViewSwitch } from './components/PageTransition';
 import { useEffect, useRef, useState } from 'react';
@@ -75,7 +80,7 @@ export default function App() {
     setRouteMotion(
       intent ??
         (page === 'calendar' && destination === 'dashboard'
-          ? zoomIntent(1)
+          ? calendarLevelIntent(1)
           : menuIntent(
               pages.findIndex((item) => item.id === navigationPage),
               pages.findIndex((item) => item.id === destination),
@@ -88,7 +93,7 @@ export default function App() {
   const openCalendar = (date: string) => {
     setCalendarDate(date);
     setCalendarVisit((value) => value + 1);
-    navigate('calendar', zoomIntent(-1));
+    navigate('calendar', calendarLevelIntent(-1));
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -353,7 +358,6 @@ export default function App() {
                     page={page}
                     axis={routeMotion.axis}
                     direction={routeMotion.direction}
-                    origin={routeMotion.origin}
                     order={pages.findIndex((item) => item.id === navigationPage)}
                   >
                     <div
@@ -384,10 +388,10 @@ export default function App() {
                             key={calendarDate}
                             today={today}
                             initialDate={calendarDate}
-                            onBack={() => navigate('dashboard', zoomIntent(1))}
-                            onDateSelect={(date, origin) => {
+                            onBack={() => navigate('dashboard', calendarLevelIntent(1))}
+                            onDateSelect={(date) => {
                               setScheduleDate(date);
-                              navigate('schedule', zoomIntent(1, origin));
+                              navigate('schedule', calendarLevelIntent(1));
                             }}
                           />
                         )}

@@ -231,20 +231,24 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
   if (strict) {
     await nav('总览').click();
     await page.waitForTimeout(900);
+    const active = () => page.locator('.route-switch > [data-present="true"]');
+    const verifyDepth = async (label, direction) => {
+      assert.equal(await active().getAttribute('data-axis'), 'depth', `${label}: depth intent`);
+      assert.equal(await active().getAttribute('data-direction'), direction, `${label}: direction`);
+      assert(
+        await page.locator('.route-switch > .view-switch-pane').evaluateAll((panes) =>
+          panes.every((pane) => {
+            const style = getComputedStyle(pane);
+            const matrix = new DOMMatrixReadOnly(style.transform);
+            return style.clipPath === 'none' && matrix.m11 === 1 && matrix.m22 === 1;
+          }),
+        ),
+        `${label}: a page was scaled or clipped`,
+      );
+    };
     await page.getByRole('button', { name: '查看月历', exact: true }).click();
     await page.waitForTimeout(120);
-    const active = () => page.locator('.route-switch > [data-present="true"]');
-    assert.equal(await active().getAttribute('data-axis'), 'z', 'Month entry lost depth intent');
-    assert(
-      await active().evaluate((el) => getComputedStyle(el).clipPath !== 'none'),
-      'Month depth clipping was removed',
-    );
-    assert(
-      await active().evaluate(
-        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 === 1,
-      ),
-      'Month entry did not use the shared 1:1 entrance',
-    );
+    await verifyDepth('Month entry', '-1');
     await page.waitForTimeout(800);
     await active().getByRole('button', { name: '查看年份', exact: true }).click();
     await page.waitForTimeout(900);
@@ -254,17 +258,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     assert(await active().locator('.month-calendar').isVisible(), 'Month return disappeared');
     await active().locator('.month-day:not(.outside-month)').first().click();
     await page.waitForTimeout(120);
-    assert.equal(await active().getAttribute('data-axis'), 'z', 'Day entry lost depth intent');
-    assert(
-      await active().evaluate((el) => getComputedStyle(el).clipPath !== 'none'),
-      'Day depth clipping was removed',
-    );
-    assert(
-      await active().evaluate(
-        (el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).m11 === 1,
-      ),
-      'Day entry did not use the shared 1:1 entrance',
-    );
+    await verifyDepth('Day entry', '1');
     await page.waitForTimeout(800);
     await nav('总览').click();
     await page.waitForTimeout(900);

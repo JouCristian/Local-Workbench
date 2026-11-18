@@ -5,7 +5,7 @@ import { validDate } from '../domain/model';
 import { calendarDate } from '../domain/dates';
 import { calendarIndex, monthDays, moveMonth, type DayOverview } from '../presentation/calendar';
 import { deadline, formatDate, projectStyle } from '../presentation/view';
-import { elementOrigin, zoomIntent, type MotionIntent } from '../presentation/navigation';
+import { calendarLevelIntent, type MotionIntent } from '../presentation/navigation';
 import { ViewSwitch } from '../components/PageTransition';
 
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
@@ -29,14 +29,14 @@ export function CalendarPage({
 }: {
   today: string;
   initialDate: string;
-  onDateSelect: (date: string, origin: string) => void;
+  onDateSelect: (date: string) => void;
   onBack: () => void;
 }) {
   const { data } = useStore();
   const index = useMemo(() => calendarIndex(data), [data]);
   const [month, setMonth] = useState(initialDate.slice(0, 7)),
     [level, setLevel] = useState<'month' | 'year'>('month');
-  const [intent, setIntent] = useState<MotionIntent>({ axis: 'z', direction: -1 });
+  const [intent, setIntent] = useState<MotionIntent>(() => calendarLevelIntent(-1));
   const year = Number(month.slice(0, 4)),
     number = Number(month.slice(5, 7)),
     now = new Date();
@@ -45,8 +45,8 @@ export function CalendarPage({
     if (level === 'month') setMonth(moveMonth(month, delta));
     else setMonth(`${year + delta}-${month.slice(5, 7)}`);
   }
-  function toMonth(target: string, origin: string) {
-    setIntent(zoomIntent(1, origin));
+  function toMonth(target: string) {
+    setIntent(calendarLevelIntent(1));
     setMonth(target);
     setLevel('month');
   }
@@ -67,7 +67,7 @@ export function CalendarPage({
             <button
               aria-label="查看年份"
               onClick={() => {
-                setIntent(zoomIntent(-1));
+                setIntent(calendarLevelIntent(-1));
                 setLevel('year');
               }}
             >
@@ -110,8 +110,8 @@ export function CalendarPage({
         viewKey={`${level}:${level === 'year' ? year : month}`}
         axis={intent.axis}
         direction={intent.direction}
-        origin={intent.origin}
         order={year * 12 + number}
+        preserveScale
       >
         {level === 'month' ? (
           <div className="month-calendar" aria-label={`${year}年${number}月月历`}>
@@ -132,7 +132,7 @@ export function CalendarPage({
                     data-date={date}
                     aria-label={`${formatDate(date)}，${day.plans.length}项安排，${day.tasks.length}项截止${rest ? '，休息日' : ''}`}
                     className={`month-day ${date.slice(0, 7) !== month ? 'outside-month' : ''} ${date === today ? 'is-today' : ''}`}
-                    onClick={(event) => onDateSelect(date, elementOrigin(event.currentTarget))}
+                    onClick={() => onDateSelect(date)}
                   >
                     <span className="month-day-heading">
                       <b>{calendarDate(date).getDate()}</b>
@@ -195,7 +195,7 @@ export function CalendarPage({
                   className={`year-month ${target === today.slice(0, 7) ? 'current-month' : ''}`}
                   key={target}
                   aria-label={`展开${year}年${i + 1}月`}
-                  onClick={(event) => toMonth(target, elementOrigin(event.currentTarget))}
+                  onClick={() => toMonth(target)}
                 >
                   <strong>{i + 1}月</strong>
                   <span className="mini-month-grid">

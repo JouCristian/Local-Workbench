@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { monthDays, moveMonth, calendarIndex } from '../src/presentation/calendar';
 import { defaultLayout, readLayout, clampSplit, accentSchema } from '../src/domain/preferences';
 import { emptyData } from '../src/domain/model';
-import { zoomIntent } from '../src/presentation/navigation';
+import { calendarLevelIntent } from '../src/presentation/navigation';
 describe('calendar navigation', () => {
   it('uses six complete local-calendar weeks and retains leap day', () => {
     const days = monthDays('2028-02');
@@ -42,8 +42,8 @@ describe('calendar navigation', () => {
     ).toHaveLength(1);
   });
   it('expresses hierarchy as depth instead of a horizontal slide', () => {
-    expect(zoomIntent(-1)).toMatchObject({ axis: 'z', direction: -1 });
-    expect(zoomIntent(1, '20% 40%')).toEqual({ axis: 'z', direction: 1, origin: '20% 40%' });
+    expect(calendarLevelIntent(-1)).toEqual({ axis: 'depth', direction: -1 });
+    expect(calendarLevelIntent(1)).toEqual({ axis: 'depth', direction: 1 });
   });
 });
 describe('personal preferences', () => {

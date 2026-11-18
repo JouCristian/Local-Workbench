@@ -11,12 +11,13 @@ import {
 } from 'react';
 import { useMotionPreference } from './motion';
 import { scheduleTasksTransition as preset } from '../presentation/routeTransitions';
+import type { MotionIntent } from '../presentation/navigation';
 
 type TransitionRun = {
   direction: number;
   sequence: number;
-  axis: 'x' | 'y' | 'z';
-  origin?: string;
+  axis: MotionIntent['axis'];
+  preserveScale?: boolean;
   enterOpacity?: number;
 };
 const TransitionContext = createContext<TransitionRun>({ direction: 1, sequence: 0, axis: 'x' });
@@ -37,7 +38,11 @@ function Pane({
 }) {
   const reduced = useMotionPreference(),
     run = useContext(TransitionContext);
-  const ordinaryPage = !!page && run.axis !== 'z';
+  const calendarLevel = run.axis === 'depth';
+  const enterY = run.axis === 'y' ? preset.enterOffsetPx : calendarLevel ? 24 : 0;
+  const exitY = run.axis === 'y' ? preset.exitOffsetPx : calendarLevel ? 16 : 0;
+  const keepSize = calendarLevel || run.preserveScale;
+  const clipPath = page || keepSize ? 'none' : 'inset(0% 0% 0% 0% round 0px)';
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (page && ref.current)
@@ -89,14 +94,9 @@ function Pane({
           ? false
           : {
               x: run.axis === 'x' ? run.direction * preset.enterOffsetPx : 0,
-              y: run.axis === 'y' ? run.direction * preset.enterOffsetPx : 0,
-              scale: preset.enterScale,
-              clipPath:
-                run.axis === 'z'
-                  ? 'inset(4% 4% 4% 4% round 10px)'
-                  : ordinaryPage
-                    ? 'none'
-                    : 'inset(0% 0% 0% 0% round 0px)',
+              y: run.direction * enterY,
+              scale: keepSize ? 1 : preset.enterScale,
+              clipPath,
               opacity: run.enterOpacity ?? 0,
             }
       }
@@ -107,7 +107,7 @@ function Pane({
               y: 0,
               scale: 1,
               opacity: 1,
-              clipPath: ordinaryPage ? 'none' : 'inset(0% 0% 0% 0% round 0px)',
+              clipPath,
               transition: {
                 duration: reduced ? 0 : preset.enterMs / 1000,
                 ease: preset.ease,
@@ -115,14 +115,9 @@ function Pane({
             }
           : {
               x: run.axis === 'x' ? -run.direction * preset.exitOffsetPx : 0,
-              y: run.axis === 'y' ? -run.direction * preset.exitOffsetPx : 0,
-              scale: preset.exitScale,
-              clipPath:
-                run.axis === 'z'
-                  ? 'inset(3% 3% 3% 3% round 10px)'
-                  : ordinaryPage
-                    ? 'none'
-                    : 'inset(0% 0% 0% 0% round 0px)',
+              y: -run.direction * exitY,
+              scale: keepSize ? 1 : preset.exitScale,
+              clipPath,
               opacity: 0,
               transition: {
                 duration: reduced ? 0 : preset.exitMs / 1000,
@@ -137,7 +132,7 @@ function Pane({
         width: '100%',
         zIndex: present ? 2 : 1,
         pointerEvents: present ? 'auto' : 'none',
-        transformOrigin: run.axis === 'z' ? (run.origin ?? '50% 35%') : '50% 0',
+        transformOrigin: '50% 0',
       }}
     >
       {children}
@@ -151,20 +146,20 @@ export function ViewSwitch({
   order = 0,
   axis = 'x',
   direction,
-  origin,
   page,
   children,
   className = '',
   layout = 'content',
+  preserveScale = false,
 }: {
   viewKey: string;
   order?: number;
-  axis?: 'x' | 'y' | 'z';
+  axis?: MotionIntent['axis'];
   direction?: 1 | -1;
-  origin?: string;
   page?: string;
   children: ReactNode;
   className?: string;
+  preserveScale?: boolean;
   /** The workspace owns viewport height; content sections animate measured height. */
   layout?: 'viewport' | 'content';
 }) {
@@ -176,7 +171,6 @@ export function ViewSwitch({
       direction: 1,
       sequence: 0,
       axis,
-      origin,
       enterOpacity: 0,
     }),
     current = useRef({ key: viewKey, children, page }),
@@ -204,7 +198,6 @@ export function ViewSwitch({
       order,
       direction: direction ?? (order >= previous.current.order ? 1 : -1),
       axis,
-      origin,
       enterOpacity,
       sequence: previous.current.sequence + 1,
     };
@@ -243,7 +236,7 @@ export function ViewSwitch({
         direction: previous.current.direction,
         sequence: previous.current.sequence,
         axis: previous.current.axis,
-        origin: previous.current.origin,
+        preserveScale,
         enterOpacity: previous.current.enterOpacity,
       }}
     >
