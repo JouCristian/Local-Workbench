@@ -9,6 +9,7 @@ import { ViewSwitch } from './components/PageTransition';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
+import workbenchLogo from '../src-tauri/icons/source.svg';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
 import { ScheduleReview } from './components/ScheduleReview';
 import { projectStyle } from './presentation/view';
@@ -24,7 +25,6 @@ import {
   RefreshCw,
   CheckCircle2,
   HardDrive,
-  Command,
   Sparkles,
 } from 'lucide-react';
 import { useStore } from './state';
@@ -183,9 +183,7 @@ export default function App() {
             }}
           >
             <div className="brand">
-              <span className="brand-mark">
-                <Command size={22} />
-              </span>
+              <img className="brand-mark" src={workbenchLogo} alt="" width={26} height={26} />
               <div>
                 <strong>Local Workbench</strong>
                 <span>个人工作台</span>

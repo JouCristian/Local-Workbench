@@ -280,8 +280,7 @@ button.primary {
   white-space: nowrap;
 }
 .brand-mark {
-  color: var(--primary);
-  display: flex;
+  flex: none;
 }
 .brand strong {
   font-size: 13px;

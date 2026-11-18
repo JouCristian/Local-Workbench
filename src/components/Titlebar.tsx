@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Command, Minus, Square, Copy, X } from 'lucide-react';
+import { Minus, Square, Copy, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '@tauri-apps/api/core';
 import { useStore } from '../state';
+import workbenchLogo from '../../src-tauri/icons/source.svg';
 
 export function Titlebar() {
   const { report } = useStore();
@@ -38,7 +39,7 @@ export function Titlebar() {
   return (
     <header className="titlebar" aria-label="窗口标题栏">
       <div className="titlebar-drag" data-tauri-drag-region>
-        <Command size={14} />
+        <img src={workbenchLogo} alt="" width={16} height={16} />
         <span>Local Workbench</span>
       </div>
       <div className="window-controls">
