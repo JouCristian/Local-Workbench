@@ -361,10 +361,10 @@ export default function App() {
                     order={pages.findIndex((item) => item.id === navigationPage)}
                   >
                     <div
-                      className={`route-scroll ${page === 'assistant' ? 'route-scroll-assistant' : ''}`}
+                      className={`route-scroll ${page === 'assistant' ? 'route-scroll-assistant' : page === 'schedule' ? 'route-scroll-schedule' : ''}`}
                     >
                       <div
-                        className={`route-content ${page === 'assistant' ? 'route-content-assistant' : ''}`}
+                        className={`route-content ${page === 'assistant' ? 'route-content-assistant' : page === 'schedule' ? 'route-content-schedule' : ''}`}
                       >
                         {page === 'dashboard' && (
                           <Dashboard
@@ -420,7 +420,7 @@ export default function App() {
                             }}
                           />
                         )}
-                        {!['assistant', 'dashboard', 'calendar'].includes(page) && (
+                        {!['assistant', 'dashboard', 'calendar', 'schedule'].includes(page) && (
                           <footer className="workspace-footer">
                             <span>Local Workbench</span>
                             <span>你的计划，只属于你。</span>

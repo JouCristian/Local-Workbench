@@ -175,17 +175,19 @@ try {
   await nav('日程').click();
   await page.getByLabel('选择日程日期', { exact: true }).fill(due);
   await settle();
-  const plannedGroup = page
-    .locator('.agenda-group')
-    .filter({ has: page.getByRole('heading', { name: '截止提醒', exact: true }) });
-  const unplannedGroup = page
-    .locator('.agenda-group')
-    .filter({ has: page.getByRole('heading', { name: '待安排', exact: true }) });
-  assert.match(await plannedGroup.innerText(), new RegExp(a.title));
-  assert.match(await plannedGroup.innerText(), /截止/);
-  assert.match(await unplannedGroup.innerText(), new RegExp(b.title));
-  assert.match(await unplannedGroup.innerText(), /截止/);
-  assert(!(await unplannedGroup.innerText()).includes(a.title));
+  const dueBar = page.getByRole('region', { name: '当日截止', exact: true });
+  const visibleDue = dueBar.locator('[data-present="true"] .agenda-deadline-item');
+  const nextDue = dueBar.getByRole('button', { name: /查看另外/ });
+  const dueCount = Number((await nextDue.innerText()).match(/\d+/)[0]) + 1;
+  for (const [task, unplanned] of [[a, false], [b, true]]) {
+    for (let attempt = 0; attempt < dueCount; attempt++) {
+      if (await visibleDue.getByRole('button', { name: `编辑任务：${task.title}` }).count()) break;
+      await nextDue.click();
+    }
+    await visibleDue.getByRole('button', { name: `编辑任务：${task.title}` }).waitFor();
+    assert.match(await visibleDue.innerText(), /截止/);
+    assert.equal((await visibleDue.innerText()).includes('待安排'), unplanned);
+  }
   await page.getByRole('button', { name: '日程说明', exact: true }).click();
   const geometry = await page.locator('.help-popover').evaluate((el) => {
     const r = el.getBoundingClientRect(),

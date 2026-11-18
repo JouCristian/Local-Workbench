@@ -1825,10 +1825,6 @@
 .assistant-conversation .assistant-message-assistant > .assistant-message-text.assistant-markdown {
   max-width: 100%;
 }
-.dashboard-agenda-scroll .hour-timeline {
-  margin-top: var(--agenda-center-space, 24px);
-  margin-bottom: calc(var(--agenda-center-space, 24px) + 24px);
-}
 @media (max-width: 760px) {
   .assistant-conversation {
     padding-left: 30px;

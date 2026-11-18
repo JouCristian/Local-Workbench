@@ -101,7 +101,13 @@ try {
       due_time: null,
       archived_at: null,
     };
-    data.tasks.push(linkedTask);
+    data.tasks.push(
+      linkedTask,
+      { ...linkedTask, ...base('今日已计划的截止事项'), due_date: '2026-11-17', due_time: '12:00' },
+      { ...linkedTask, ...base('今日待安排的截止事项'), due_date: '2026-11-17' },
+      { ...linkedTask, ...base('明日截止事项'), due_date: '2026-11-18' },
+    );
+    data.schedules[0].task_id = data.tasks[1].id;
     data.schedules.push(
       {
         ...base('已经结束的学习'),
@@ -174,6 +180,9 @@ try {
       data,
       completions: [],
     });
+    r.save = async (table, record) => {
+      data[table] = data[table].map((item) => (item.id === record.id ? record : item));
+    };
     r.setScheduleCompletion = async (schedule, completed, completeTask) => {
       t.completions.push({ id: schedule.id, completeTask });
       data.schedules = data.schedules.map((item) =>
@@ -260,12 +269,13 @@ try {
     app
       .locator('[data-view="assistant-chat"][data-present="true"]')
       .getByRole('textbox', { name: '给 AI 助手的消息' });
-  const metrics = () =>
-    app.locator('.dashboard-agenda-scroll').evaluate((el) => ({
+  const metrics = (selector = '.dashboard-agenda-scroll') =>
+    app.locator(selector).evaluate((el) => ({
       error:
         el.querySelector('.now-line i').getBoundingClientRect().top +
         0.5 -
         el.getBoundingClientRect().top -
+        el.clientTop -
         el.clientHeight / 2,
       top: el.scrollTop,
     }));
@@ -343,6 +353,52 @@ try {
   await pause();
   assert(Math.abs((await metrics()).error) < 3, 'Rapid return did not recenter retained dashboard');
   await page.screenshot({ path: `${out}/overview.png` });
+  const dashboardDeadlines = app.getByRole('region', { name: '今日截止', exact: true });
+  const nextDeadline = dashboardDeadlines.getByRole('button', { name: '查看另外 1 条' });
+  await dashboardDeadlines.getByRole('button', { name: '编辑任务：今日已计划的截止事项' }).waitFor();
+  assert(!/待安排/.test(await dashboardDeadlines.innerText()), 'Scheduled task was marked unplanned');
+  const oldTop = (await metrics()).top;
+  await nextDeadline.click();
+  await dashboardDeadlines
+    .locator('.view-switch-pane[data-present="true"][data-direction="1"]')
+    .getByRole('button', { name: '编辑任务：今日待安排的截止事项' })
+    .waitFor();
+  await pause();
+  assert.match(await dashboardDeadlines.innerText(), /待安排/);
+  assert.equal((await metrics()).top, oldTop, 'Browsing deadlines scrolled the timeline');
+  await nextDeadline.click();
+  await pause();
+  await dashboardDeadlines.getByRole('button', { name: '编辑任务：今日已计划的截止事项' }).waitFor();
+  await nav('日程').click();
+  await pause();
+  const scheduleScroll = '.schedule-day-switch > [data-present="true"] .schedule-agenda-scroll';
+  const scheduleDeadlines = app.getByRole('region', { name: '今日截止', exact: true });
+  assert(Math.abs((await metrics(scheduleScroll)).error) < 3, 'Schedule did not center now');
+  assert.equal(await app.locator(scheduleScroll).locator('.hour-tick').count(), 24);
+  assert(
+    await app.locator('.route-scroll-schedule').evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+    'Schedule expanded the whole page',
+  );
+  const deadlineTop = (await scheduleDeadlines.boundingBox()).y;
+  await app.locator(scheduleScroll).evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel'));
+    el.scrollTop = 0;
+  });
+  assert.equal((await scheduleDeadlines.boundingBox()).y, deadlineTop);
+  await scheduleDeadlines.getByRole('button', { name: '完成任务：今日已计划的截止事项' }).click();
+  await pause();
+  assert.match(await scheduleDeadlines.innerText(), /今日待安排的截止事项/);
+  const schedule = app.locator('.schedule-page');
+  await schedule.locator('.date-cell[data-date="2026-11-18"]').click();
+  await pause();
+  assert.equal(await app.locator(scheduleScroll).locator('.hour-tick').count(), 16);
+  assert.equal(await app.locator(scheduleScroll).locator('.now-line').count(), 0);
+  assert.equal(await app.locator(scheduleScroll).evaluate((el) => el.scrollTop), 0);
+  assert.match(await app.getByRole('region', { name: '当日截止', exact: true }).innerText(), /明日截止事项/);
+  await schedule.getByRole('button', { name: '今天', exact: true }).click();
+  await pause();
+  assert(Math.abs((await metrics(scheduleScroll)).error) < 3, 'Returning to today did not recenter');
+  results.push('Pinned deadlines cycle independently of the timeline; today centers and other days start at the top');
   await page.keyboard.press('Control+Shift+Space');
   assert.equal(
     await page.evaluate(() => window.__experience.starts),

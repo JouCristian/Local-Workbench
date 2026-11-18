@@ -50,8 +50,108 @@
 .content:has(.dashboard-page) > .workspace-footer {
   display: none;
 }
-.dashboard-agenda-scroll .hour-timeline {
-  margin-top: 16px;
+.agenda-viewport[data-agenda-today] .hour-timeline {
+  margin-top: var(--agenda-center-space, 24px);
+  margin-bottom: calc(var(--agenda-center-space, 24px) + 24px);
+}
+.agenda-deadlines {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding-inline: 8px 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  min-width: 0;
+}
+.agenda-deadlines > .agenda-deadline-switch {
+  flex: 1;
+  height: 3.35rem;
+  overflow: hidden;
+  overflow-clip-margin: 0;
+}
+.agenda-deadline-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+}
+.agenda-deadline-item > .check-button {
+  flex: none;
+}
+.agenda-deadline-task {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px 4px;
+  border: 0;
+  background: var(--clear);
+  text-align: left;
+}
+.agenda-deadline-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.agenda-deadline-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.agenda-deadline-meta .deadline-badge {
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.agenda-deadlines > .agenda-deadline-next {
+  flex: none;
+  gap: 2px;
+  padding-inline: 4px;
+  color: var(--primary);
+  white-space: nowrap;
+  font-size: 0.78rem;
+}
+.route-scroll.route-scroll-schedule {
+  overflow-y: auto;
+}
+.route-content-schedule {
+  height: 100%;
+}
+.schedule-page,
+.schedule-page .daily-agenda {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.schedule-page > :not(.schedule-day-switch) {
+  flex: none;
+}
+.schedule-page > .schedule-day-switch {
+  flex: 1;
+  min-height: 12rem;
+  margin-top: 20px;
+}
+.schedule-page .daily-agenda {
+  margin-top: 0;
+}
+.daily-agenda > .view-section-heading {
+  flex: none;
+}
+.schedule-agenda-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
 }
 .dashboard-agenda-scroll .axis-empty {
   display: none;

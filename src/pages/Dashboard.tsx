@@ -3,7 +3,7 @@ import { defaultLayout } from '../domain/preferences';
 import { activeData } from '../domain/records';
 import { useContentEntrance } from '../components/motion';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useLayoutEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, ArrowUpRight, CalendarDays, RotateCcw } from 'lucide-react';
 import { useStore } from '../state';
 import { addDays } from '../domain/dates';
@@ -18,8 +18,9 @@ import {
   stageState,
 } from '../presentation/view';
 import { DateStrip } from '../components/DateStrip';
-import { HourTimeline, FlexibleAgenda, useClock } from '../components/Timeline';
-import { Empty, EventRow, TaskRow } from '../components/Items';
+import { useClock } from '../components/Timeline';
+import { AgendaDeadlines, AgendaViewport } from '../components/AgendaViewport';
+import { Empty, TaskRow } from '../components/Items';
 import type { EditorSpec } from '../components/Editor';
 
 export function Dashboard({
@@ -42,7 +43,7 @@ export function Dashboard({
     data = activeData(allData),
     now = useClock();
   const [showDone, setShowDone] = useState(false);
-  const agenda = agendaForDate(data, today),
+  const agenda = agendaForDate(data, today).filter((entry) => entry.schedule),
     active = agenda.filter((entry) => !entryDone(entry));
   const deadlines = data.tasks
     .filter((task) => task.status !== 'done' && task.due_date)
@@ -52,9 +53,7 @@ export function Dashboard({
     (task) => deadline(task, now).tone !== 'overdue' && task.due_date! <= addDays(today, 7),
   );
   const summary = [
-    active.some((entry) => entry.period !== 'deadline')
-      ? `今天 ${active.filter((entry) => entry.period !== 'deadline').length} 项安排`
-      : '',
+    active.length ? `今天 ${active.length} 项安排` : '',
     upcoming.length ? `7 天内有 ${upcoming.length} 个截止` : '',
     overdue.length ? `${overdue.length} 项逾期` : '',
   ].filter(Boolean);
@@ -68,53 +67,6 @@ export function Dashboard({
     return () => clearTimeout(timer);
   }, [active.length]);
   const events = data.events.filter((event) => event.date === today);
-  const agendaScroll = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = agendaScroll.current;
-    if (!el) return;
-    // Center once per visit, after the dashboard has fitted its available height.
-    // A clock tick, completion or manual layout/scroll must never pull the user back.
-    let entering = true;
-    let frame = 0;
-    const measure = () => {
-      el.style.setProperty('--agenda-center-space', `${el.clientHeight / 2}px`);
-      if (!entering) return;
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const line = el.querySelector<HTMLElement>('.now-line');
-        if (!line || !entering) return;
-        const viewport = el.getBoundingClientRect();
-        const marker = (line.querySelector('i') ?? line).getBoundingClientRect();
-        // Route entry scales the whole page; scrollTop uses untransformed pixels.
-        const scale = viewport.height / el.offsetHeight || 1;
-        el.scrollTop +=
-          (marker.top + marker.height / 2 - viewport.top) / scale -
-          el.clientTop -
-          el.clientHeight / 2;
-      });
-    };
-    const release = () => {
-      entering = false;
-      cancelAnimationFrame(frame);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    measure();
-    const timer = window.setTimeout(release, 800);
-    el.addEventListener('wheel', release, { passive: true });
-    el.addEventListener('pointerdown', release);
-    el.addEventListener('touchstart', release, { passive: true });
-    el.addEventListener('keydown', release);
-    return () => {
-      release();
-      clearTimeout(timer);
-      observer.disconnect();
-      el.removeEventListener('wheel', release);
-      el.removeEventListener('pointerdown', release);
-      el.removeEventListener('touchstart', release);
-      el.removeEventListener('keydown', release);
-    };
-  }, [today, visitKey]);
   return (
     <div className="dashboard-page">
       <motion.div variants={entrance} className="dashboard-status">
@@ -200,37 +152,35 @@ export function Dashboard({
                 显示已完成
               </label>
             </div>
-            <div
-              ref={agendaScroll}
-              className="dashboard-agenda-scroll stable-scroll"
-              tabIndex={0}
-              aria-label="今日24小时安排"
+            <AgendaDeadlines
+              key={today}
+              date={today}
+              data={data}
+              today
+              showDone={showDone}
+              now={now}
+              edit={edit}
+            />
+            <AgendaViewport
+              date={today}
+              today
+              entries={agenda}
+              events={events}
+              showDone={showDone}
+              now={now}
+              edit={edit}
+              className="dashboard-agenda-scroll"
+              visitKey={visitKey}
             >
-              {events.length > 0 && (
-                <div className="day-events">
-                  {events.map((event) => (
-                    <EventRow key={event.id} event={event} edit={edit} showDate={false} />
-                  ))}
-                </div>
-              )}
-              <FlexibleAgenda entries={agenda} showDone={showDone} edit={edit} />
-              <HourTimeline
-                date={today}
-                entries={agenda}
-                showDone={showDone}
-                now={now}
-                edit={edit}
-                fullDay
-              />
               {emptyReady && !active.length && !showDone && (
                 <Empty
                   action={() => edit({ table: 'schedules', defaults: { date: today } })}
                   label="安排今天"
                 >
-                  {agenda.length ? '今天的安排已完成。' : '今天还没有任务或日程。'}
+                  {agenda.length ? '今天的安排已完成。' : '今天还没有执行安排。'}
                 </Empty>
               )}
-            </div>
+            </AgendaViewport>
           </motion.section>
         }
         deadlines={

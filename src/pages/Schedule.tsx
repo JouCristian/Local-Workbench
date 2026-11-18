@@ -10,8 +10,8 @@ import { validDate } from '../domain/model';
 import { agendaForDate, dateHeading } from '../presentation/view';
 import { DateStrip } from '../components/DateStrip';
 import { DatePicker, Popover } from '../components/Controls';
-import { FlexibleAgenda, HourTimeline, useClock } from '../components/Timeline';
-import { EventRow } from '../components/Items';
+import { useClock } from '../components/Timeline';
+import { AgendaDeadlines, AgendaViewport } from '../components/AgendaViewport';
 import type { EditorSpec } from '../components/Editor';
 
 // Keep each transition pane's anchor independent: unmounting an outgoing pane must
@@ -40,7 +40,7 @@ function ScheduleHelp() {
       >
         <p>可关联已有任务，也可创建独立日程。同一时刻允许多条安排。</p>
         <p>上午、下午、晚上单独列出；只有明确填写的小时才会进入时间刻度。</p>
-        <p>已安排任务在截止当天显示截止提醒；尚无日程的任务显示为待安排。</p>
+        <p>当天截止的任务固定在时间轴上方。没有关联日程的任务会标为待安排。</p>
         <p>勾选只完成本次安排。关联任务尚未完成时，可选择是否同时完成任务；其他日程保持独立。</p>
       </Popover>
     </>
@@ -66,7 +66,8 @@ export function SchedulePage({
     now = useClock();
   const [showDone, setShowDone] = useState(false);
   const start = addDays(date, -((calendarDate(date).getDay() + 6) % 7));
-  const agenda = agendaForDate(data, date),
+  const isToday = date === today;
+  const agenda = agendaForDate(data, date).filter((entry) => entry.schedule),
     events = data.events.filter((event) => event.date === date);
   return (
     <div className="schedule-page">
@@ -131,7 +132,12 @@ export function SchedulePage({
       <motion.div variants={entrance}>
         <DateStrip start={start} count={7} selected={date} onSelect={setDate} now={now} />
       </motion.div>
-      <ViewSwitch viewKey={date} order={Number(date.replaceAll('-', ''))}>
+      <ViewSwitch
+        viewKey={date}
+        order={Number(date.replaceAll('-', ''))}
+        layout="viewport"
+        className="schedule-day-switch"
+      >
         <motion.section variants={entrance} className="daily-agenda">
           <div className="view-section-heading">
             <h2>当天安排</h2>
@@ -147,15 +153,24 @@ export function SchedulePage({
               <ScheduleHelp />
             </div>
           </div>
-          {events.length > 0 && (
-            <div className="day-events">
-              {events.map((event) => (
-                <EventRow key={event.id} event={event} edit={edit} showDate={false} />
-              ))}
-            </div>
-          )}
-          <FlexibleAgenda entries={agenda} showDone={showDone} edit={edit} />
-          <HourTimeline date={date} entries={agenda} showDone={showDone} now={now} edit={edit} />
+          <AgendaDeadlines
+            date={date}
+            data={data}
+            today={isToday}
+            showDone={showDone}
+            now={now}
+            edit={edit}
+          />
+          <AgendaViewport
+            date={date}
+            today={isToday}
+            entries={agenda}
+            events={events}
+            showDone={showDone}
+            now={now}
+            edit={edit}
+            className="schedule-agenda-scroll"
+          />
         </motion.section>
       </ViewSwitch>
     </div>
