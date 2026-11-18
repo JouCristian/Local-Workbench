@@ -47,18 +47,22 @@ export function Titlebar({ welcome = false }: { welcome?: boolean }) {
         )}
       </div>
       <div className="window-controls">
-        <button type="button" aria-label="最小化窗口" onClick={() => action('minimize')}>
-          <Minus size={14} />
-        </button>
-        <button
-          type="button"
-          aria-label={maximized ? '还原窗口' : '最大化窗口'}
-          onClick={() => action('toggleMaximize')}
-        >
-          {maximized ? <Copy size={12} /> : <Square size={12} />}
-        </button>
+        {!welcome && (
+          <>
+            <button type="button" aria-label="最小化窗口" onClick={() => action('minimize')}>
+              <Minus size={14} />
+            </button>
+            <button
+              type="button"
+              aria-label={maximized ? '还原窗口' : '最大化窗口'}
+              onClick={() => action('toggleMaximize')}
+            >
+              {maximized ? <Copy size={12} /> : <Square size={12} />}
+            </button>
+          </>
+        )}
         <button type="button" aria-label="关闭窗口" onClick={() => action('close')}>
-          <X size={15} />
+          <X size={welcome ? 23 : 15} />
         </button>
       </div>
     </header>

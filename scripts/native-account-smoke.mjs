@@ -51,7 +51,7 @@ try {
     await notice.waitFor({ timeout: 1800 }).catch(() => {});
     if (await notice.isVisible()) await notice.getByRole('button', { name: '暂不处理' }).click();
   };
-  await welcome.getByRole('heading', { name: '欢迎回来。' }).waitFor();
+  await welcome.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert(await page.locator('.app-shell').evaluate((element) => element.inert));
   await page.keyboard.press('Control+n');
   assert.equal(await page.locator('dialog[open]').count(), 0);
@@ -59,7 +59,7 @@ try {
     width: element.width,
     height: element.height,
   }));
-  assert(initial.width > 300 && initial.height > 200 && initial.width * initial.height < 482000);
+  assert(initial.width > 300 && initial.height > 200 && initial.width * initial.height < 1_424_000);
   const view = { width: 1380, height: 920 };
   await page.setViewportSize(view);
   await page.waitForTimeout(300);
@@ -80,9 +80,33 @@ try {
       }),
   );
   const frameB = await canvas.screenshot();
-  assert(!frameA.equals(frameB), 'Side Rays image did not change.');
+  assert(!frameA.equals(frameB), 'The particle background did not change.');
   assert(intervals[114] < 50, 'WebView2 frame callbacks show sustained gaps.');
   const name = welcome.getByRole('textbox', { name: '账户名称' });
+  assert.equal(await name.count(), 0);
+  const logo = welcome.locator('.welcome-mark');
+  assert(
+    await logo.evaluate(async (image) => {
+      await image.decode();
+      const surface = document.createElement('canvas');
+      surface.width = surface.height = 64;
+      const context = surface.getContext('2d');
+      context.drawImage(image, 0, 0, 64, 64);
+      return context.getImageData(2, 30, 1, 1).data[0] < 80;
+    }),
+    'Welcome mark should use the dark outline on white.',
+  );
+  const beforeLogo = (await logo.boundingBox()).y;
+  const beforeButton = (await welcome.locator('.welcome-submit').boundingBox()).y;
+  await welcome.getByRole('button', { name: '登录', exact: true }).click();
+  await name.waitFor();
+  await page.waitForTimeout(650);
+  assert((await logo.boundingBox()).y < beforeLogo - 30, 'Logo did not move up');
+  assert(
+    (await welcome.locator('.welcome-submit').boundingBox()).y > beforeButton,
+    'Login button did not move down',
+  );
+  await page.screenshot({ path: `${output}/login.png` });
   assert(!(await name.evaluate((element) => element === document.activeElement)));
   await name.click();
   await page.waitForTimeout(230);
@@ -101,8 +125,25 @@ try {
   assert.equal(await password.getAttribute('type'), 'password');
   await password.press('Enter');
   assert.match(await welcome.getByRole('status').innerText(), /登录暂未开放/);
-  await welcome.getByRole('button', { name: '创建账户' }).click();
-  assert.match(await welcome.getByRole('status').innerText(), /创建账户暂未开放/);
+  await welcome.getByRole('button', { name: '注册', exact: true }).click();
+  const confirmation = welcome.getByLabel('确认密码', { exact: true });
+  await confirmation.waitFor();
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await password.inputValue(), '');
+  await name.fill('注册示例');
+  await password.fill('fixture-only');
+  await confirmation.fill('fixture-only');
+  await welcome.getByRole('button', { name: '注册账户' }).click();
+  assert.match(await welcome.getByRole('status').innerText(), /注册暂未开放/);
+  await page.waitForTimeout(550);
+  await page.screenshot({ path: `${output}/register.png` });
+  await welcome.getByRole('button', { name: '返回', exact: true }).click();
+  await welcome.getByRole('button', { name: '登录', exact: true }).click();
+  await welcome.getByRole('button', { name: '返回', exact: true }).click();
+  await welcome.getByRole('button', { name: '注册', exact: true }).click();
+  await confirmation.waitFor();
+  await page.waitForTimeout(550);
+  assert.equal(await confirmation.count(), 1);
   assert.equal(
     await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
     null,
@@ -168,7 +209,13 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.getByRole('button', { name: '查看登录界面' }).click();
   await welcome.waitFor();
-  assert.equal(await canvas.count(), 0);
+  await canvas.waitFor();
+  assert(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
+  await page.waitForTimeout(120);
+  const canvasPixels = () => canvas.evaluate((element) => element.toDataURL());
+  const stillFrame = await canvasPixels();
+  await page.waitForTimeout(250);
+  assert(stillFrame === (await canvasPixels()), 'Reduced motion should keep particles static.');
   await continueLocal();
   assert(await page.getByRole('heading', { name: '个人资料' }).isVisible());
   await page.reload();

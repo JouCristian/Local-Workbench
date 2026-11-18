@@ -1,0 +1,249 @@
+.desktop-shell > .titlebar-welcome {
+  position: relative;
+  z-index: 12;
+  border: 0;
+  background: transparent;
+  pointer-events: none;
+}
+.titlebar-welcome .titlebar-drag {
+  height: var(--titlebar-height);
+  pointer-events: auto;
+}
+.titlebar-welcome .window-controls {
+  position: absolute;
+  top: clamp(2px, calc(5.35vh - 21px), 29px);
+  right: clamp(10px, 2.1vw, 36px);
+  align-items: center;
+}
+.titlebar-welcome .window-controls button {
+  width: 42px;
+  height: 42px;
+  color: var(--welcome-text);
+  border-radius: 10px;
+  pointer-events: auto;
+}
+.titlebar-welcome .window-controls button:hover {
+  background: var(--welcome-hover);
+  color: var(--welcome-text);
+}
+.workbench-welcome {
+  position: absolute;
+  z-index: 11;
+  inset: 0;
+  isolation: isolate;
+  color-scheme: light;
+  color: var(--welcome-text);
+  background: var(--welcome-canvas);
+}
+.welcome-fibers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 92% 39%, var(--welcome-haze), transparent 51%),
+    radial-gradient(ellipse at 9% 61%, var(--welcome-haze-soft), transparent 46%);
+}
+.welcome-fibers canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.86;
+  mask-image: linear-gradient(180deg, transparent, #000 15%, #000 83%, transparent 100%);
+}
+.welcome-scroll {
+  position: absolute;
+  inset: 0 0 clamp(50px, 8vh, 76px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
+}
+.welcome-layout {
+  display: grid;
+  place-items: center;
+  min-height: 100%;
+  padding: clamp(57px, 9.2vh, 88px) 12px 12px;
+}
+.welcome-content {
+  --welcome-logo-gap: clamp(32px, 7vh, 68px);
+  --welcome-form-gap: clamp(26px, 4.4vh, 42px);
+  width: min(100%, 418px);
+  padding-bottom: 12px;
+  text-align: center;
+}
+.welcome-content[data-mode='intro'] {
+  --welcome-logo-gap: clamp(46px, 10.6vh, 102px);
+  --welcome-form-gap: clamp(32px, 5.65vh, 54px);
+}
+.welcome-mark {
+  display: block;
+  width: clamp(66px, 10.85vh, 101px);
+  height: auto;
+  aspect-ratio: 1;
+  margin: 0 auto var(--welcome-logo-gap);
+}
+.welcome-copy h1 {
+  margin: 0;
+  font-size: clamp(2.1rem, 4.2vh, 2.85rem);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+}
+.welcome-copy h1:focus {
+  outline: none;
+}
+.welcome-copy p {
+  margin-top: clamp(10px, 1.8vh, 18px);
+  color: var(--welcome-muted);
+  font-size: clamp(1.03rem, 2.22vh, 1.5rem);
+  line-height: 1.42;
+}
+.welcome-form {
+  position: relative;
+  margin-top: var(--welcome-form-gap);
+}
+.welcome-fields {
+  position: relative;
+  display: grid;
+  gap: clamp(12px, 2.2vh, 21px);
+}
+.welcome-field {
+  width: 100%;
+  height: clamp(44px, 6.45vh, 61px);
+  padding: 0 clamp(14px, 2.35vh, 22px);
+  border: 1px solid var(--welcome-border);
+  border-radius: clamp(11px, 1.8vh, 17px);
+  color: var(--welcome-text);
+  background: var(--welcome-field);
+  font-size: clamp(1.08rem, 2.2vh, 1.5rem);
+  box-shadow: 0 0 0 transparent;
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
+}
+.workbench-welcome input.welcome-field:focus,
+.welcome-password:focus-within {
+  outline: none;
+  border-color: var(--welcome-accent);
+  box-shadow: 0 0 12px var(--welcome-focus);
+}
+.welcome-field::placeholder,
+.welcome-password input::placeholder {
+  color: var(--welcome-muted);
+}
+.welcome-password {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 10px;
+}
+.welcome-password input,
+.welcome-password input:focus,
+.welcome-password input:focus-visible {
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+.welcome-password input::-ms-reveal {
+  display: none;
+}
+.welcome-password button {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  color: var(--welcome-muted);
+  border: 0;
+  background: transparent;
+}
+.welcome-password button:hover,
+.welcome-text-button:hover {
+  background: var(--welcome-hover);
+  color: var(--welcome-text);
+}
+.welcome-submit {
+  width: 100%;
+  height: clamp(45px, 6.25vh, 59px);
+  margin-top: clamp(24px, 4.05vh, 39px);
+  gap: 14px;
+  border: 0;
+  border-radius: clamp(11px, 1.9vh, 18px);
+  background: var(--welcome-action);
+  color: var(--welcome-canvas);
+  font-size: clamp(1.18rem, 2.55vh, 1.72rem);
+  font-weight: 630;
+}
+.welcome-submit svg {
+  width: clamp(19px, 2.65vh, 25px);
+  height: auto;
+  stroke-width: 1.65;
+}
+.welcome-content[data-mode='intro'] .welcome-submit {
+  width: 94.5%;
+  margin-top: 0;
+}
+.welcome-submit:hover {
+  background: var(--welcome-action-hover);
+}
+.welcome-text-button {
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--welcome-muted);
+  line-height: 1.35;
+}
+.welcome-switch {
+  margin-top: clamp(13px, 2.65vh, 25px);
+  font-size: clamp(1rem, 2.16vh, 1.43rem);
+}
+.welcome-helper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  margin-top: clamp(9px, 1.75vh, 17px);
+}
+.welcome-helper button {
+  padding-left: 2px;
+  flex: none;
+}
+.welcome-helper p {
+  text-align: right;
+  color: var(--welcome-muted);
+  font-size: 0.88rem;
+}
+.workbench-welcome button:focus-visible,
+.titlebar-welcome button:focus-visible {
+  outline-color: var(--welcome-accent);
+}
+.welcome-footer {
+  position: absolute;
+  inset: auto auto clamp(12px, 4.05vh, 39px) clamp(12px, 2.1vw, 36px);
+}
+.welcome-footer button,
+.welcome-helper button {
+  font-size: clamp(0.94rem, 1.85vh, 1.25rem);
+}
+@media (max-height: 570px) {
+  .welcome-layout {
+    padding-top: 43px;
+  }
+  .welcome-content,
+  .welcome-content[data-mode='intro'] {
+    --welcome-logo-gap: 16px;
+    --welcome-form-gap: 16px;
+  }
+  .welcome-mark {
+    width: 54px;
+  }
+  .welcome-fibers canvas {
+    opacity: 0.65;
+  }
+}

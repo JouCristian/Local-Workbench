@@ -27,10 +27,6 @@ license. The complete license is preserved in
 [`licenses/react-bits-LICENSE.md`](licenses/react-bits-LICENSE.md).
 The app does not sell or distribute these components as a standalone product.
 
-The welcome screen's light-shaft shader in `src/components/WelcomeRays.tsx`
-adapts [React Bits Side Rays](https://reactbits.dev/backgrounds/side-rays)
-under the same license.
-
 ## Motion Prompt — login showcase
 
 The title reveal and easing helpers in the optional login showcase adapt
