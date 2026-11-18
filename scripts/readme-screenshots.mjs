@@ -2,19 +2,23 @@
 // browser. No Tauri IPC, personal database, credentials or external API is used.
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
+const showcase = process.argv.includes('--login-showcase');
+const output = showcase ? 'src/components/login-showcase/textures' : 'docs/images';
 const browser = await chromium.launch({ channel: 'msedge', headless: true });
 const page = await browser.newPage({
-  viewport: { width: 1500, height: 1020 },
-  deviceScaleFactor: 1,
+  viewport: showcase ? { width: 1340, height: 900 } : { width: 1500, height: 1020 },
+  deviceScaleFactor: showcase ? 2 : 1,
+  reducedMotion: showcase ? 'reduce' : 'no-preference',
   timezoneId: 'Asia/Shanghai',
 });
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
-await mkdir('docs/images', { recursive: true });
+await mkdir(output, { recursive: true });
 try {
+  if (showcase) await page.clock.setFixedTime(new Date('2026-06-10T14:15:00+08:00'));
   await page.goto('http://127.0.0.1:1420/');
   await page.waitForTimeout(700);
-  await page.evaluate(async () => {
+  await page.evaluate(async (showcase) => {
     const urls = performance.getEntriesByType('resource').map((r) => r.name);
     const module = async (path) => import(urls.find((u) => new URL(u).pathname === path) || path);
     const { repository: r } = await module('/src/data/repository.ts');
@@ -96,6 +100,16 @@ try {
       schedule('整理课程报告', 'afternoon', null, null, tasks[4].id, 1),
       schedule('作品集交流', 'exact', '10:00', '11:00', null, 3),
     ];
+    if (showcase) {
+      tasks.push(task('确认首页视觉方向', date(), project.id, stage2.id, 'doing'));
+      schedules.push(
+        {
+          ...schedule('检查移动端布局', 'exact', '12:30', '13:20'),
+          completed_at: new Date().toISOString(),
+        },
+        schedule('整理评审反馈', 'exact', '16:15', '17:15'),
+      );
+    }
     const data = {
       projects: [project],
       stages: [stage1, stage2],
@@ -164,7 +178,7 @@ try {
     document.body.append(root);
     createRoot(root).render(React.createElement(Provider, null, React.createElement(App)));
     window.__publicDemo = { conv, project };
-  });
+  }, showcase);
   const app = page.locator('#root');
   await app.locator('.dashboard-page').waitFor();
   await page.waitForTimeout(1400);
@@ -175,7 +189,25 @@ try {
     );
     if (area) area.scrollTop = 430;
   });
-  await page.screenshot({ path: 'docs/images/overview.png' });
+  const capture = async (name, target = null, inset = 0) => {
+    const box = target ? await app.locator(target).first().boundingBox() : null;
+    const viewport = page.viewportSize();
+    const left = box ? Math.max(0, Math.floor(box.x - inset)) : 0;
+    const top = box ? Math.max(0, Math.floor(box.y - inset)) : 0;
+    const right = box
+      ? Math.min(viewport.width, Math.ceil(box.x + box.width + inset))
+      : viewport.width;
+    const bottom = box
+      ? Math.min(viewport.height, Math.ceil(box.y + box.height + inset))
+      : viewport.height;
+    await page.screenshot({
+      path: `${output}/${name}.png`,
+      clip: { x: left, y: top, width: right - left, height: bottom - top },
+      animations: 'disabled',
+    });
+  };
+  await capture('overview');
+  if (showcase) await capture('horizon', '.horizon-section', 2);
   await app
     .getByRole('navigation')
     .getByRole('button', { name: '任务与项目', exact: true })
@@ -190,20 +222,30 @@ try {
       .first()
       .click();
   await page.waitForTimeout(850);
-  await page.screenshot({ path: 'docs/images/projects.png' });
-  await app.getByRole('navigation').getByRole('button', { name: '总览', exact: true }).click();
-  await page.waitForTimeout(850);
-  await app.getByRole('button', { name: '查看月历', exact: true }).click();
-  await page.waitForTimeout(850);
-  await page.screenshot({ path: 'docs/images/calendar.png' });
+  await capture('projects');
+  if (showcase) {
+    await capture('task-detail', '.tasks-page .tree-stage:last-of-type', 3);
+    await app.getByRole('navigation').getByRole('button', { name: '日程', exact: true }).click();
+    await app.locator('.schedule-agenda-scroll .now-line').waitFor();
+    await page.waitForTimeout(850);
+    await capture('schedule');
+    await capture('schedule-detail', '.schedule-agenda-scroll', 1);
+  } else {
+    await app.getByRole('navigation').getByRole('button', { name: '总览', exact: true }).click();
+    await page.waitForTimeout(850);
+    await app.getByRole('button', { name: '查看月历', exact: true }).click();
+    await page.waitForTimeout(850);
+    await capture('calendar');
+  }
   await app.getByRole('button', { name: '打开 AI 助手', exact: true }).click();
   await page.waitForTimeout(1000);
   const convId = await page.evaluate(() => window.__publicDemo.conv.id);
   await app.locator(`[data-conversation-id="${convId}"] > button:first-child`).click();
   await page.waitForTimeout(1000);
-  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
+  if (!showcase) await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
   await page.waitForTimeout(600);
-  await page.screenshot({ path: 'docs/images/assistant.png' });
+  await capture('assistant');
+  if (showcase) await capture('assistant-detail', '.agent-operation', 2);
   if (errors.length) throw Error(errors.join('\n'));
   console.log('Public screenshots rendered using fictional data only.');
 } finally {

@@ -26,3 +26,9 @@ They are licensed under **MIT + Commons Clause**, rather than this project's MIT
 license. The complete license is preserved in
 [`licenses/react-bits-LICENSE.md`](licenses/react-bits-LICENSE.md).
 The app does not sell or distribute these components as a standalone product.
+
+## Motion Prompt — login showcase
+
+The title reveal and easing helpers in the optional login showcase adapt
+[Motion Prompt #005](https://showheyohtaki.github.io/motion-prompt/#005).
+Copyright © 2026 Shohei Ohtaki, [MIT license](licenses/motion-prompt-LICENSE.txt).

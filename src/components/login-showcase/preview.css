@@ -1,0 +1,119 @@
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  color: #1f2a37;
+  background: #fafbfd;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'PingFang SC', sans-serif;
+}
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.36fr) minmax(340px, 1fr);
+  min-height: 100%;
+}
+.preview-film {
+  min-height: 620px;
+  height: 100dvh;
+}
+.preview-side {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 48px 40px 72px;
+  border-left: 1px solid #d6e0ef;
+  background: linear-gradient(145deg, #fff, #f6f8fb);
+}
+.preview-content {
+  width: min(100%, 310px);
+}
+.preview-content img {
+  display: block;
+  margin-left: -2px;
+}
+.preview-label {
+  margin: 18px 0 9px;
+  color: #2f5d8a;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.065em;
+}
+.preview h1 {
+  margin: 0;
+  letter-spacing: -0.055em;
+  font-size: clamp(28px, 3.45vw, 52px);
+  line-height: 1.1;
+}
+.preview-description {
+  line-height: 1.75;
+  color: #5b6676;
+  margin: 18px 0 26px;
+  font-size: 14px;
+}
+.preview-controls {
+  display: flex;
+  gap: 10px;
+}
+.preview-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid #dce4ee;
+  border-radius: 7px;
+  background: #fff;
+  color: #2f5d8a;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.preview-controls button:hover {
+  background: #e9f0f9;
+}
+.preview-controls button:focus-visible {
+  outline: 2px solid #567eff;
+  outline-offset: 2px;
+}
+.preview-side small {
+  position: absolute;
+  bottom: 28px;
+  color: #5b6676;
+  font-size: 11px;
+}
+[data-stage-only] .preview {
+  display: block;
+}
+[data-stage-only] .preview-side {
+  display: none;
+}
+[data-stage-only] .preview-film {
+  min-height: 0;
+}
+@media (max-width: 730px) {
+  .preview {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .preview-film {
+    min-height: 0;
+    height: min(85dvh, 112vw);
+  }
+  .preview-side {
+    border-left: 0;
+    border-top: 1px solid #d6e0ef;
+    padding: 28px 24px 60px;
+  }
+  .preview-side small {
+    bottom: 18px;
+  }
+  .preview-content {
+    width: min(100%, 360px);
+  }
+}
