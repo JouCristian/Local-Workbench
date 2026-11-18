@@ -1,5 +1,11 @@
 import type { TaskBatchAction } from './data/repository';
-import { defaultLayout, type Accent, type DashboardLayout } from './domain/preferences';
+import {
+  defaultLayout,
+  type Accent,
+  type ColorScheme,
+  type DashboardLayout,
+  type ThemePreference,
+} from './domain/preferences';
 import { RecordConflict } from './domain/records';
 import {
   createContext,
@@ -26,7 +32,10 @@ type Store = {
   busy: boolean;
   error: string;
   toast: string;
-  theme: string;
+  theme: ThemePreference;
+  colorScheme: ColorScheme;
+  themeReady: boolean;
+  themeSaving: boolean;
   fontScale: string;
   accent: Accent;
   dashboardLayout: DashboardLayout;
@@ -50,7 +59,7 @@ type Store = {
     expected: Pick<Schedule, 'id' | 'updated_at'>[],
   ) => Promise<void>;
   archive: (table: 'tasks' | 'projects', id: string, archived: boolean) => Promise<void>;
-  setTheme: (theme: string) => Promise<void>;
+  setTheme: (theme: ThemePreference) => Promise<void>;
   restore: (snapshot: Snapshot) => Promise<string>;
   notify: (message: string) => void;
   report: (error: unknown) => void;
@@ -73,8 +82,14 @@ export function Provider({ children }: { children: ReactNode }) {
     [loading, setLoading] = useState(true),
     [busy, setBusy] = useState(false);
   const [error, setError] = useState(''),
-    [toast, setToast] = useState(''),
-    [theme, updateTheme] = useState('system');
+    [toast, setToast] = useState('');
+  const [savedTheme, updateTheme] = useState<ThemePreference | null>(null);
+  const [themeSaving, setThemeSaving] = useState(false);
+  const [systemDark, setSystemDark] = useState(
+    () => matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  const theme = savedTheme ?? 'system';
+  const colorScheme = theme === 'system' ? (systemDark ? 'dark' : 'light') : theme;
   const [fontScale, updateFontScale] = useState('standard');
   const [accent, updateAccent] = useState<Accent>('blue');
   const [dashboardLayout, updateLayout] = useState<DashboardLayout>({ ...defaultLayout });
@@ -86,7 +101,10 @@ export function Provider({ children }: { children: ReactNode }) {
   useEffect(() => {
     Promise.all([
       reload(),
-      repository.theme().then(updateTheme),
+      repository.theme().then(updateTheme, (error) => {
+        updateTheme('system');
+        throw error;
+      }),
       repository.fontScale().then(updateFontScale),
       repository.preferences().then((value) => {
         updateAccent(value.accent);
@@ -114,13 +132,14 @@ export function Provider({ children }: { children: ReactNode }) {
   }, [toast]);
   useLayoutEffect(() => {
     const media = matchMedia('(prefers-color-scheme: dark)');
-    const apply = () =>
-      (document.documentElement.dataset.theme =
-        theme === 'system' ? (media.matches ? 'dark' : 'light') : theme);
-    apply();
-    media.addEventListener('change', apply);
-    return () => media.removeEventListener('change', apply);
-  }, [theme]);
+    const sync = () => setSystemDark(media.matches);
+    sync();
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = colorScheme;
+  }, [colorScheme]);
   async function mutate<T>(work: () => Promise<T>): Promise<T> {
     setBusy(true);
     try {
@@ -206,6 +225,9 @@ export function Provider({ children }: { children: ReactNode }) {
         error,
         toast,
         theme,
+        colorScheme,
+        themeReady: savedTheme !== null,
+        themeSaving,
         fontScale,
         accent,
         dashboardLayout,
@@ -280,8 +302,17 @@ export function Provider({ children }: { children: ReactNode }) {
           setToast(archived ? '已归档，可在归档列表恢复' : '已恢复，原完成状态已保留');
         },
         setTheme: async (value) => {
-          await mutate(() => repository.setTheme(value));
-          updateTheme(value);
+          setThemeSaving(true);
+          try {
+            await repository.setTheme(value);
+            updateTheme(value);
+            setError('');
+          } catch (error) {
+            report(error);
+            throw error;
+          } finally {
+            setThemeSaving(false);
+          }
         },
         restore: (snapshot) => mutate(() => repository.restore(snapshot)),
         notify: setToast,

@@ -33,6 +33,7 @@
   --welcome-field: rgb(245 246 247 / 0.74);
   --welcome-focus: rgb(86 126 255 / 0.23);
   --welcome-action: #050505;
+  --welcome-action-text: #fff;
   --welcome-action-hover: #262626;
   --welcome-hover: rgb(20 28 40 / 0.07);
   --welcome-haze: rgb(148 163 184 / 0.17);
@@ -61,6 +62,19 @@
   --scroll-thumb: #414c5b;
   --scroll-hover: #647286;
   --overlay: rgb(0 0 0 / 0.5);
+  --welcome-canvas: #101319;
+  --welcome-text: #f0f3f8;
+  --welcome-muted: #a8b1bf;
+  --welcome-accent: #8aa7ff;
+  --welcome-border: #465164;
+  --welcome-field: rgb(29 36 48 / 0.88);
+  --welcome-focus: rgb(138 167 255 / 0.28);
+  --welcome-action: #eff2f7;
+  --welcome-action-text: #141820;
+  --welcome-action-hover: #dce3ee;
+  --welcome-hover: rgb(186 199 222 / 0.12);
+  --welcome-haze: rgb(96 124 171 / 0.15);
+  --welcome-haze-soft: rgb(89 114 153 / 0.1);
   color-scheme: dark;
 }
 

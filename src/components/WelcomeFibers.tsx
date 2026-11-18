@@ -1,7 +1,20 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import type { ColorScheme } from '../domain/preferences';
 
-const gray = '148, 163, 184';
-const white = '255, 255, 255';
+const palettes = {
+  light: {
+    base: '148, 163, 184',
+    highlight: '255, 255, 255',
+    baseAlpha: 0.21,
+    highlightAlpha: 0.79,
+  },
+  dark: {
+    base: '129, 151, 184',
+    highlight: '172, 198, 235',
+    baseAlpha: 0.26,
+    highlightAlpha: 0.29,
+  },
+};
 const particles = Array.from({ length: 36 * 23 }, (_, index) => {
   const column = index % 36;
   const row = Math.floor(index / 36);
@@ -22,14 +35,35 @@ function dot(color: string, soft: boolean) {
   return sprite;
 }
 
-export function WelcomeFibers({ animated, live }: { animated: boolean; live: boolean }) {
+function createSprites({ base, highlight }: (typeof palettes)[ColorScheme]) {
+  return [dot(base, false), dot(base, true), dot(highlight, false), dot(highlight, true)];
+}
+
+export function WelcomeFibers({
+  animated,
+  live,
+  colorScheme,
+}: {
+  animated: boolean;
+  live: boolean;
+  colorScheme: ColorScheme;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
+  const scheme = useRef(colorScheme);
+  const redraw = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => {
+    scheme.current = colorScheme;
+    redraw.current?.();
+  }, [colorScheme]);
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
     if (!element || !context || !live) return;
-    const sprites = [dot(gray, false), dot(gray, true), dot(white, false), dot(white, true)];
+    const sprites = {
+      light: createSprites(palettes.light),
+      dark: createSprites(palettes.dark),
+    };
     let previous: number | undefined;
     let frame = 0;
     let nextDraw = 0;
@@ -37,6 +71,8 @@ export function WelcomeFibers({ animated, live }: { animated: boolean; live: boo
       const { width, height } = element;
       if (!width || !height) return;
       context.clearRect(0, 0, width, height);
+      const colors = palettes[scheme.current];
+      const dots = sprites[scheme.current];
       const time = elapsed.current;
       const scale = Math.min(width / 1400, height / 780);
       const narrow = width < height * 1.15;
@@ -58,8 +94,12 @@ export function WelcomeFibers({ animated, live }: { animated: boolean; live: boo
         const fade = 1 - Math.abs(v) * 0.68;
         const pale = u > 0.53 && (seed > 0.53 || v < -0.22);
         context.globalAlpha =
-          (pale ? 0.79 : 0.21) * formShade * fade * (0.43 + depth * 0.57) * (narrow ? 0.72 : 1);
-        const sprite = sprites[(pale ? 2 : 0) + (depth < 0.36 || seed < 0.16 ? 1 : 0)];
+          (pale ? colors.highlightAlpha : colors.baseAlpha) *
+          formShade *
+          fade *
+          (0.43 + depth * 0.57) *
+          (narrow ? 0.72 : 1);
+        const sprite = dots[(pale ? 2 : 0) + (depth < 0.36 || seed < 0.16 ? 1 : 0)];
         context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
       }
       context.globalAlpha = 1;
@@ -96,10 +136,12 @@ export function WelcomeFibers({ animated, live }: { animated: boolean; live: boo
     };
     const observer = new ResizeObserver(resize);
     observer.observe(element);
+    redraw.current = draw;
     resize();
     sync();
     document.addEventListener('visibilitychange', sync);
     return () => {
+      redraw.current = null;
       observer.disconnect();
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', sync);

@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 
 const output = 'artifacts/account-ui';
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(join(tmpdir(), 'workbench-account-webview-'));
+const databasePath = join(profile, 'fixture.db');
+const migrations = resolve('src-tauri/migrations');
+const fixture = new DatabaseSync(databasePath);
+for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+  fixture.exec(await readFile(join(migrations, name), 'utf8'));
+}
+fixture.close();
 const child = spawn(resolve('src-tauri/target/debug/local-workbench.exe'), [], {
   windowsHide: true,
   stdio: 'ignore',
@@ -41,6 +49,22 @@ try {
     }
     return route.continue();
   });
+  // Keep theme writes in the migrated fixture. The app still uses the native Tauri SQL plugin.
+  let fixtureIntercepts = 0;
+  await page.route(/\/src\/data\/repository\.ts(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const database = /Database\.load\(["']sqlite:workbench\.db["']\)/;
+    assert(database.test(source), 'The fixture could not replace the live database path.');
+    const connection = `sqlite:${databasePath.replaceAll('\\', '/')}`;
+    fixtureIntercepts++;
+    await route.fulfill({
+      response,
+      body: source.replace(database, `Database.load(${JSON.stringify(connection)})`),
+    });
+  });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.reload();
   const welcome = page.locator('.workbench-welcome');
   const canvas = welcome.locator('canvas');
   const next = welcome.getByRole('button', { name: '继续使用本地模式' });
@@ -52,6 +76,24 @@ try {
     if (await notice.isVisible()) await notice.getByRole('button', { name: '暂不处理' }).click();
   };
   await welcome.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert(fixtureIntercepts > 0, 'The test must use its own database before editing appearance.');
+  const themeToggle = welcome.locator('.welcome-theme-toggle');
+  const waitForTheme = (theme) =>
+    page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
+  const savedTheme = () => {
+    const connection = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      return connection.prepare("SELECT value FROM settings WHERE key='theme'").get()?.value;
+    } finally {
+      connection.close();
+    }
+  };
+  await waitForTheme('light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await waitForTheme('dark');
+  assert.equal(savedTheme(), undefined, 'Following the system should not write a preference.');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await waitForTheme('light');
   assert(await page.locator('.app-shell').evaluate((element) => element.inert));
   await page.keyboard.press('Control+n');
   assert.equal(await page.locator('dialog[open]').count(), 0);
@@ -85,17 +127,16 @@ try {
   const name = welcome.getByRole('textbox', { name: '账户名称' });
   assert.equal(await name.count(), 0);
   const logo = welcome.locator('.welcome-mark');
-  assert(
-    await logo.evaluate(async (image) => {
+  const logoBrightness = () =>
+    logo.evaluate(async (image) => {
       await image.decode();
       const surface = document.createElement('canvas');
       surface.width = surface.height = 64;
       const context = surface.getContext('2d');
       context.drawImage(image, 0, 0, 64, 64);
-      return context.getImageData(2, 30, 1, 1).data[0] < 80;
-    }),
-    'Welcome mark should use the dark outline on white.',
-  );
+      return context.getImageData(2, 30, 1, 1).data[0];
+    });
+  assert((await logoBrightness()) < 80, 'Welcome mark should use the dark outline on white.');
   const beforeLogo = (await logo.boundingBox()).y;
   const beforeButton = (await welcome.locator('.welcome-submit').boundingBox()).y;
   await welcome.getByRole('button', { name: '登录', exact: true }).click();
@@ -117,6 +158,17 @@ try {
   assert.equal(focus.outline, 'none');
   assert.notEqual(focus.glow, 'none');
   await name.fill('示例账户');
+  await themeToggle.click();
+  await waitForTheme('dark');
+  assert.equal(await themeToggle.getAttribute('aria-label'), '切换到浅色模式');
+  assert.equal(await name.inputValue(), '示例账户', 'Changing theme erased the form.');
+  assert((await logoBrightness()) > 180, 'Welcome mark should use a light outline in dark mode.');
+  assert.equal(savedTheme(), 'dark');
+  assert.equal(
+    await welcome.evaluate((element) => getComputedStyle(element).backgroundColor),
+    'rgb(16, 19, 25)',
+  );
+  await page.screenshot({ path: `${output}/login-dark.png` });
   const password = welcome.getByLabel('密码', { exact: true });
   await password.fill('fixture-only');
   await welcome.getByRole('button', { name: '显示密码' }).click();
@@ -269,6 +321,7 @@ try {
   await page.setViewportSize(view);
   await continueLocal();
   await page.locator('.dashboard-page').waitFor();
+  await waitForTheme('dark');
   assert.equal(
     await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
     '1',
@@ -309,6 +362,12 @@ try {
   await page.setViewportSize(view);
   await page.getByRole('button', { name: /外观设置/ }).click();
   await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
+  const darkOption = page.getByRole('button', { name: '深色', exact: true });
+  const lightOption = page.getByRole('button', { name: '浅色', exact: true });
+  assert.equal(await darkOption.getAttribute('aria-pressed'), 'true');
+  await lightOption.click();
+  await waitForTheme('light');
+  assert.equal(savedTheme(), 'light');
   const nav = page.getByRole('navigation', { name: '主要导航' });
   for (const [label, locator] of [
     ['任务与项目', '.tasks-page'],
@@ -324,6 +383,7 @@ try {
   await page.getByRole('button', { name: '查看登录界面' }).click();
   await welcome.waitFor();
   await canvas.waitFor();
+  assert.equal(await themeToggle.getAttribute('aria-label'), '切换到深色模式');
   assert(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
   await welcome.getByRole('button', { name: '注册', exact: true }).click();
   assert.equal(await welcome.locator('#welcome-title').innerText(), '创建账户');
@@ -333,17 +393,25 @@ try {
   const stillFrame = await canvasPixels();
   await page.waitForTimeout(250);
   assert(stillFrame === (await canvasPixels()), 'Reduced motion should keep particles static.');
+  await themeToggle.click();
+  await waitForTheme('dark');
+  const darkStillFrame = await canvasPixels();
+  assert.notEqual(darkStillFrame, stillFrame, 'Theme changing did not repaint the canvas.');
+  await page.waitForTimeout(250);
+  assert.equal(await canvasPixels(), darkStillFrame, 'Dark particles should remain static.');
   await continueLocal();
   assert(await page.getByRole('heading', { name: '个人资料' }).isVisible());
   await page.reload();
   await page.locator('.dashboard-page').waitFor();
+  await waitForTheme('dark');
+  assert.equal(savedTheme(), 'dark');
   assert.equal(await welcome.count(), 0, 'Local choice did not survive reload.');
   assert.deepEqual(issues, []);
   assert.deepEqual([...external], []);
   const metrics = { medianFrameMs: intervals[60], p95FrameMs: intervals[114] };
   await writeFile(`${output}/result.json`, JSON.stringify(metrics, null, 2));
   console.log(
-    'Windows WebView2: welcome, local mode persistence, profile navigation, collapsed avatar, reduced motion, and core pages passed.',
+    'Windows WebView2: shared theme and persistence, welcome transitions, local mode, profile, reduced motion, and core pages passed.',
     metrics,
   );
 } finally {

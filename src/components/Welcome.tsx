@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Eye, EyeOff, UserRound } from 'lucide-react';
+import { Eye, EyeOff, Moon, Sun, UserRound } from 'lucide-react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { useStore } from '../state';
 import { appleEase, useMotionPreference } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
 import mark from '../assets/welcome-mark.svg';
+import darkMark from '../assets/welcome-mark-dark.svg';
 import '../welcome.css';
 
 export const localModePreference = 'local-workbench:continue-locally';
@@ -110,6 +112,8 @@ function PasswordField({
 export function Welcome({ onContinue }: { onContinue: () => void }) {
   const reduced = useMotionPreference();
   const present = useIsPresent();
+  const { colorScheme, setTheme, themeReady, themeSaving } = useStore();
+  const [themeError, setThemeError] = useState(false);
   const [mode, setMode] = useState<Mode>('intro');
   const [notice, setNotice] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -124,8 +128,10 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
   const status = notice
     ? `${registering ? '注册' : '登录'}暂未开放，可继续使用本地模式。`
     : '账户功能暂未开放';
+  const dark = colorScheme === 'dark';
+  const nextThemeLabel = dark ? '浅色模式' : '深色模式';
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
+    if (themeReady) heading.current?.focus({ preventScroll: true });
     if (mode !== 'intro') return;
     const clear = () => {
       form.current?.reset();
@@ -137,7 +143,16 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
     }
     const timer = window.setTimeout(clear, 220);
     return () => window.clearTimeout(timer);
-  }, [mode, reduced]);
+  }, [mode, reduced, themeReady]);
+  const toggleTheme = async () => {
+    if (!themeReady || themeSaving) return;
+    setThemeError(false);
+    try {
+      await setTheme(dark ? 'light' : 'dark');
+    } catch {
+      setThemeError(true);
+    }
+  };
   const changeMode = (next: Mode) => {
     if (next === mode) return;
     if (next !== 'intro') {
@@ -150,6 +165,7 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
   return (
     <motion.div
       className="workbench-welcome"
+      data-theme-ready={themeReady}
       inert={!present}
       initial={reduced ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -162,13 +178,13 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
         }
       }}
     >
-      <WelcomeFibers animated={!reduced} live={present} />
+      <WelcomeFibers animated={!reduced} live={present && themeReady} colorScheme={colorScheme} />
       <div className="welcome-scroll">
         <main className="welcome-layout">
           <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
             <img
               className="welcome-mark"
-              src={mark}
+              src={dark ? darkMark : mark}
               alt="Local Workbench"
               width={100}
               height={100}
@@ -258,9 +274,27 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
         </main>
       </div>
       <footer className="welcome-footer">
-        <button type="button" className="welcome-text-button" onClick={onContinue}>
+        <button
+          type="button"
+          className="welcome-text-button"
+          disabled={themeSaving}
+          onClick={onContinue}
+        >
           继续使用本地模式
         </button>
+        <div className="welcome-theme-control">
+          {themeError && <p role="status">外观未能保存，请重试。</p>}
+          <button
+            type="button"
+            className="welcome-text-button welcome-theme-toggle"
+            aria-label={`切换到${nextThemeLabel}`}
+            aria-disabled={!themeReady || themeSaving}
+            onClick={toggleTheme}
+          >
+            {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+            {nextThemeLabel}
+          </button>
+        </div>
       </footer>
     </motion.div>
   );

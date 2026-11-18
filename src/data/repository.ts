@@ -5,6 +5,7 @@ import {
   layoutSchema,
   type Accent,
   type DashboardLayout,
+  type ThemePreference,
 } from '../domain/preferences';
 import { assertNoDuplicate, RecordConflict } from '../domain/records';
 import Database from '@tauri-apps/plugin-sql';
@@ -156,11 +157,12 @@ export const repository = {
       return invoke<number>('batch_tasks', { ids, action });
     });
   },
-  async theme(): Promise<string> {
+  async theme(): Promise<ThemePreference> {
     const rows = await (
       await db()
     ).select<{ value: string }[]>("SELECT value FROM settings WHERE key='theme'");
-    return rows[0]?.value ?? 'system';
+    const value = rows[0]?.value;
+    return value === 'light' || value === 'dark' ? value : 'system';
   },
   async fontScale(): Promise<string> {
     const rows = await (
@@ -180,7 +182,7 @@ export const repository = {
       );
     });
   },
-  setTheme(value: string): Promise<void> {
+  setTheme(value: ThemePreference): Promise<void> {
     return serialized(async () => {
       await (
         await db()

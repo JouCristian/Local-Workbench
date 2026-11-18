@@ -31,6 +31,8 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
   const {
     data,
     theme,
+    themeReady,
+    themeSaving,
     setTheme,
     fontScale,
     setFontScale,
@@ -105,17 +107,19 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
           <h2>外观</h2>
           <p>选择适合当下环境的界面。</p>
           <div className="theme-options">
-            {[
-              { value: 'light', title: '浅色', icon: Sun },
-              { value: 'dark', title: '深色', icon: Moon },
-              { value: 'system', title: '跟随系统', icon: Monitor },
-            ].map(({ value, title, icon: Icon }) => (
+            {(
+              [
+                { value: 'light', title: '浅色', icon: Sun },
+                { value: 'dark', title: '深色', icon: Moon },
+                { value: 'system', title: '跟随系统', icon: Monitor },
+              ] as const
+            ).map(({ value, title, icon: Icon }) => (
               <button
                 key={value}
                 aria-pressed={theme === value}
                 className={`theme-option ${theme === value ? 'selected' : ''}`}
                 onClick={() => void setTheme(value).catch(() => {})}
-                disabled={busy}
+                disabled={busy || !themeReady || themeSaving}
               >
                 <span className={`theme-preview ${value}`}>
                   <span />

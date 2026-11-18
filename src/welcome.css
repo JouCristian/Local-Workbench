@@ -31,9 +31,11 @@
   z-index: 11;
   inset: 0;
   isolation: isolate;
-  color-scheme: light;
   color: var(--welcome-text);
   background: var(--welcome-canvas);
+}
+.workbench-welcome[data-theme-ready='false'] .welcome-content {
+  visibility: hidden;
 }
 .welcome-fibers {
   position: absolute;
@@ -231,7 +233,7 @@
   border: 0;
   border-radius: clamp(11px, 1.9vh, 18px);
   background: var(--welcome-action);
-  color: var(--welcome-canvas);
+  color: var(--welcome-action-text);
   font-size: clamp(1.18rem, 2.55vh, 1.72rem);
   font-weight: 630;
   transition:
@@ -292,7 +294,31 @@
 }
 .welcome-footer {
   position: absolute;
-  inset: auto auto clamp(12px, 4.05vh, 39px) clamp(12px, 2.1vw, 36px);
+  inset: auto clamp(12px, 2.1vw, 36px) clamp(12px, 4.05vh, 39px);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.welcome-theme-control {
+  position: relative;
+}
+.welcome-theme-control p {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 4px);
+  white-space: nowrap;
+  color: var(--welcome-muted);
+  font-size: 0.82rem;
+}
+.welcome-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.welcome-theme-toggle[aria-disabled='true'] {
+  cursor: wait;
 }
 .welcome-footer button,
 .welcome-helper button {
