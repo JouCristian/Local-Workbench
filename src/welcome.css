@@ -66,6 +66,9 @@
 .welcome-content {
   --welcome-logo-gap: clamp(32px, 7vh, 68px);
   --welcome-form-gap: clamp(26px, 4.4vh, 42px);
+  --welcome-field-gap: clamp(12px, 2.2vh, 21px);
+  --welcome-layout-time: 480ms;
+  --welcome-layout-ease: var(--motion-ease);
   width: min(100%, 418px);
   padding-bottom: 12px;
   text-align: center;
@@ -80,6 +83,7 @@
   height: auto;
   aspect-ratio: 1;
   margin: 0 auto var(--welcome-logo-gap);
+  transition: margin-bottom var(--welcome-layout-time) var(--welcome-layout-ease);
 }
 .welcome-copy h1 {
   margin: 0;
@@ -117,11 +121,46 @@
 .welcome-form {
   position: relative;
   margin-top: var(--welcome-form-gap);
+  transition: margin-top var(--welcome-layout-time) var(--welcome-layout-ease);
 }
-.welcome-fields {
-  position: relative;
+.welcome-row {
   display: grid;
-  gap: clamp(12px, 2.2vh, 21px);
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--welcome-layout-time) var(--welcome-layout-ease);
+}
+.welcome-row[data-open='true'] {
+  grid-template-rows: 1fr;
+}
+.welcome-row-clip {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: 10px;
+}
+.welcome-row-content {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(7px);
+  transition:
+    opacity 180ms var(--motion-ease),
+    transform 180ms var(--motion-ease),
+    visibility 0s 180ms;
+}
+.welcome-row[data-open='true'] > .welcome-row-clip > .welcome-row-content {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity 340ms var(--motion-ease) var(--welcome-field-delay, 0ms),
+    transform 400ms var(--motion-ease) var(--welcome-field-delay, 0ms);
+}
+.welcome-fields .welcome-row[data-index='1'] {
+  --welcome-field-delay: 75ms;
+}
+.welcome-fields .welcome-row[data-index='2'] {
+  --welcome-field-delay: 150ms;
+}
+.welcome-fields .welcome-row:not([data-index='0']) .welcome-row-content {
+  padding-top: var(--welcome-field-gap);
 }
 .welcome-field {
   width: 100%;
@@ -196,7 +235,8 @@
   font-size: clamp(1.18rem, 2.55vh, 1.72rem);
   font-weight: 630;
   transition:
-    width 480ms var(--motion-ease),
+    width var(--welcome-layout-time) var(--welcome-layout-ease),
+    margin-top var(--welcome-layout-time) var(--welcome-layout-ease),
     background-color var(--motion-fast) var(--motion-ease);
 }
 .welcome-submit svg {
@@ -231,8 +271,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 34px;
-  margin-top: clamp(9px, 1.75vh, 17px);
+  padding-top: clamp(9px, 1.75vh, 17px);
+  min-height: calc(34px + clamp(9px, 1.75vh, 17px));
 }
 .welcome-helper button {
   padding-left: 2px;

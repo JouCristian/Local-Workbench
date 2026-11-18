@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, UserRound } from 'lucide-react';
-import { AnimatePresence, LayoutGroup, motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { appleEase, useMotionPreference } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
 import mark from '../assets/welcome-mark.svg';
@@ -9,7 +9,6 @@ import '../welcome.css';
 export const localModePreference = 'local-workbench:continue-locally';
 
 type Mode = 'intro' | 'login' | 'register';
-const spring = { type: 'spring', stiffness: 280, damping: 32 } as const;
 
 function WelcomeText({
   text,
@@ -55,9 +54,35 @@ function WelcomeText({
   );
 }
 
-function PasswordField({ label, confirm = false }: { label: string; confirm?: boolean }) {
-  const [visible, setVisible] = useState(false);
-  const present = useIsPresent();
+function WelcomeRow({
+  open,
+  index = 0,
+  children,
+}: {
+  open: boolean;
+  index?: number;
+  children: ReactNode;
+}) {
+  return (
+    <div className="welcome-row" data-open={open} data-index={index} inert={!open}>
+      <div className="welcome-row-clip">
+        <div className="welcome-row-content">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function PasswordField({
+  label,
+  enabled,
+  visible = false,
+  onToggle,
+}: {
+  label: string;
+  enabled: boolean;
+  visible?: boolean;
+  onToggle?: () => void;
+}) {
   return (
     <div className="welcome-field welcome-password">
       <input
@@ -65,15 +90,15 @@ function PasswordField({ label, confirm = false }: { label: string; confirm?: bo
         placeholder={label}
         aria-label={label}
         autoComplete="new-password"
-        disabled={!present}
+        disabled={!enabled}
         required
       />
-      {!confirm && (
+      {onToggle && (
         <button
           type="button"
-          disabled={!present}
+          disabled={!enabled}
           aria-label={visible ? '隐藏密码' : '显示密码'}
-          onClick={() => setVisible(!visible)}
+          onClick={onToggle}
         >
           {visible ? <EyeOff size={20} aria-hidden="true" /> : <Eye size={20} aria-hidden="true" />}
         </button>
@@ -87,6 +112,7 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
   const present = useIsPresent();
   const [mode, setMode] = useState<Mode>('intro');
   const [notice, setNotice] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const expanded = mode !== 'intro';
@@ -98,33 +124,29 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
   const status = notice
     ? `${registering ? '注册' : '登录'}暂未开放，可继续使用本地模式。`
     : '账户功能暂未开放';
-  const transition = { layout: reduced ? { duration: 0 } : spring };
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
-  }, [mode]);
+    if (mode !== 'intro') return;
+    const clear = () => {
+      form.current?.reset();
+      setPasswordVisible(false);
+    };
+    if (reduced) {
+      clear();
+      return;
+    }
+    const timer = window.setTimeout(clear, 220);
+    return () => window.clearTimeout(timer);
+  }, [mode, reduced]);
   const changeMode = (next: Mode) => {
     if (next === mode) return;
-    form.current?.reset();
+    if (next !== 'intro') {
+      form.current?.reset();
+      setPasswordVisible(false);
+    }
     setNotice(false);
     setMode(next);
   };
-  const fieldAnimation = (index: number) => ({
-    initial: reduced ? (false as const) : { opacity: 0, y: 13 },
-    animate: { opacity: 1, y: 0 },
-    exit: {
-      opacity: 0,
-      y: reduced ? 0 : 7,
-      transition: { duration: reduced ? 0 : 0.2, ease: appleEase },
-    },
-    transition: {
-      opacity: {
-        duration: reduced ? 0 : 0.34,
-        ease: appleEase,
-        delay: reduced ? 0 : 0.075 * index,
-      },
-      y: reduced ? { duration: 0 } : { ...spring, delay: 0.075 * index },
-    },
-  });
   return (
     <motion.div
       className="workbench-welcome"
@@ -141,122 +163,100 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
       }}
     >
       <WelcomeFibers animated={!reduced} live={present} />
-      <motion.div layoutScroll className="welcome-scroll">
-        <LayoutGroup>
-          <main className="welcome-layout">
-            <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
-              <motion.img
-                layout="position"
-                layoutDependency={mode}
-                transition={transition}
-                className="welcome-mark"
-                src={mark}
-                alt="Local Workbench"
-                width={100}
-                height={100}
-                draggable={false}
-              />
-              <motion.div
-                layout="position"
-                layoutDependency={mode}
-                transition={transition}
-                className="welcome-copy"
-              >
-                <h1 id="welcome-title" ref={heading} tabIndex={-1} aria-label={title}>
-                  <WelcomeText text={title} reduced={reduced} />
-                </h1>
-                <p>
-                  <span className="sr-only">{subtitle}</span>
-                  <WelcomeText
-                    text={subtitle}
-                    measure="登录以继续使用工作台"
-                    delay={0.07}
-                    reduced={reduced}
+      <div className="welcome-scroll">
+        <main className="welcome-layout">
+          <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
+            <img
+              className="welcome-mark"
+              src={mark}
+              alt="Local Workbench"
+              width={100}
+              height={100}
+              draggable={false}
+            />
+            <div className="welcome-copy">
+              <h1 id="welcome-title" ref={heading} tabIndex={-1} aria-label={title}>
+                <WelcomeText text={title} reduced={reduced} />
+              </h1>
+              <p>
+                <span className="sr-only">{subtitle}</span>
+                <WelcomeText
+                  text={subtitle}
+                  measure="登录以继续使用工作台"
+                  delay={0.07}
+                  reduced={reduced}
+                />
+              </p>
+            </div>
+            <form
+              className="welcome-form"
+              ref={form}
+              autoComplete="off"
+              noValidate={!expanded}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!expanded) changeMode('login');
+                else setNotice(true);
+              }}
+            >
+              <div className="welcome-fields">
+                <WelcomeRow open={expanded}>
+                  <input
+                    className="welcome-field"
+                    placeholder="账户名称"
+                    aria-label="账户名称"
+                    disabled={!expanded}
+                    required
                   />
-                </p>
-              </motion.div>
-              <form
-                className="welcome-form"
-                ref={form}
-                autoComplete="off"
-                noValidate={!expanded}
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!expanded) changeMode('login');
-                  else setNotice(true);
-                }}
+                </WelcomeRow>
+                <WelcomeRow open={expanded} index={1}>
+                  <PasswordField
+                    label="密码"
+                    enabled={expanded}
+                    visible={passwordVisible}
+                    onToggle={() => setPasswordVisible((value) => !value)}
+                  />
+                </WelcomeRow>
+                <WelcomeRow open={registering} index={2}>
+                  <PasswordField label="确认密码" enabled={registering} />
+                </WelcomeRow>
+              </div>
+              <button type="submit" className="welcome-submit" aria-label={primaryLabel}>
+                <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
+              </button>
+              <button
+                type="button"
+                className="welcome-switch welcome-text-button"
+                aria-label={alternateLabel}
+                onClick={() => changeMode(registering ? 'login' : 'register')}
               >
-                <div className="welcome-fields" inert={!expanded}>
-                  <AnimatePresence initial={false} mode="popLayout">
-                    {expanded && (
-                      <motion.div key="name" {...fieldAnimation(0)}>
-                        <input
-                          className="welcome-field"
-                          placeholder="账户名称"
-                          aria-label="账户名称"
-                          required
-                        />
-                      </motion.div>
-                    )}
-                    {expanded && (
-                      <motion.div key="password" {...fieldAnimation(1)}>
-                        <PasswordField key={mode} label="密码" />
-                      </motion.div>
-                    )}
-                    {registering && (
-                      <motion.div key="confirmation" {...fieldAnimation(2)}>
-                        <PasswordField label="确认密码" confirm />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                <WelcomeText text={alternateLabel} reduced={reduced} />
+              </button>
+              <WelcomeRow open={expanded}>
+                <div className="welcome-helper">
+                  <button
+                    type="button"
+                    className="welcome-text-button"
+                    onClick={() => changeMode('intro')}
+                  >
+                    返回
+                  </button>
+                  <p>
+                    <span className="sr-only" role="status">
+                      {status}
+                    </span>
+                    <WelcomeText
+                      text={status}
+                      measure="登录暂未开放，可继续使用本地模式。"
+                      reduced={reduced}
+                    />
+                  </p>
                 </div>
-                <motion.button
-                  layout="position"
-                  layoutDependency={mode}
-                  transition={transition}
-                  type="submit"
-                  className="welcome-submit"
-                  aria-label={primaryLabel}
-                >
-                  <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
-                </motion.button>
-                <motion.button
-                  layout="position"
-                  layoutDependency={mode}
-                  transition={transition}
-                  type="button"
-                  className="welcome-switch welcome-text-button"
-                  aria-label={alternateLabel}
-                  onClick={() => changeMode(registering ? 'login' : 'register')}
-                >
-                  <WelcomeText text={alternateLabel} reduced={reduced} />
-                </motion.button>
-                {expanded && (
-                  <div className="welcome-helper">
-                    <button
-                      type="button"
-                      className="welcome-text-button"
-                      onClick={() => changeMode('intro')}
-                    >
-                      返回
-                    </button>
-                    <p>
-                      <span className="sr-only" role="status">
-                        {status}
-                      </span>
-                      <WelcomeText
-                        text={status}
-                        measure="登录暂未开放，可继续使用本地模式。"
-                        reduced={reduced}
-                      />
-                    </p>
-                  </div>
-                )}
-              </form>
-            </section>
-          </main>
-        </LayoutGroup>
-      </motion.div>
+              </WelcomeRow>
+            </form>
+          </section>
+        </main>
+      </div>
       <footer className="welcome-footer">
         <button type="button" className="welcome-text-button" onClick={onContinue}>
           继续使用本地模式

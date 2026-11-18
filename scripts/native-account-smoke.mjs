@@ -172,7 +172,86 @@ try {
   assert.match(await welcome.getByRole('status').innerText(), /注册暂未开放/);
   await page.waitForTimeout(550);
   await page.screenshot({ path: `${output}/register.png` });
-  await welcome.getByRole('button', { name: '返回', exact: true }).click();
+  const sampleFields = (action) =>
+    welcome.evaluate(async (element, action) => {
+      const rows = [...element.querySelectorAll('.welcome-fields .welcome-row')];
+      const inputs = rows.map((row) => row.querySelector('input'));
+      const clip = rows.map((row) => row.querySelector('.welcome-row-clip'));
+      const content = rows.map((row) => row.querySelector('.welcome-row-content'));
+      const measure = () =>
+        inputs.map((input, index) => {
+          const { x, y, width } = input.getBoundingClientRect();
+          return {
+            x,
+            y,
+            width,
+            mounted: input.isConnected,
+            height: clip[index].getBoundingClientRect().height,
+            opacity: Number(getComputedStyle(content[index]).opacity),
+          };
+        });
+      const before = measure();
+      const frames = [];
+      const start = performance.now();
+      element.querySelector(action).click();
+      await new Promise((done) => {
+        const capture = (now) => {
+          frames.push(measure());
+          if (now - start < 590) requestAnimationFrame(capture);
+          else done();
+        };
+        requestAnimationFrame(capture);
+      });
+      return { before, frames };
+    }, action);
+  for (const [from, to, action] of [
+    ['register', 'login', '.welcome-switch'],
+    ['login', 'register', '.welcome-switch'],
+    ['register', 'intro', '.welcome-helper button'],
+    ['login', 'intro', '.welcome-helper button'],
+  ]) {
+    const label = `${from} → ${to}`;
+    if (from === 'login' && to === 'intro') {
+      await welcome.getByRole('button', { name: '登录', exact: true }).click();
+      await page.waitForTimeout(550);
+    }
+    const { before, frames } = await sampleFields(action);
+    assert.equal(await welcome.locator('.welcome-content').getAttribute('data-mode'), to);
+    for (const [index, first] of before.entries()) {
+      const poses = frames.map((frame) => frame[index]);
+      assert(
+        poses.every(
+          (pose) =>
+            pose.mounted &&
+            Math.abs(pose.x - first.x) < 1 &&
+            Math.abs(pose.width - first.width) < 1,
+        ),
+        `${label}: input ${index} was remounted or jumped horizontally`,
+      );
+      const last = poses.at(-1);
+      if (first.height > 0 && last.height === 0) {
+        assert(
+          poses.some(({ height }) => height > 1 && height < first.height - 1),
+          `${label}: input ${index} collapsed in one frame`,
+        );
+        assert(
+          poses.some(({ opacity }) => opacity > 0.03 && opacity < 0.97),
+          `${label}: input ${index} did not fade out`,
+        );
+      } else if (first.height > 0 && last.height > 0) {
+        assert(
+          poses.every(({ opacity }) => opacity === 1),
+          `${label}: shared input ${index} blinked`,
+        );
+        assert(
+          poses.every(
+            ({ y }) => y >= Math.min(first.y, last.y) - 1 && y <= Math.max(first.y, last.y) + 1,
+          ),
+          `${label}: shared input ${index} overshot its vertical path`,
+        );
+      }
+    }
+  }
   await welcome.getByRole('button', { name: '登录', exact: true }).click();
   await welcome.getByRole('button', { name: '返回', exact: true }).click();
   await welcome.getByRole('button', { name: '注册', exact: true }).click();
