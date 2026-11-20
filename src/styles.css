@@ -159,6 +159,7 @@ button.primary {
 .count,
 .status-label,
 .priority-label,
+.task-schedule-count,
 .deadline-badge,
 .event-kind {
   font-size: 0.8rem;
@@ -168,13 +169,17 @@ button.primary {
 .badge,
 .count,
 .status-label,
-.priority-label {
+.priority-label,
+.task-schedule-count {
   background: var(--canvas);
   padding: 2px 5px;
   color: var(--text-2);
 }
 .count {
   margin-left: 6px;
+}
+.task-schedule-count {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
 }
 .priority-high {
   color: var(--primary);
@@ -787,8 +792,17 @@ kbd,
   padding: 12px 0 12px 9px;
   align-items: flex-start;
 }
-.deadline-row .deadline-badge {
-  margin-left: auto;
+.task-row-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 7px;
+  max-width: 50%;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+.deadline-row .task-row-badges {
   margin-top: 2px;
 }
 .deadline-row .item-meta {
@@ -1906,20 +1920,17 @@ kbd,
   .task-row > .item-main {
     flex-basis: calc(100% - 40px);
   }
-  .task-row .deadline-badge {
-    margin-left: 28px;
-  }
   .task-row .row-action {
     margin-left: auto;
+  }
+  .task-row-badges ~ .row-action {
+    margin-left: 0;
   }
   .deadline-row {
     flex-wrap: nowrap;
   }
   .deadline-row > .item-main {
     flex-basis: auto;
-  }
-  .deadline-row .deadline-badge {
-    margin-left: 0;
   }
   .project-overview-row {
     grid-template-columns: 1fr;
@@ -2029,9 +2040,6 @@ kbd,
   }
   .deadline-row {
     flex-wrap: wrap;
-  }
-  .deadline-row .deadline-badge {
-    margin-left: 28px;
   }
   .theme-options {
     flex-wrap: wrap;

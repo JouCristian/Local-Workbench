@@ -107,8 +107,33 @@ try {
       { ...linkedTask, ...base('今日待安排的截止事项'), due_date: '2026-11-17' },
       { ...linkedTask, ...base('明日截止事项'), due_date: '2026-11-18' },
     );
+    const project = { ...base('日程验收项目'), notes: '', archived_at: null };
+    const stage = {
+      ...base('准备阶段'),
+      project_id: project.id,
+      start_date: '2026-11-16',
+      end_date: '2026-11-20',
+    };
+    data.projects.push(project);
+    data.stages.push(stage);
+    data.tasks[1].project_id = project.id;
+    data.tasks[1].stage_id = stage.id;
     data.schedules[0].task_id = data.tasks[1].id;
+    const previousPlan = {
+      ...data.schedules[0],
+      ...base('已完成的前期安排'),
+      date: '2026-11-16',
+      completed_at: '2026-11-16T02:00:00.000Z',
+    };
     data.schedules.push(
+      previousPlan,
+      { ...previousPlan, ...base('旧数据中的重复安排') },
+      {
+        ...data.schedules[0],
+        ...base('截止日不同的安排'),
+        date: '2026-11-19',
+        task_id: data.tasks[3].id,
+      },
       {
         ...base('已经结束的学习'),
         date: '2026-11-17',
@@ -319,6 +344,18 @@ try {
   // A remount resets the dashboard clock after the deliberately advanced fixture time.
   await nav('任务与项目').click();
   await pause();
+  const taskRow = (title) => app.locator('.task-row').filter({ hasText: title });
+  assert.equal(
+    await taskRow('关联任务保留').locator('.task-schedule-count').innerText(),
+    '已安排 1 条日程',
+  );
+  assert.equal(await taskRow('今日待安排的截止事项').locator('.task-schedule-count').count(), 0);
+  await app
+    .getByRole('group', { name: '任务分类' })
+    .getByRole('button', { name: '项目', exact: true })
+    .click();
+  const projectRow = taskRow('今日已计划的截止事项');
+  assert.equal(await projectRow.locator('.task-schedule-count').innerText(), '已安排 2 条日程');
   await nav('总览').click();
   await pause();
   assert(Math.abs((await metrics()).error) < 3, 'Now line is not centered');
@@ -355,8 +392,47 @@ try {
   await page.screenshot({ path: `${out}/overview.png` });
   const dashboardDeadlines = app.getByRole('region', { name: '今日截止', exact: true });
   const nextDeadline = dashboardDeadlines.getByRole('button', { name: '查看另外 1 条' });
-  await dashboardDeadlines.getByRole('button', { name: '编辑任务：今日已计划的截止事项' }).waitFor();
-  assert(!/待安排/.test(await dashboardDeadlines.innerText()), 'Scheduled task was marked unplanned');
+  await dashboardDeadlines
+    .getByRole('button', { name: '编辑任务：今日已计划的截止事项' })
+    .waitFor();
+  assert(
+    !/待安排/.test(await dashboardDeadlines.innerText()),
+    'Scheduled task was marked unplanned',
+  );
+  assert.equal(
+    await dashboardDeadlines.locator('.task-schedule-count').innerText(),
+    '已安排 2 条日程',
+  );
+  const countdown = app.locator('.deadline-list');
+  assert.equal(
+    await countdown
+      .locator('.deadline-row')
+      .filter({ hasText: '今日已计划的截止事项' })
+      .locator('.task-schedule-count')
+      .innerText(),
+    '已安排 2 条日程',
+  );
+  const previousViewport = page.viewportSize();
+  const sidebarWasExpanded = await app
+    .getByRole('button', { name: '收起侧边栏', exact: true })
+    .isVisible();
+  await page.setViewportSize({ width: 320, height: 850 });
+  try {
+    await pause();
+    assert(
+      await dashboardDeadlines.locator('.task-schedule-count').evaluate((badge) => {
+        const bounds = badge.closest('.agenda-deadline-switch').getBoundingClientRect();
+        const label = badge.getBoundingClientRect();
+        return label.width > 0 && label.left >= bounds.left && label.right <= bounds.right + 1;
+      }),
+      'Pinned schedule count clipped at the minimum window width',
+    );
+  } finally {
+    await page.setViewportSize(previousViewport);
+    const expandSidebar = app.getByRole('button', { name: '展开侧边栏', exact: true });
+    if (sidebarWasExpanded && (await expandSidebar.isVisible())) await expandSidebar.click();
+    await pause();
+  }
   const oldTop = (await metrics()).top;
   await nextDeadline.click();
   await dashboardDeadlines
@@ -365,18 +441,27 @@ try {
     .waitFor();
   await pause();
   assert.match(await dashboardDeadlines.innerText(), /待安排/);
+  assert.equal(await dashboardDeadlines.locator('.task-schedule-count').count(), 0);
   assert.equal((await metrics()).top, oldTop, 'Browsing deadlines scrolled the timeline');
   await nextDeadline.click();
   await pause();
-  await dashboardDeadlines.getByRole('button', { name: '编辑任务：今日已计划的截止事项' }).waitFor();
+  await dashboardDeadlines
+    .getByRole('button', { name: '编辑任务：今日已计划的截止事项' })
+    .waitFor();
   await nav('日程').click();
   await pause();
   const scheduleScroll = '.schedule-day-switch > [data-present="true"] .schedule-agenda-scroll';
   const scheduleDeadlines = app.getByRole('region', { name: '今日截止', exact: true });
+  assert.equal(
+    await scheduleDeadlines.locator('.task-schedule-count').innerText(),
+    '已安排 2 条日程',
+  );
   assert(Math.abs((await metrics(scheduleScroll)).error) < 3, 'Schedule did not center now');
   assert.equal(await app.locator(scheduleScroll).locator('.hour-tick').count(), 24);
   assert(
-    await app.locator('.route-scroll-schedule').evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
+    await app
+      .locator('.route-scroll-schedule')
+      .evaluate((el) => el.scrollHeight <= el.clientHeight + 1),
     'Schedule expanded the whole page',
   );
   const deadlineTop = (await scheduleDeadlines.boundingBox()).y;
@@ -394,11 +479,24 @@ try {
   assert.equal(await app.locator(scheduleScroll).locator('.hour-tick').count(), 16);
   assert.equal(await app.locator(scheduleScroll).locator('.now-line').count(), 0);
   assert.equal(await app.locator(scheduleScroll).evaluate((el) => el.scrollTop), 0);
-  assert.match(await app.getByRole('region', { name: '当日截止', exact: true }).innerText(), /明日截止事项/);
+  const otherDayDeadline = app.getByRole('region', { name: '当日截止', exact: true });
+  assert.match(await otherDayDeadline.innerText(), /明日截止事项/);
+  assert.equal(
+    await otherDayDeadline.locator('.task-schedule-count').innerText(),
+    '已安排 1 条日程',
+  );
   await schedule.getByRole('button', { name: '今天', exact: true }).click();
   await pause();
-  assert(Math.abs((await metrics(scheduleScroll)).error) < 3, 'Returning to today did not recenter');
-  results.push('Pinned deadlines cycle independently of the timeline; today centers and other days start at the top');
+  assert(
+    Math.abs((await metrics(scheduleScroll)).error) < 3,
+    'Returning to today did not recenter',
+  );
+  results.push(
+    'Pinned deadlines cycle independently of the timeline; today centers and other days start at the top',
+  );
+  results.push(
+    'Linked schedule counts agree across task lists, the countdown and pinned deadlines',
+  );
   await page.keyboard.press('Control+Shift+Space');
   assert.equal(
     await page.evaluate(() => window.__experience.starts),
@@ -466,9 +564,7 @@ try {
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
-    const el = document.querySelector(
-      '.page-transition[data-present="true"] .assistant-chat-scroll',
-    );
+    const el = document.querySelector('.page-transition[data-present="true"] .assistant-chat-scroll');
     el.scrollTop = 0;
     el.dispatchEvent(new Event('scroll', { bubbles: true }));
     Object.defineProperty(document, 'hidden', { configurable: true, value: false });
@@ -485,7 +581,9 @@ try {
   await page.clock.setFixedTime(new Date('2026-11-17T10:10:00+08:00'));
   await page.evaluate(() => {
     window.dispatchEvent(new Event('focus'));
-    const el = document.querySelector('.page-transition[data-present="true"] .assistant-chat-scroll');
+    const el = document.querySelector(
+      '.page-transition[data-present="true"] .assistant-chat-scroll',
+    );
     el.scrollTop = 0;
     el.dispatchEvent(new Event('scroll', { bubbles: true }));
   });

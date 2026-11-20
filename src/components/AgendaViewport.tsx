@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { CalendarEvent, Data } from '../domain/model';
 import { compareDeadlines, deadline, type AgendaEntry } from '../presentation/view';
-import { EventRow, TaskCheck } from './Items';
+import { EventRow, TaskCheck, TaskScheduleCount } from './Items';
 import { ViewSwitch } from './PageTransition';
 import { FlexibleAgenda, HourTimeline } from './Timeline';
 import type { EditorSpec } from './Editor';
@@ -22,6 +22,7 @@ export function AgendaDeadlines({
   now: Date;
   edit: (spec: EditorSpec) => void;
 }) {
+  const id = useId();
   const [selection, setSelection] = useState<{ id: string; order: number } | null>(null);
   const tasks = data.tasks
     .filter((task) => task.due_date === date && (showDone || task.status !== 'done'))
@@ -34,7 +35,8 @@ export function AgendaDeadlines({
   if (!task) return null;
   const remaining = tasks.length - 1;
   const heading = today ? '今日截止' : '当日截止';
-  const planned = data.schedules.some((schedule) => schedule.task_id === task.id);
+  const scheduleCount = data.schedules.filter((schedule) => schedule.task_id === task.id).length;
+  const countId = `${id}-${task.id}-schedule-count`;
   const tone = deadline(task, now).tone;
   return (
     <div className="agenda-deadlines" role="region" aria-label={heading}>
@@ -51,15 +53,17 @@ export function AgendaDeadlines({
             className="agenda-deadline-task"
             onClick={() => edit({ table: 'tasks', record: task })}
             aria-label={`编辑任务：${task.title}`}
+            aria-describedby={scheduleCount ? countId : undefined}
             title={task.title}
           >
             <span className="agenda-deadline-title">{task.title}</span>
+            <TaskScheduleCount count={scheduleCount} id={countId} />
             <span className="agenda-deadline-meta">
               <span className={`deadline-badge tone-${tone}`}>
                 {heading}
                 {task.due_time ? ` ${task.due_time}` : ''}
               </span>
-              {!planned && task.status !== 'done' && <span>待安排</span>}
+              {scheduleCount === 0 && task.status !== 'done' && <span>待安排</span>}
               {task.status === 'done' && <span>已完成</span>}
             </span>
           </button>

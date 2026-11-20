@@ -100,6 +100,13 @@ export function DeadlineBadge({
     </span>
   );
 }
+export function TaskScheduleCount({ count, id }: { count: number; id?: string }) {
+  return count > 0 ? (
+    <span id={id} className="task-schedule-count">
+      已安排 {count} 条日程
+    </span>
+  ) : null;
+}
 export type TaskSelection = { selectedIds: ReadonlySet<string>; toggle: (id: string) => void };
 export function TaskRow({
   task,
@@ -192,7 +199,12 @@ export function TaskRow({
           )}
         </>
       )}
-      <DeadlineBadge task={task} now={now} />
+      {(plans.length > 0 || task.due_date) && (
+        <span className="task-row-badges">
+          <TaskScheduleCount count={plans.length} />
+          <DeadlineBadge task={task} now={now} />
+        </span>
+      )}
       {!selection && variant === 'archived' && (
         <button
           disabled={busy}
