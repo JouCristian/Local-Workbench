@@ -55,6 +55,7 @@
   margin-bottom: calc(var(--agenda-center-space, 24px) + 24px);
 }
 .agenda-deadlines {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   flex: none;
@@ -82,9 +83,7 @@
   flex: none;
 }
 .agenda-deadline-task {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 6px;
+  display: block;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -101,10 +100,9 @@
   font-weight: 600;
 }
 .agenda-deadline-meta {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   overflow: hidden;
   color: var(--text-2);
   font-size: 0.75rem;
@@ -121,6 +119,11 @@
   color: var(--primary);
   white-space: nowrap;
   font-size: 0.78rem;
+}
+@container (max-width: 20rem) {
+  .agenda-deadline-next > span {
+    display: none;
+  }
 }
 .route-scroll.route-scroll-schedule {
   overflow-y: auto;

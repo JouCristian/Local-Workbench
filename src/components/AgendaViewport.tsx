@@ -57,12 +57,12 @@ export function AgendaDeadlines({
             title={task.title}
           >
             <span className="agenda-deadline-title">{task.title}</span>
-            <TaskScheduleCount count={scheduleCount} id={countId} />
             <span className="agenda-deadline-meta">
               <span className={`deadline-badge tone-${tone}`}>
                 {heading}
                 {task.due_time ? ` ${task.due_time}` : ''}
               </span>
+              <TaskScheduleCount count={scheduleCount} id={countId} />
               {scheduleCount === 0 && task.status !== 'done' && <span>待安排</span>}
               {task.status === 'done' && <span>已完成</span>}
             </span>
@@ -73,6 +73,8 @@ export function AgendaDeadlines({
         <button
           type="button"
           className="text-button agenda-deadline-next"
+          aria-label={`查看另外 ${remaining} 条`}
+          title={`查看另外 ${remaining} 条`}
           onClick={() => {
             const next = tasks[(index + 1) % tasks.length];
             setSelection((current) => ({ id: next.id, order: (current?.order ?? 0) + 1 }));

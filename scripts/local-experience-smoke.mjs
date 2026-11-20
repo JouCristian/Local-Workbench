@@ -419,13 +419,22 @@ try {
   await page.setViewportSize({ width: 320, height: 850 });
   try {
     await pause();
-    assert(
-      await dashboardDeadlines.locator('.task-schedule-count').evaluate((badge) => {
-        const bounds = badge.closest('.agenda-deadline-switch').getBoundingClientRect();
+    const placement = await dashboardDeadlines
+      .locator('.task-schedule-count')
+      .evaluate((badge) => {
+        const meta = badge.closest('.agenda-deadline-meta');
+        const bounds = meta.getBoundingClientRect();
+        const deadline = meta.querySelector('.deadline-badge').getBoundingClientRect();
         const label = badge.getBoundingClientRect();
-        return label.width > 0 && label.left >= bounds.left && label.right <= bounds.right + 1;
-      }),
-      'Pinned schedule count clipped at the minimum window width',
+        const gap = label.left - deadline.right;
+        const offset = Math.abs(
+          label.top + label.height / 2 - deadline.top - deadline.height / 2,
+        );
+        return { gap, offset, overflow: label.right - bounds.right };
+      });
+    assert(
+      placement.gap > 0 && placement.gap <= 8 && placement.offset < 1 && placement.overflow <= 1,
+      `Pinned schedule count did not fit beside the deadline: ${JSON.stringify(placement)}`,
     );
   } finally {
     await page.setViewportSize(previousViewport);
