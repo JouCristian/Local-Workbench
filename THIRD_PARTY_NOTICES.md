@@ -27,8 +27,10 @@ license. The complete license is preserved in
 [`licenses/react-bits-LICENSE.md`](licenses/react-bits-LICENSE.md).
 The app does not sell or distribute these components as a standalone product.
 
-## Motion Prompt — login showcase
+## Motion Prompt — login showcase and avatar zoom
 
 The title reveal and easing helpers in the optional login showcase adapt
 [Motion Prompt #005](https://showheyohtaki.github.io/motion-prompt/#005).
+The avatar zoom control adapts the track, thumb, and reset timing from
+[Motion Prompt #062](https://showheyohtaki.github.io/motion-prompt/#062) to a single interactive handle.
 Copyright © 2026 Shohei Ohtaki, [MIT license](licenses/motion-prompt-LICENSE.txt).

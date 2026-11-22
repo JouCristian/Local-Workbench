@@ -4,6 +4,21 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#fafafa" />
+    <style>
+      :root {
+        --account-cover: #fafafa;
+        --account-cover-ink: #616a78;
+      }
+      html:has(#root:empty) {
+        background: var(--account-cover);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --account-cover: #101319;
+          --account-cover-ink: #a8b1bf;
+        }
+      }
+    </style>
     <link rel="icon" type="image/svg+xml" href="/src-tauri/icons/source.svg" />
     <title>Local Workbench</title>
   </head>

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { AnimatePresence } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import App from './App';
-import { Provider, errorMessage } from './state';
+import { Provider, errorMessage, useStore } from './state';
 import { Welcome } from './components/Welcome';
 import { Titlebar } from './components/Titlebar';
+import { appleEase, useMotionPreference } from './components/motion';
 import {
   accountApi,
   attachSession,
@@ -12,11 +13,25 @@ import {
   type Login,
 } from './data/session';
 
+function WorkspaceReady({ ready }: { ready: () => void }) {
+  const { loading, themeReady } = useStore();
+  useEffect(() => {
+    if (!loading && themeReady) ready();
+  }, [loading, themeReady, ready]);
+  return null;
+}
+
 export function AccountGate() {
   const [bootstrap, setBootstrap] = useState<AccountBootstrap>();
   const [profile, setProfile] = useState<AccountProfile>();
   const [error, setError] = useState('');
   const [visit, retry] = useState(0);
+  const [pendingLogin, setPendingLogin] = useState<Login>();
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const reduced = useMotionPreference();
+  const covered =
+    leaving || !!pendingLogin || (!!profile && !workspaceReady) || (!bootstrap && !error);
   const enter = (login: Login) => {
     attachSession(login.token);
     setProfile(login.profile);
@@ -42,27 +57,55 @@ export function AccountGate() {
   async function logout() {
     await accountApi.logout();
     attachSession(null);
-    setProfile(undefined);
-    // Discard pending renderer callbacks, chat drafts, and cached pages before another login.
-    window.location.reload();
+    setLeaving(true);
+  }
+
+  function onCovered() {
+    if (leaving) {
+      // Keep the cover painted during the reload that discards the old renderer and its pending callbacks.
+      requestAnimationFrame(() => requestAnimationFrame(() => window.location.reload()));
+    } else if (pendingLogin) {
+      enter(pendingLogin);
+      setPendingLogin(undefined);
+    }
   }
 
   return (
     <>
       {profile && (
-        <Provider key={profile.uid}>
-          <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
-        </Provider>
+        <div inert={covered}>
+          <Provider key={profile.uid}>
+            <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
+            <WorkspaceReady ready={() => setWorkspaceReady(true)} />
+          </Provider>
+        </div>
       )}
       <AnimatePresence initial={false}>
-        {!profile && (
+        {!profile && (bootstrap || error) && (
           <Welcome
             bootstrap={bootstrap}
             startupError={error}
             retry={() => retry((value) => value + 1)}
-            onLogin={enter}
+            blocked={covered}
+            onLogin={setPendingLogin}
             titlebar={<Titlebar welcome report={(error) => setError(errorMessage(error))} />}
           />
+        )}
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        {covered && (
+          <motion.div
+            className="account-handoff"
+            role="status"
+            aria-label={leaving ? '正在返回登录页' : '正在准备工作台'}
+            initial={{ opacity: 0, backdropFilter: 'blur(0px)' }}
+            animate={{ opacity: 1, backdropFilter: reduced ? 'none' : 'blur(8px)' }}
+            exit={{ opacity: 0, backdropFilter: reduced ? 'none' : 'blur(0px)' }}
+            transition={{ duration: reduced ? 0 : 0.28, ease: appleEase }}
+            onAnimationComplete={onCovered}
+          >
+            <span className="account-handoff-spinner" aria-hidden="true" />
+          </motion.div>
         )}
       </AnimatePresence>
     </>

@@ -8,11 +8,15 @@ export function Modal({
   children,
   close,
   busy = false,
+  className = '',
+  elastic = false,
 }: {
   title: string;
   children: ReactNode;
   close: () => void;
   busy?: boolean;
+  className?: string;
+  elastic?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     surface = useRef<HTMLDivElement>(null);
@@ -28,9 +32,12 @@ export function Modal({
       : surface.current!.animate(
           [
             { opacity: 0, transform: 'translateY(12px) scale(.985)' },
+            ...(elastic
+              ? [{ opacity: 1, transform: 'translateY(-1px) scale(1.006)', offset: 0.73 }]
+              : []),
             { opacity: 1, transform: 'translateY(0) scale(1)' },
           ],
-          { duration: 320, easing: appleEaseCss },
+          { duration: elastic ? 360 : 320, easing: appleEaseCss },
         );
     return () => {
       animation?.cancel();
@@ -74,7 +81,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={`modal ${className}`.trim()}
       data-closing={!present || undefined}
       aria-label={title}
       onCancel={(e) => {

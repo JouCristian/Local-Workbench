@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import {
+  AtSign,
+  Camera,
+  ChevronRight,
+  Copy,
+  Fingerprint,
+  LockKeyhole,
+  LogOut,
+  ShieldCheck,
+  UserRound,
+  type LucideIcon,
+} from 'lucide-react';
 import { AccountAvatar } from '../components/AccountAvatar';
+import { AvatarCrop, loadAvatar } from '../components/AvatarCrop';
 import { Confirm, Modal } from '../components/Modal';
 import { RecoveryCodes } from '../components/RecoveryCodes';
 import { useContentEntrance } from '../components/motion';
@@ -8,9 +21,18 @@ import { accountApi, type AccountProfile } from '../data/session';
 import { errorMessage, useStore } from '../state';
 import { formatDate } from '../presentation/view';
 
-function ProfileField({ label, children }: { label: string; children: ReactNode }) {
+const avatarFormats = 'image/png,image/jpeg,image/webp';
+type Edit = 'displayName' | 'username' | 'password' | 'recovery';
+const titles: Record<Edit, string> = {
+  displayName: '修改显示名称',
+  username: '修改账户名称',
+  password: '修改密码',
+  recovery: '账户恢复码',
+};
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="field profile-field">
+    <label className="field">
       <span>{label}</span>
       {children}
     </label>
@@ -27,7 +49,7 @@ function Password({
   fresh?: boolean;
 }) {
   return (
-    <ProfileField label={label}>
+    <Field label={label}>
       <input
         name={name}
         type="password"
@@ -35,68 +57,82 @@ function Password({
         autoComplete={fresh ? 'new-password' : 'current-password'}
         required
       />
-    </ProfileField>
+    </Field>
   );
 }
 
-async function loadAvatar(file: File) {
-  if (file.size === 0 || file.size > 5 * 1024 * 1024) throw new Error('头像文件须在 5 MB 以内');
-  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  const header = String.fromCharCode(...bytes);
-  const png = header.startsWith('\x89PNG\r\n\x1a\n');
-  const jpg = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
-  const webp = header.startsWith('RIFF') && header.slice(8) === 'WEBP';
-  if (!png && !jpg && !webp) throw new Error('头像只支持 PNG、JPG 和 WebP');
-  const image = await createImageBitmap(file).catch(() => {
-    throw new Error('无法解码所选图片');
-  });
-  if ([image.width, image.height].some((length) => length > 4096)) {
-    image.close();
-    throw new Error('头像图片边长须在 4096 像素以内');
-  }
-  return image;
+function AccountRow({
+  label,
+  value,
+  icon: Icon,
+  action,
+  copy = false,
+}: {
+  label: string;
+  value: string;
+  icon: LucideIcon;
+  action: () => void;
+  copy?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="profile-row"
+      aria-label={copy ? '复制 UID' : undefined}
+      title={copy ? value : undefined}
+      onClick={action}
+    >
+      <Icon size={18} aria-hidden="true" />
+      <span>{label}</span>
+      <span className="profile-row-value">{value}</span>
+      {copy ? <Copy size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+    </button>
+  );
 }
 
-function AvatarCrop({
-  image,
+function AccountEditor({
+  kind,
+  profile,
+  onProfileChange,
   close,
-  onSaved,
+  notify,
 }: {
-  image: ImageBitmap;
+  kind: Edit;
+  profile: AccountProfile;
+  onProfileChange: (value: AccountProfile) => void;
   close: () => void;
-  onSaved: (profile: AccountProfile) => void;
+  notify: (message: string) => void;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [zoom, setZoom] = useState(1);
-  const [x, setX] = useState(50);
-  const [y, setY] = useState(50);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    const context = canvas.current?.getContext('2d');
-    if (!context) return;
-    const size = Math.min(image.width, image.height) / zoom;
-    context.clearRect(0, 0, 256, 256);
-    context.drawImage(
-      image,
-      ((image.width - size) * x) / 100,
-      ((image.height - size) * y) / 100,
-      size,
-      size,
-      0,
-      0,
-      256,
-      256,
-    );
-  }, [image, x, y, zoom]);
-
-  async function save() {
-    const data = canvas.current?.toDataURL('image/png').split(',')[1];
-    if (!data) return;
+  const [codes, setCodes] = useState<string[]>();
+  const identity = kind === 'displayName' || kind === 'username';
+  const title = titles[kind];
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const values = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
     try {
-      onSaved(await accountApi.avatar(data));
+      if (identity) {
+        const value = String(values.get('value'));
+        onProfileChange(
+          await accountApi.profile(
+            kind === 'username' ? value : profile.username,
+            kind === 'displayName' ? value : profile.display_name,
+          ),
+        );
+        notify('个人资料已保存');
+      } else if (kind === 'password') {
+        const password = String(values.get('newPassword'));
+        if (password !== values.get('confirm')) throw new Error('两次输入的新密码不一致');
+        await accountApi.changePassword(String(values.get('oldPassword')), password);
+        notify('密码已修改，已撤销记住的登录状态');
+      } else {
+        setCodes(await accountApi.rotateCodes(String(values.get('password'))));
+        return;
+      }
       close();
     } catch (error) {
       setError(errorMessage(error));
@@ -106,51 +142,60 @@ function AvatarCrop({
   }
 
   return (
-    <Modal title="裁剪头像" close={close} busy={busy}>
-      <div className="modal-scroll profile-crop">
-        <canvas ref={canvas} width={256} height={256} aria-label="头像裁剪预览" />
-        <ProfileField label="缩放">
-          <input
-            type="range"
-            min="1"
-            max="3"
-            step="0.05"
-            value={zoom}
-            onChange={(e) => setZoom(e.currentTarget.valueAsNumber)}
-          />
-        </ProfileField>
-        <ProfileField label="水平位置">
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={x}
-            onChange={(e) => setX(e.currentTarget.valueAsNumber)}
-          />
-        </ProfileField>
-        <ProfileField label="垂直位置">
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={y}
-            onChange={(e) => setY(e.currentTarget.valueAsNumber)}
-          />
-        </ProfileField>
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
-      </div>
-      <footer className="modal-footer">
-        <button type="button" disabled={busy} onClick={close}>
-          取消
-        </button>
-        <button type="button" className="primary" disabled={busy} onClick={() => void save()}>
-          保存头像
-        </button>
-      </footer>
+    <Modal
+      title={codes ? '保存恢复码' : title}
+      close={close}
+      busy={busy || !!codes}
+      className="profile-edit-modal"
+      elastic
+    >
+      {codes ? (
+        <div className="modal-scroll profile-editor">
+          <RecoveryCodes codes={codes} done={close} />
+        </div>
+      ) : (
+        <form className="modal-form" onSubmit={(event) => void submit(event)}>
+          <div className="modal-scroll profile-editor">
+            {identity ? (
+              <Field label={kind === 'username' ? '账户名称' : '显示名称'}>
+                <input
+                  name="value"
+                  defaultValue={kind === 'username' ? profile.username : profile.display_name}
+                  maxLength={kind === 'username' ? 32 : 48}
+                  autoComplete={kind === 'username' ? 'username' : 'off'}
+                  required
+                />
+              </Field>
+            ) : kind === 'password' ? (
+              <>
+                <Password name="oldPassword" label="当前密码" />
+                <Password name="newPassword" label="新密码" fresh />
+                <Password name="confirm" label="确认新密码" fresh />
+              </>
+            ) : (
+              <>
+                <p className="field-hint">
+                  恢复码仅在生成时显示。生成新恢复码后，旧的一批立即失效。
+                </p>
+                <Password name="password" label="输入密码以生成恢复码" />
+              </>
+            )}
+            {error && (
+              <p role="alert" className="form-error">
+                {error}
+              </p>
+            )}
+          </div>
+          <footer className="modal-footer">
+            <button type="button" disabled={busy} onClick={close}>
+              取消
+            </button>
+            <button type="submit" className="primary" disabled={busy}>
+              {identity ? '保存资料' : kind === 'password' ? '保存新密码' : '生成新的恢复码'}
+            </button>
+          </footer>
+        </form>
+      )}
     </Modal>
   );
 }
@@ -166,205 +211,180 @@ export function Profile({
 }) {
   const entrance = useContentEntrance();
   const { notify } = useStore();
-  const [busy, setBusy] = useState<string>();
-  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [editor, setEditor] = useState<Edit>();
   const [image, setImage] = useState<ImageBitmap>();
-  const [codes, setCodes] = useState<string[]>();
   const [logout, setLogout] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => () => image?.close(), [image]);
 
-  async function act(section: string, action: () => Promise<void>) {
+  async function act(action: () => Promise<void>) {
     if (busy) return;
-    setBusy(section);
-    setErrors((current) => ({ ...current, [section]: '' }));
+    setBusy(true);
+    setError('');
     try {
       await action();
     } catch (error) {
-      setErrors((current) => ({ ...current, [section]: errorMessage(error) }));
+      setError(errorMessage(error));
     } finally {
-      setBusy(undefined);
+      setBusy(false);
     }
   }
-  const alert = (section: string) =>
-    errors[section] && (
-      <p role="alert" className="form-error">
-        {errors[section]}
-      </p>
-    );
-  const updateProfile = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const values = new FormData(e.currentTarget);
-    void act('profile', async () => {
-      onProfileChange(
-        await accountApi.profile(String(values.get('username')), String(values.get('displayName'))),
-      );
-      notify('个人资料已保存');
-    });
-  };
-  const updatePassword = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const values = new FormData(form);
-    void act('password', async () => {
-      const password = String(values.get('newPassword'));
-      if (password !== values.get('confirm')) throw new Error('两次输入的新密码不一致');
-      await accountApi.changePassword(String(values.get('oldPassword')), password);
-      form.reset();
-      notify('密码已修改，已撤销记住的登录状态');
-    });
-  };
-  const refreshCodes = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const values = new FormData(form);
-    void act('codes', async () => {
-      const result = await accountApi.rotateCodes(String(values.get('password')));
-      form.reset();
-      setCodes(result);
-    });
-  };
+
+  function selectFile(file: File) {
+    void act(async () => setImage(await loadAvatar(file)));
+  }
+
   return (
-    <div className="profile-page settings-page">
-      <div className="page-heading">
+    <div className="profile-page">
+      <motion.header className="profile-page-heading" variants={entrance}>
         <h1>个人资料</h1>
-      </div>
-      <div className="settings-layout">
-        <motion.section
-          className="panel settings-section"
-          variants={entrance}
-          aria-labelledby="profile-identity"
+        <p>管理你的账户信息与安全设置</p>
+      </motion.header>
+
+      <motion.div className="profile-identity" variants={entrance}>
+        <input
+          type="file"
+          ref={picker}
+          className="sr-only"
+          tabIndex={-1}
+          aria-label="头像图片"
+          accept={avatarFormats}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) selectFile(file);
+          }}
+        />
+        <button
+          type="button"
+          className="profile-photo"
+          disabled={busy}
+          aria-label={profile.avatar ? '更换头像' : '上传头像'}
+          onClick={() => picker.current?.click()}
         >
-          <h2 id="profile-identity">基本资料</h2>
-          <div className="profile-identity">
-            <AccountAvatar large avatar={profile.avatar} />
-            <div>
-              <strong>{profile.display_name}</strong>
-              <p>本机账户 · 创建于 {formatDate(profile.created_at.slice(0, 10))}</p>
-            </div>
+          <AccountAvatar large avatar={profile.avatar} />
+          <span className="profile-photo-camera">
+            <Camera size={15} aria-hidden="true" />
+          </span>
+        </button>
+        <div className="profile-identity-copy">
+          <strong>{profile.display_name}</strong>
+          <div className="profile-identity-meta">
+            <span>@{profile.username}</span>
+            <span
+              className="profile-account-type"
+              title={`创建于 ${formatDate(profile.created_at.slice(0, 10))}`}
+            >
+              本机账户
+            </span>
           </div>
-          <div className="button-group">
-            <input
-              type="file"
-              ref={picker}
-              className="sr-only"
-              tabIndex={-1}
-              aria-label="头像图片"
-              accept="image/png,image/jpeg,image/webp"
-              onChange={(e) => {
-                const file = e.currentTarget.files?.[0];
-                e.currentTarget.value = '';
-                if (file) void act('profile', async () => setImage(await loadAvatar(file)));
-              }}
-            />
-            <button type="button" disabled={!!busy} onClick={() => picker.current?.click()}>
-              {profile.avatar ? '更换头像' : '上传头像'}
-            </button>
-            {profile.avatar && (
-              <button
-                type="button"
-                disabled={!!busy}
-                onClick={() =>
-                  void act('profile', async () => onProfileChange(await accountApi.avatar(null)))
-                }
-              >
-                恢复默认头像
-              </button>
-            )}
-          </div>
-          <div className="profile-uid">
-            <span>账户 UID</span>
-            <code>{profile.uid}</code>
+          {profile.avatar && (
             <button
               type="button"
-              onClick={() =>
-                void act('profile', async () => {
-                  await navigator.clipboard.writeText(profile.uid);
-                  notify('账户 UID 已复制');
-                })
-              }
+              className="text-button profile-avatar-remove"
+              disabled={busy}
+              onClick={() => void act(async () => onProfileChange(await accountApi.avatar(null)))}
             >
-              复制 UID
+              恢复默认头像
             </button>
-          </div>
-          <form className="profile-form" onSubmit={updateProfile}>
-            <ProfileField label="显示名称">
-              <input
-                name="displayName"
-                defaultValue={profile.display_name}
-                maxLength={48}
-                required
-              />
-            </ProfileField>
-            <ProfileField label="账户名称">
-              <input
-                name="username"
-                defaultValue={profile.username}
-                maxLength={32}
-                autoComplete="username"
-                required
-              />
-            </ProfileField>
-            {alert('profile')}
-            <button type="submit" className="primary" disabled={!!busy}>
-              保存资料
-            </button>
-          </form>
-        </motion.section>
+          )}
+        </div>
+      </motion.div>
 
-        <motion.section
-          className="panel settings-section"
-          variants={entrance}
-          aria-labelledby="profile-security"
-        >
-          <h2 id="profile-security">账户安全</h2>
-          <form className="profile-form" onSubmit={updatePassword}>
-            <h3>修改密码</h3>
-            <Password name="oldPassword" label="当前密码" />
-            <Password name="newPassword" label="新密码" fresh />
-            <Password name="confirm" label="确认新密码" fresh />
-            {alert('password')}
-            <button type="submit" disabled={!!busy}>
-              修改密码
-            </button>
-          </form>
-          <form className="profile-form profile-security-divider" onSubmit={refreshCodes}>
-            <h3>恢复码</h3>
-            <p className="field-hint">重新生成后，旧恢复码立即失效。</p>
-            <Password name="password" label="输入密码以生成恢复码" />
-            {alert('codes')}
-            <button type="submit" disabled={!!busy}>
-              生成新的恢复码
-            </button>
-          </form>
-        </motion.section>
+      {error && !image && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <motion.section
+        className="profile-section"
+        variants={entrance}
+        aria-labelledby="profile-info"
+      >
+        <h2 id="profile-info">账户信息</h2>
+        <AccountRow
+          label="显示名称"
+          value={profile.display_name}
+          icon={UserRound}
+          action={() => setEditor('displayName')}
+        />
+        <AccountRow
+          label="账户名称"
+          value={profile.username}
+          icon={AtSign}
+          action={() => setEditor('username')}
+        />
+        <AccountRow
+          label="账户 UID"
+          value={profile.uid}
+          icon={Fingerprint}
+          copy
+          action={() =>
+            void act(async () => {
+              await navigator.clipboard.writeText(profile.uid);
+              notify('账户 UID 已复制');
+            })
+          }
+        />
+      </motion.section>
 
-        <motion.section
-          className="panel settings-section"
-          variants={entrance}
-          aria-labelledby="profile-actions"
+      <motion.section
+        className="profile-section"
+        variants={entrance}
+        aria-labelledby="profile-security"
+      >
+        <h2 id="profile-security">安全与登录</h2>
+        <AccountRow
+          label="登录密码"
+          value="修改密码"
+          icon={LockKeyhole}
+          action={() => setEditor('password')}
+        />
+        <AccountRow
+          label="账户恢复码"
+          value="查看与管理"
+          icon={ShieldCheck}
+          action={() => setEditor('recovery')}
+        />
+      </motion.section>
+
+      <motion.div className="profile-actions" variants={entrance}>
+        <button
+          type="button"
+          className="profile-row profile-logout"
+          onClick={() => setLogout(true)}
         >
-          <h2 id="profile-actions">账户操作</h2>
-          <button type="button" className="profile-logout" onClick={() => setLogout(true)}>
-            退出登录
-          </button>
-        </motion.section>
-      </div>
+          <LogOut size={18} aria-hidden="true" />
+          <span>退出登录</span>
+        </button>
+      </motion.div>
+
       <AnimatePresence>
         {image && (
           <AvatarCrop
             key="crop"
             image={image}
-            close={() => setImage(undefined)}
+            close={() => {
+              setImage(undefined);
+              setError('');
+            }}
+            replace={selectFile}
+            replacing={busy}
+            replaceError={error}
             onSaved={onProfileChange}
           />
         )}
-        {codes && (
-          <Modal key="codes" title="保存恢复码" busy close={() => {}}>
-            <div className="modal-scroll profile-recovery">
-              <RecoveryCodes codes={codes} done={() => setCodes(undefined)} />
-            </div>
-          </Modal>
+        {editor && (
+          <AccountEditor
+            key={editor}
+            kind={editor}
+            profile={profile}
+            onProfileChange={onProfileChange}
+            close={() => setEditor(undefined)}
+            notify={notify}
+          />
         )}
         {logout && (
           <Confirm

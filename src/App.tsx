@@ -77,6 +77,7 @@ export default function App({
     sidebarToggle = useRef<HTMLButtonElement>(null);
   const [today, setToday] = useState(localDate());
   const [dashboardVisit, setDashboardVisit] = useState(0);
+  const [showCompletedToday, setShowCompletedToday] = useState(false);
   const [selectedProject, setSelectedProject] = useState('independent');
   const [scheduleDate, setScheduleDate] = useState(localDate());
   const [calendarDate, setCalendarDate] = useState(localDate());
@@ -387,6 +388,8 @@ export default function App({
                           <Dashboard
                             today={today}
                             visitKey={dashboardVisit}
+                            showDone={showCompletedToday}
+                            setShowDone={setShowCompletedToday}
                             edit={setEditor}
                             onCalendar={() => openCalendar(today)}
                             onDateSelect={(date) => {

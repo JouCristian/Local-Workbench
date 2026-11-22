@@ -26,6 +26,8 @@ import type { EditorSpec } from '../components/Editor';
 export function Dashboard({
   today,
   visitKey,
+  showDone,
+  setShowDone,
   edit,
   onDateSelect,
   onProjectSelect,
@@ -33,6 +35,8 @@ export function Dashboard({
 }: {
   today: string;
   visitKey: number;
+  showDone: boolean;
+  setShowDone: (value: boolean) => void;
   edit: (spec: EditorSpec) => void;
   onDateSelect: (date: string) => void;
   onProjectSelect: (id: string) => void;
@@ -42,7 +46,6 @@ export function Dashboard({
   const { data: allData, dashboardLayout, setDashboardLayout } = useStore(),
     data = activeData(allData),
     now = useClock();
-  const [showDone, setShowDone] = useState(false);
   const agenda = agendaForDate(data, today).filter((entry) => entry.schedule),
     active = agenda.filter((entry) => !entryDone(entry));
   const deadlines = data.tasks

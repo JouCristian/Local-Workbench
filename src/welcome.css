@@ -53,13 +53,61 @@
 }
 .welcome-remember {
   display: flex;
+  width: fit-content;
   align-items: center;
-  gap: 8px;
-  padding: 12px 2px 0;
+  gap: 7px;
+  padding: 10px 2px 0;
   font-size: 0.9rem;
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
 }
-.welcome-remember input {
-  accent-color: var(--welcome-accent);
+.welcome-remember input[type='checkbox'] {
+  appearance: none;
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--welcome-border);
+  border-radius: 4px;
+  background: var(--welcome-field);
+  color: var(--welcome-canvas);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+.welcome-remember input:checked {
+  background: var(--welcome-accent);
+  border-color: var(--welcome-accent);
+}
+.welcome-remember input::after {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-1px) rotate(-45deg) scale(0.65);
+  opacity: 0;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+.welcome-remember input:checked::after {
+  transform: translateY(-1px) rotate(-45deg) scale(1);
+  opacity: 1;
+}
+.welcome-remember input:focus {
+  box-shadow: none;
+}
+.welcome-remember input:focus-visible {
+  outline: 2px solid var(--welcome-accent);
+  outline-offset: 2px;
 }
 .welcome-form .recovery-codes {
   color: var(--welcome-text);
@@ -166,30 +214,30 @@
 .welcome-row-clip {
   min-height: 0;
   overflow: clip;
-  overflow-clip-margin: 10px;
+}
+.welcome-row[data-open='true'] > .welcome-row-clip:focus-within {
+  overflow-clip-margin: 9px;
 }
 .welcome-row-content {
   visibility: hidden;
   opacity: 0;
-  transform: translateY(7px);
   transition:
     opacity 180ms var(--motion-ease),
-    transform 180ms var(--motion-ease),
     visibility 0s 180ms;
 }
 .welcome-row[data-open='true'] > .welcome-row-clip > .welcome-row-content {
   visibility: visible;
   opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity 340ms var(--motion-ease) var(--welcome-field-delay, 0ms),
-    transform 400ms var(--motion-ease) var(--welcome-field-delay, 0ms);
+  transition: opacity 340ms var(--motion-ease) var(--welcome-field-delay, 0ms);
 }
 .welcome-fields .welcome-row[data-index='1'] {
   --welcome-field-delay: 75ms;
 }
 .welcome-fields .welcome-row[data-index='2'] {
-  --welcome-field-delay: 150ms;
+  --welcome-field-delay: 65ms;
+}
+.welcome-fields .welcome-row[data-index='3'] {
+  --welcome-field-delay: 105ms;
 }
 .welcome-fields .welcome-row:not([data-index='0']) .welcome-row-content {
   padding-top: var(--welcome-field-gap);
@@ -283,6 +331,9 @@
 .welcome-content[data-mode='intro'] .welcome-submit {
   width: 94.5%;
   margin-top: 0;
+}
+.welcome-content[data-mode='login'] .welcome-submit {
+  margin-top: clamp(14px, 2.8vh, 25px);
 }
 .welcome-submit:hover {
   background: var(--welcome-action-hover);

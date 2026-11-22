@@ -135,6 +135,7 @@ const dashboard = () => page.locator('.dashboard-page');
 const welcome = () => page.locator('.workbench-welcome');
 async function waitForDashboard() {
   await dashboard().waitFor({ timeout: 25000 });
+  await page.locator('.account-handoff').waitFor({ state: 'hidden' });
   const reminder = page.getByRole('dialog', { name: '日程时间已过' });
   await reminder.waitFor({ timeout: 1650 }).catch(() => {});
   if (await reminder.isVisible()) {
@@ -165,12 +166,13 @@ async function login(username, password, remember = false) {
 }
 async function profile() {
   await button('个人资料').click();
-  await page.getByRole('heading', { name: '基本资料' }).waitFor();
+  await page.getByRole('heading', { name: '账户信息' }).waitFor();
 }
 async function logout() {
-  if (!(await page.getByRole('heading', { name: '账户操作' }).isVisible())) await profile();
+  if (!(await button('退出登录').isVisible())) await profile();
   await button('退出登录').click();
   await button('确认退出').click();
+  await page.locator('.account-handoff').waitFor();
   await button('登录').waitFor({ timeout: 20000 });
   assert.equal(await dashboard().count(), 0);
 }
@@ -184,6 +186,37 @@ async function codes() {
 }
 const business = (session, operation) =>
   invoke('workspace_read', { session, operation, values: [] });
+
+async function sampleRecoveryFields(control, expanding) {
+  const frames = await control.evaluate(async (button) => {
+    const rows = [...document.querySelectorAll('.welcome-fields .welcome-row')].slice(2);
+    const read = () =>
+      rows.map((row) => ({
+        height: row.querySelector('.welcome-row-clip').getBoundingClientRect().height,
+        x: row.querySelector('input').getBoundingClientRect().x,
+        transform: getComputedStyle(row.querySelector('.welcome-row-content')).transform,
+      }));
+    const result = [read()];
+    button.click();
+    await new Promise((done) => {
+      const start = performance.now();
+      const frame = (now) => {
+        result.push(read());
+        if (now - start < 540) requestAnimationFrame(frame);
+        else done();
+      };
+      requestAnimationFrame(frame);
+    });
+    return result;
+  });
+  for (let i = 0; i < 2; i++) {
+    const poses = frames.map((frame) => frame[i]);
+    const peak = Math.max(...poses.map((pose) => pose.height));
+    assert(peak > 42 && poses.some((pose) => pose.height > 1 && pose.height < peak - 1));
+    assert(poses.every((pose) => pose.transform === 'none' && Math.abs(pose.x - poses[0].x) < 1));
+    assert.equal((expanding ? poses[0] : poses.at(-1)).height, 0);
+  }
+}
 
 try {
   await start();
@@ -217,11 +250,27 @@ try {
   );
   assert.equal((await readdir(join(dataDir, 'legacy-backups'))).length, 1);
 
+  const nav = page.getByRole('navigation', { name: '主要导航' });
+  const completed = dashboard().getByRole('checkbox', { name: '显示已完成' });
+  await completed.check();
+  await nav.getByRole('button', { name: '日程', exact: true }).click();
+  await nav.getByRole('button', { name: '总览', exact: true }).click();
+  assert(await completed.isChecked());
+  await completed.uncheck();
+  await nav.getByRole('button', { name: '日程', exact: true }).click();
+  await nav.getByRole('button', { name: '总览', exact: true }).click();
+  assert(!(await completed.isChecked()));
   await profile();
-  const pageProfile = page.locator('.profile-page');
-  await pageProfile.getByLabel('显示名称').fill('离线测试账户');
-  await pageProfile.getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
+  await page.getByRole('button', { name: /^显示名称 / }).click();
+  const nameEditor = page.getByRole('dialog', { name: '修改显示名称' });
+  await nameEditor.getByLabel('显示名称').fill('离线测试账户');
+  await nameEditor.getByRole('button', { name: '保存资料' }).click();
+  await nameEditor.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: /^账户名称 / }).click();
+  const usernameEditor = page.getByRole('dialog', { name: '修改账户名称' });
+  await usernameEditor.getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
   await button('保存资料').click();
+  await usernameEditor.waitFor({ state: 'hidden' });
   await page.locator('.sidebar-account-name').filter({ hasText: 'OwnerRenamed' }).waitFor();
   assert.equal((await invoke('auth_bootstrap')).login.profile.uid, ownerUid);
   const png = await page.evaluate(() => {
@@ -231,6 +280,8 @@ try {
     const context = canvas.getContext('2d');
     context.fillStyle = '#3490ad';
     context.fillRect(0, 0, 80, 40);
+    context.fillStyle = '#173456';
+    context.fillRect(0, 0, 40, 40);
     return canvas.toDataURL().split(',')[1];
   });
   await page.getByLabel('头像图片').setInputFiles({
@@ -238,25 +289,53 @@ try {
     mimeType: 'image/png',
     buffer: Buffer.from(png, 'base64'),
   });
-  await page.getByRole('dialog', { name: '裁剪头像' }).waitFor();
-  await page.getByRole('slider', { name: '水平位置' }).press('ArrowRight');
+  const avatarDialog = page.getByRole('dialog', { name: '调整头像' });
+  await avatarDialog.waitFor();
+  const slider = avatarDialog.getByRole('slider', { name: '缩放' });
+  const preview = avatarDialog.locator('canvas');
+  await slider.press('ArrowRight');
+  assert(Number(await slider.inputValue()) > 1);
+  await preview.hover();
+  await page.mouse.wheel(0, -250);
+  await page.waitForFunction(
+    () => Number(document.querySelector('.avatar-slider input').value) > 1.2,
+  );
+  const beforeDrag = await preview.evaluate((element) => element.toDataURL());
+  const avatarRect = await preview.boundingBox();
+  const x = avatarRect.x + avatarRect.width / 2;
+  const y = avatarRect.y + avatarRect.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y, { steps: 4 });
+  await page.mouse.up();
+  assert.notEqual(await preview.evaluate((element) => element.toDataURL()), beforeDrag);
+  await button('重置').click();
+  await page.waitForFunction(() => document.querySelector('.avatar-slider input').value === '1');
+  await avatarDialog
+    .getByLabel('更换头像图片')
+    .setInputFiles({
+      name: 'replacement.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    });
+  await avatarDialog.locator('.modal-surface').screenshot({ path: `${output}/avatar-crop.png` });
   await button('保存头像').click();
-  await page.getByRole('dialog', { name: '裁剪头像' }).waitFor({ state: 'hidden' });
+  await avatarDialog.waitFor({ state: 'hidden' });
   await page.locator('.sidebar-account img').waitFor();
   assert((await readFile(join(originalDirectory, 'avatar.png'))).length > 0);
   assert.equal((await call('auth_avatar', { session: firstToken, data: 'aGVsbG8=' })).ok, false);
-  await pageProfile.getByLabel('当前密码').fill(firstPassword);
-  await pageProfile.getByLabel('新密码', { exact: true }).fill(changedPassword);
-  await pageProfile.getByLabel('确认新密码').fill(changedPassword);
-  await button('修改密码').click();
+  await page.screenshot({ path: `${output}/authenticated-profile.png` });
+  await page.getByRole('button', { name: '登录密码 修改密码' }).click();
+  const passwordEditor = page.getByRole('dialog', { name: '修改密码' });
+  await passwordEditor.getByLabel('当前密码').fill(firstPassword);
+  await passwordEditor.getByLabel('新密码', { exact: true }).fill(changedPassword);
+  await passwordEditor.getByLabel('确认新密码').fill(changedPassword);
+  await button('保存新密码').click();
   const savedPassword = page.getByText('密码已修改，已撤销记住的登录状态', { exact: true });
-  const passwordError = pageProfile
-    .locator('form')
-    .filter({ has: page.getByRole('heading', { name: '修改密码' }) })
-    .getByRole('alert');
+  const passwordError = passwordEditor.getByRole('alert');
   await savedPassword.or(passwordError).waitFor();
   assert.equal(await passwordError.count(), 0, await passwordError.allTextContents());
-  await page.screenshot({ path: `${output}/authenticated-profile.png` });
+  await passwordEditor.waitFor({ state: 'hidden' });
 
   const jsonPath = join(sandbox, 'exported.json');
   await invoke('workspace_write_backup', { session: firstToken, path: jsonPath });
@@ -329,6 +408,18 @@ try {
   await fillAccount('OwnerRenamed', firstPassword);
   await button('登录工作台').click();
   await welcome().getByText('账户名称或密码不正确').waitFor();
+  const rememberBox = welcome().getByRole('checkbox', { name: /记住登录状态/ });
+  assert(
+    await rememberBox.evaluate((input) => {
+      const box = input.getBoundingClientRect();
+      const text = input.nextElementSibling.getBoundingClientRect();
+      return (
+        box.width === 15 && box.height === 15 && text.height <= 17 && text.left - box.right <= 8
+      );
+    }),
+  );
+  await sampleRecoveryFields(button('忘记密码'), true);
+  await sampleRecoveryFields(button('返回'), false);
   await button('忘记密码').click();
   await welcome().getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
   await welcome().getByLabel('恢复码', { exact: true }).fill(originalCodes[0]);
@@ -366,6 +457,7 @@ try {
   await profile();
   await button('恢复默认头像').click();
   await page.locator('.sidebar-account img').waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '账户恢复码 查看与管理' }).click();
   await page.getByLabel('输入密码以生成恢复码').fill(recoveredPassword);
   await button('生成新的恢复码').click();
   const rotatedCodes = await codes();

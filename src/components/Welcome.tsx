@@ -121,12 +121,14 @@ export function Welcome({
   bootstrap,
   startupError,
   retry,
+  blocked,
   onLogin,
   titlebar,
 }: {
   bootstrap?: AccountBootstrap;
   startupError: string;
   retry: () => void;
+  blocked: boolean;
   onLogin: (login: Login) => void;
   titlebar: ReactNode;
 }) {
@@ -208,7 +210,14 @@ export function Welcome({
   const changeMode = (next: Mode) => {
     if (next === mode || busy || receipt) return;
     if (next !== 'intro') {
-      form.current?.reset();
+      const input = form.current?.elements.namedItem('password');
+      if (input instanceof HTMLInputElement) input.value = '';
+      if (next === 'recover' || next === 'register') {
+        for (const key of ['confirm', 'code']) {
+          const field = form.current?.elements.namedItem(key);
+          if (field instanceof HTMLInputElement) field.value = '';
+        }
+      }
       setPasswordVisible(false);
     }
     setError('');
@@ -256,7 +265,7 @@ export function Welcome({
   return (
     <motion.div
       className="desktop-shell auth-entry"
-      inert={!present}
+      inert={!present || blocked}
       initial={reduced ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -378,8 +387,8 @@ export function Welcome({
                   </div>
                   <WelcomeRow open={mode === 'login'}>
                     <label className="welcome-remember">
-                      <input name="remember" type="checkbox" disabled={mode !== 'login'} />{' '}
-                      记住登录状态（30 天）
+                      <input name="remember" type="checkbox" disabled={mode !== 'login'} />
+                      <span>记住登录状态（30 天）</span>
                     </label>
                   </WelcomeRow>
                   {error && (
@@ -398,17 +407,17 @@ export function Welcome({
                   >
                     <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
                   </button>
-                  {!setup && !recovering && (
+                  <WelcomeRow open={!setup && !recovering}>
                     <button
                       type="button"
                       className="welcome-switch welcome-text-button"
                       aria-label={alternateLabel}
-                      disabled={busy || !bootstrap}
+                      disabled={busy || !bootstrap || setup || recovering}
                       onClick={() => changeMode(registering ? 'login' : 'register')}
                     >
                       <WelcomeText text={alternateLabel} reduced={reduced} />
                     </button>
-                  )}
+                  </WelcomeRow>
                   <WelcomeRow open={expanded}>
                     <div className="welcome-helper">
                       <button
