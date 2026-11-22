@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, Moon, Sun, UserRound } from 'lucide-react';
-import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { errorMessage } from '../state';
 import { accountApi, type AccountBootstrap, type Login } from '../data/session';
 import { useColorScheme } from '../presentation/themeTransition';
 import type { ThemePreference } from '../domain/preferences';
 import { RecoveryCodes } from './RecoveryCodes';
-import { appleEase, useMotionPreference } from './motion';
+import { accountEntranceMs, appleEase, useMotionPreference } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
 import mark from '../assets/welcome-mark.svg?inline';
 import darkMark from '../assets/welcome-mark-dark.svg?inline';
@@ -122,6 +122,7 @@ export function Welcome({
   startupError,
   retry,
   blocked,
+  returning,
   onLogin,
   titlebar,
 }: {
@@ -129,11 +130,11 @@ export function Welcome({
   startupError: string;
   retry: () => void;
   blocked: boolean;
+  returning: boolean;
   onLogin: (login: Login) => void;
   titlebar: ReactNode;
 }) {
   const reduced = useMotionPreference();
-  const present = useIsPresent();
   const [theme, setTheme] = useState<ThemePreference>('system');
   const [darkSystem, setDarkSystem] = useState(
     () => matchMedia('(prefers-color-scheme: dark)').matches,
@@ -263,13 +264,9 @@ export function Welcome({
     }
   }
   return (
-    <motion.div
+    <div
       className="desktop-shell auth-entry"
-      inert={!present || blocked}
-      initial={reduced ? false : { opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: reduced ? 0 : 0.34, ease: appleEase }}
+      inert={blocked}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && expanded && !receipt) {
           event.preventDefault();
@@ -279,10 +276,16 @@ export function Welcome({
     >
       {titlebar}
       <div className="workbench-welcome">
-        <WelcomeFibers animated={!reduced} live={present} colorScheme={colorScheme} />
+        <WelcomeFibers animated={!reduced} reveal={returning} colorScheme={colorScheme} />
         <div className="welcome-scroll">
           <main className="welcome-layout">
-            <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
+            <section
+              className="welcome-content"
+              data-mode={mode}
+              data-entering={returning && !reduced}
+              style={{ animationDuration: `${accountEntranceMs}ms` }}
+              aria-labelledby="welcome-title"
+            >
               <img
                 className="welcome-mark"
                 src={dark ? darkMark : mark}
@@ -462,6 +465,6 @@ export function Welcome({
           </div>
         </footer>
       </div>
-    </motion.div>
+    </div>
   );
 }

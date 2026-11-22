@@ -84,6 +84,9 @@ async function start() {
   }
   assert(browser, 'Windows WebView2 did not start.');
   page = browser.contexts()[0].pages()[0];
+  await page.addInitScript(observeAccountEntrances);
+  await page.waitForURL((url) => url.protocol !== 'about:', { waitUntil: 'domcontentloaded' });
+  await page.evaluate(observeAccountEntrances);
   page.on('pageerror', (error) => issues.push(error.message));
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
@@ -97,6 +100,12 @@ async function start() {
     await page.reload();
     assert.equal(await page.evaluate(() => navigator.onLine), false);
   }
+}
+function observeAccountEntrances() {
+  window.accountEntrances = [];
+  document.addEventListener('animationstart', ({ animationName, target }) => {
+    if (animationName === 'account-page-enter') window.accountEntrances.push(target.className);
+  });
 }
 async function stop() {
   if (child?.exitCode === null) {
@@ -174,6 +183,8 @@ async function logout() {
   await button('确认退出').click();
   await page.locator('.account-handoff').waitFor();
   await button('登录').waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => window.accountEntrances.includes('welcome-content'));
+  await page.locator('.account-handoff').waitFor({ state: 'hidden' });
   assert.equal(await dashboard().count(), 0);
 }
 async function codes() {
@@ -187,14 +198,18 @@ async function codes() {
 const business = (session, operation) =>
   invoke('workspace_read', { session, operation, values: [] });
 
-async function sampleRecoveryFields(control, expanding) {
-  const frames = await control.evaluate(async (button) => {
-    const rows = [...document.querySelectorAll('.welcome-fields .welcome-row')].slice(2);
+async function sampleFields(control, startIndex, expanding) {
+  const frames = await control.evaluate(async (button, index) => {
+    const rows = [...document.querySelectorAll('.welcome-fields .welcome-row')].slice(
+      index,
+      index + 2,
+    );
     const read = () =>
       rows.map((row) => ({
         height: row.querySelector('.welcome-row-clip').getBoundingClientRect().height,
         x: row.querySelector('input').getBoundingClientRect().x,
         transform: getComputedStyle(row.querySelector('.welcome-row-content')).transform,
+        overflow: getComputedStyle(row.querySelector('.welcome-row-clip')).overflow,
       }));
     const result = [read()];
     button.click();
@@ -202,18 +217,19 @@ async function sampleRecoveryFields(control, expanding) {
       const start = performance.now();
       const frame = (now) => {
         result.push(read());
-        if (now - start < 540) requestAnimationFrame(frame);
+        if (now - start < 620) requestAnimationFrame(frame);
         else done();
       };
       requestAnimationFrame(frame);
     });
     return result;
-  });
+  }, startIndex);
   for (let i = 0; i < 2; i++) {
     const poses = frames.map((frame) => frame[i]);
     const peak = Math.max(...poses.map((pose) => pose.height));
     assert(peak > 42 && poses.some((pose) => pose.height > 1 && pose.height < peak - 1));
     assert(poses.every((pose) => pose.transform === 'none' && Math.abs(pose.x - poses[0].x) < 1));
+    assert(poses.every((pose) => pose.overflow === 'visible'));
     assert.equal((expanding ? poses[0] : poses.at(-1)).height, 0);
   }
 }
@@ -236,6 +252,7 @@ try {
   await button('注册账户').click();
   const originalCodes = await codes();
   await waitForDashboard();
+  await page.waitForFunction(() => window.accountEntrances.includes('account-workspace'));
   const firstSession = (await invoke('auth_bootstrap')).login;
   const firstToken = firstSession.token;
   const ownerUid = firstSession.profile.uid;
@@ -324,6 +341,9 @@ try {
   await page.locator('.sidebar-account img').waitFor();
   assert((await readFile(join(originalDirectory, 'avatar.png'))).length > 0);
   assert.equal((await call('auth_avatar', { session: firstToken, data: 'aGVsbG8=' })).ok, false);
+  const recoveryRow = page.locator('.profile-row').filter({ hasText: '账户恢复码' });
+  await recoveryRow.hover();
+  assert.equal(await recoveryRow.evaluate((row) => getComputedStyle(row).borderRadius), '10px');
   await page.screenshot({ path: `${output}/authenticated-profile.png` });
   await page.getByRole('button', { name: '登录密码 修改密码' }).click();
   const passwordEditor = page.getByRole('dialog', { name: '修改密码' });
@@ -404,7 +424,7 @@ try {
   );
   await logout();
 
-  await button('登录').click();
+  await sampleFields(button('登录'), 0, true);
   await fillAccount('OwnerRenamed', firstPassword);
   await button('登录工作台').click();
   await welcome().getByText('账户名称或密码不正确').waitFor();
@@ -418,8 +438,8 @@ try {
       );
     }),
   );
-  await sampleRecoveryFields(button('忘记密码'), true);
-  await sampleRecoveryFields(button('返回'), false);
+  await sampleFields(button('忘记密码'), 2, true);
+  await sampleFields(button('返回'), 2, false);
   await button('忘记密码').click();
   await welcome().getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
   await welcome().getByLabel('恢复码', { exact: true }).fill(originalCodes[0]);

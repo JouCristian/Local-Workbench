@@ -230,14 +230,29 @@
   opacity: 1;
   transition: opacity 340ms var(--motion-ease) var(--welcome-field-delay, 0ms);
 }
+.welcome-fields .welcome-row-clip {
+  /* Keep the input border intact while its row is approaching its final height. */
+  overflow: visible;
+}
+.welcome-fields .welcome-row {
+  --welcome-field-delay: 135ms;
+}
+.welcome-fields .welcome-row[data-open='false'] {
+  transition-delay: 95ms;
+}
+.welcome-fields .welcome-row[data-open='false'] .welcome-row-content {
+  transition:
+    opacity 115ms var(--motion-ease),
+    visibility 0s 115ms;
+}
 .welcome-fields .welcome-row[data-index='1'] {
-  --welcome-field-delay: 75ms;
+  --welcome-field-delay: 165ms;
 }
 .welcome-fields .welcome-row[data-index='2'] {
-  --welcome-field-delay: 65ms;
+  --welcome-field-delay: 180ms;
 }
 .welcome-fields .welcome-row[data-index='3'] {
-  --welcome-field-delay: 105ms;
+  --welcome-field-delay: 205ms;
 }
 .welcome-fields .welcome-row:not([data-index='0']) .welcome-row-content {
   padding-top: var(--welcome-field-gap);

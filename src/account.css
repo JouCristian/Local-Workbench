@@ -83,6 +83,27 @@
   isolation: isolate;
   color: var(--account-cover-ink);
 }
+.account-workspace[data-entering='true'],
+.welcome-content[data-entering='true'] {
+  animation-name: account-page-enter;
+  animation-timing-function: var(--motion-ease);
+}
+.account-workspace {
+  --account-enter-offset: 150px;
+}
+.welcome-content[data-entering='true'] {
+  --account-enter-offset: 24px;
+}
+@keyframes account-page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--account-enter-offset)) scale(1.008);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 .account-handoff::before {
   content: '';
   position: absolute;
@@ -215,6 +236,7 @@
   margin-bottom: 7px;
 }
 .profile-page .profile-row {
+  position: relative;
   display: grid;
   grid-template-columns: 20px auto minmax(0, 1fr) 16px;
   align-items: center;
@@ -225,10 +247,16 @@
   min-height: 46px;
   padding: 7px max(5px, 0.5vw);
   border: 0;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 10px;
   background: var(--clear);
   color: var(--text);
+}
+.profile-row:not(.profile-logout)::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  border-bottom: 1px solid var(--border);
+  pointer-events: none;
 }
 .profile-row > svg {
   color: var(--text-2);
@@ -249,7 +277,6 @@
   border-top: 1px solid var(--border);
 }
 .profile-page .profile-logout {
-  border-bottom: 0;
   color: var(--overdue);
 }
 .profile-logout > svg {

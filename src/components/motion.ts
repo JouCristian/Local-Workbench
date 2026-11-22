@@ -13,6 +13,7 @@ export const useMotionPreference = () => useSyncExternalStore(subscribe, snapsho
 // SWUST-OC easing, adapted to short desktop interactions.
 export const appleEase = [0.22, 1, 0.36, 1] as const;
 export const appleEaseCss = 'cubic-bezier(.22,1,.36,1)';
+export const accountEntranceMs = 760;
 export const contentEntrance = {
   hidden: { opacity: 0.65 },
   visible: { opacity: 1, transition: { duration: 0.56, ease: appleEase } },

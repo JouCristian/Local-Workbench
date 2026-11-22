@@ -1,5 +1,9 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
+import { cubicBezier } from 'motion';
 import type { ColorScheme } from '../domain/preferences';
+import { accountEntranceMs, appleEase } from './motion';
+
+const revealEase = cubicBezier(...appleEase);
 
 const palettes = {
   light: {
@@ -19,7 +23,8 @@ const particles = Array.from({ length: 36 * 23 }, (_, index) => {
   const column = index % 36;
   const row = Math.floor(index / 36);
   const seed = ((index * 127 + 43) % 991) / 991;
-  return { u: (column + (row % 2) * 0.52) / 35, v: (row - 11) / 11, seed };
+  const revealDelay = (column / 35) * 105 + seed * 40;
+  return { u: (column + (row % 2) * 0.52) / 35, v: (row - 11) / 11, seed, revealDelay };
 });
 
 function dot(color: string, soft: boolean) {
@@ -41,15 +46,16 @@ function createSprites({ base, highlight }: (typeof palettes)[ColorScheme]) {
 
 export function WelcomeFibers({
   animated,
-  live,
+  reveal,
   colorScheme,
 }: {
   animated: boolean;
-  live: boolean;
+  reveal: boolean;
   colorScheme: ColorScheme;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const elapsed = useRef(0);
+  const revealStart = useRef<number | null>(null);
   const scheme = useRef(colorScheme);
   const redraw = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
@@ -59,7 +65,8 @@ export function WelcomeFibers({
   useEffect(() => {
     const element = canvas.current;
     const context = element?.getContext('2d');
-    if (!element || !context || !live) return;
+    if (!element || !context) return;
+    if (reveal) revealStart.current ??= performance.now();
     const sprites = {
       light: createSprites(palettes.light),
       dark: createSprites(palettes.dark),
@@ -74,9 +81,18 @@ export function WelcomeFibers({
       const colors = palettes[scheme.current];
       const dots = sprites[scheme.current];
       const time = elapsed.current;
+      const revealAge =
+        animated && revealStart.current !== null
+          ? performance.now() - revealStart.current
+          : accountEntranceMs;
       const scale = Math.min(width / 1400, height / 780);
       const narrow = width < height * 1.15;
-      for (const { u, v, seed } of particles) {
+      for (const { u, v, seed, revealDelay } of particles) {
+        if (revealAge < revealDelay) continue;
+        const growth =
+          revealAge < accountEntranceMs
+            ? revealEase((revealAge - revealDelay) / (accountEntranceMs - revealDelay))
+            : 1;
         const phase = u * 8.4 + v * 1.4 - time * 0.26;
         const waist = Math.exp(-Math.pow((u - 0.58) / 0.19, 2));
         const x =
@@ -89,7 +105,8 @@ export function WelcomeFibers({
             0.014 * Math.sin(v * 6 + u * 3)) *
           height;
         const depth = Math.sin(u * 9.3 - v * 3.8) * 0.5 + 0.5;
-        const radius = (5.1 + depth * 9.7) * scale * (0.66 + seed * 0.61) * (1 - 0.26 * waist);
+        const radius =
+          (5.1 + depth * 9.7) * scale * (0.66 + seed * 0.61) * (1 - 0.26 * waist) * growth;
         const formShade = 1 - 0.82 * Math.exp(-Math.pow((u - 0.5) / 0.16, 2));
         const fade = 1 - Math.abs(v) * 0.68;
         const pale = u > 0.53 && (seed > 0.53 || v < -0.22);
@@ -98,7 +115,8 @@ export function WelcomeFibers({
           formShade *
           fade *
           (0.43 + depth * 0.57) *
-          (narrow ? 0.72 : 1);
+          (narrow ? 0.72 : 1) *
+          growth;
         const sprite = dots[(pale ? 2 : 0) + (depth < 0.36 || seed < 0.16 ? 1 : 0)];
         context.drawImage(sprite, x - radius, y - radius, radius * 2, radius * 2);
       }
@@ -146,7 +164,7 @@ export function WelcomeFibers({
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [animated, live]);
+  }, [animated, reveal]);
 
   return (
     <div className="welcome-fibers" aria-hidden="true">
