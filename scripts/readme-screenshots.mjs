@@ -176,7 +176,11 @@ try {
     const root = document.createElement('div');
     root.id = 'root';
     document.body.append(root);
-    createRoot(root).render(React.createElement(Provider, null, React.createElement(App)));
+    createRoot(root).render(React.createElement(Provider, null, React.createElement(App, {
+      profile: { uid: 'fixture', username: '工作台体验账户', display_name: '工作台体验账户', created_at: new Date().toISOString(), avatar: null },
+      onProfileChange() {},
+      onLogout: async () => {},
+    })));
     window.__publicDemo = { conv, project };
   }, showcase);
   const app = page.locator('#root');

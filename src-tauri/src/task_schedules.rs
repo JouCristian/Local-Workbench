@@ -1,10 +1,6 @@
 use serde::Deserialize;
-use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
-use std::{
-    collections::{HashMap, HashSet},
-    str::FromStr,
-};
-use tauri::Manager;
+use sqlx::{Connection, Row, SqliteConnection};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Deserialize)]
 pub struct Plan {
@@ -29,23 +25,13 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 #[tauri::command]
 pub async fn save_task_schedules(
     app: tauri::AppHandle,
+    session: String,
     task_id: String,
     plans: Vec<Plan>,
     expected: Vec<Revision>,
 ) -> Result<usize, String> {
-    let options = SqliteConnectOptions::from_str("sqlite:")
-        .map_err(|e| e.to_string())?
-        .filename(
-            app.path()
-                .app_config_dir()
-                .map_err(|e| e.to_string())?
-                .join("workbench.db"),
-        )
-        .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(10));
-    let mut conn = SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|e| e.to_string())?;
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
     apply(&mut conn, &task_id, &plans, &expected)
         .await
         .map_err(|e| e.to_string())

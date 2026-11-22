@@ -1,4 +1,6 @@
 use super::*;
+use sqlx::sqlite::SqliteConnectOptions;
+use std::str::FromStr;
 
 pub async fn database() -> SqliteConnection {
     let mut c = SqliteConnection::connect_with(

@@ -230,12 +230,15 @@ fn capture(
 
 #[tauri::command]
 pub async fn assistant_voice_start(
+    app: tauri::AppHandle,
+    session: String,
     id: String,
     events: Channel<VoiceEvent>,
     state: State<'_, VoiceState>,
 ) -> Result<()> {
+    let account = crate::accounts::lease(&app, &session).await?;
     uuid::Uuid::parse_str(&id).map_err(|_| "语音会话标识无效")?;
-    super::secret()?; // validate configuration without exposing credentials
+    super::secret_for(Some(&account.uid))?; // validate configuration without exposing credentials
     let (stop, rx) = mpsc::channel();
     let (audio_tx, audio) = oneshot::channel();
     let (ready_tx, ready) = oneshot::channel();
@@ -280,8 +283,24 @@ fn clear(state: &VoiceState, id: &str) {
     }
 }
 #[tauri::command]
-pub fn assistant_voice_cancel(id: String, state: State<'_, VoiceState>) {
+pub async fn assistant_voice_cancel(
+    app: tauri::AppHandle,
+    session: String,
+    id: String,
+    state: State<'_, VoiceState>,
+) -> Result<()> {
+    let _account = crate::accounts::lease(&app, &session).await?;
     clear(&state, &id);
+    Ok(())
+}
+
+pub fn stop_all(state: &VoiceState) {
+    if let Ok(mut current) = state.0.lock() {
+        if let Some(recording) = current.take() {
+            let _ = recording.stop.send(false);
+            let _ = recording.cancel.send(true);
+        }
+    }
 }
 
 async fn transcribe(
@@ -332,9 +351,13 @@ async fn transcribe(
 }
 #[tauri::command]
 pub async fn assistant_voice_finish(
+    app: tauri::AppHandle,
+    session: String,
     id: String,
     state: State<'_, VoiceState>,
 ) -> Result<Transcript> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut ended = account.cancellation();
     let (audio, mut cancel) = {
         let mut current = state.0.lock().map_err(|_| "语音服务忙")?;
         let s = current
@@ -356,13 +379,12 @@ pub async fn assistant_voice_finish(
         transcribe(
             &http,
             "https://api.deepseek.com/v1/tools/asr",
-            &super::secret()?,
+            &super::secret_for(Some(&account.uid))?,
             bytes,
         )
         .await
     };
-    let result =
-        tokio::select! { result=work=>result, _=cancel.changed()=>Err("已取消语音输入".into()) };
+    let result = tokio::select! { result=work=>result, _=cancel.changed()=>Err("已取消语音输入".into()), _=ended.wait_for(|ended| *ended)=>Err(crate::accounts::SESSION_EXPIRED.into()) };
     clear(&state, &id);
     result
 }

@@ -43,6 +43,12 @@
   border-radius: 50%;
   background: var(--primary-tint);
   color: var(--primary);
+  overflow: hidden;
+}
+.account-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .sidebar-account[aria-current='page'] .account-avatar {
   background: var(--surface);
@@ -81,34 +87,64 @@
 .profile-identity strong {
   font-size: 1.16rem;
 }
-.profile-identity p,
-.profile-appearance small,
-.profile-theme-value {
+.profile-identity p {
   color: var(--text-2);
   font-size: 0.88rem;
 }
-.profile-appearance {
+.profile-uid {
   display: flex;
-  text-align: left;
-  width: 100%;
-  gap: 11px;
-  padding: 12px 9px;
-  margin-top: 8px;
-  border-color: transparent;
-  background: transparent;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block: 20px;
 }
-.profile-appearance > svg {
-  flex: none;
-  color: var(--primary);
+.profile-uid code {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
-.profile-appearance > span:nth-child(2) {
-  flex: 1;
-  min-width: 0;
+.profile-form,
+.profile-crop {
+  display: grid;
+  gap: 12px;
+  max-width: 420px;
 }
-.profile-appearance small {
-  display: block;
-  margin-top: 3px;
-}
-.profile-welcome {
+.profile-form > button {
   justify-self: start;
+}
+.profile-security-divider {
+  border-top: 1px solid var(--border);
+  margin-top: 24px;
+  padding-top: 20px;
+}
+.profile-crop,
+.profile-recovery {
+  padding: 16px;
+}
+.profile-crop canvas {
+  justify-self: center;
+  width: min(176px, 100%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--canvas);
+}
+.profile-logout {
+  margin-top: 12px;
+}
+.recovery-codes p {
+  color: var(--text-2);
+  font-size: 0.88rem;
+}
+.recovery-codes ul {
+  display: grid;
+  gap: 5px;
+  margin-block: 14px;
+  padding: 10px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+.recovery-codes .button-group {
+  flex-wrap: wrap;
 }

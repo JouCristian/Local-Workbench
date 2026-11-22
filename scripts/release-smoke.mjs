@@ -1,4 +1,4 @@
-// Launches the actual release EXE twice, with all WebView networking offline.
+// For the account-free v0.1.0 release. The account-enabled build uses npm run test:accounts.
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';

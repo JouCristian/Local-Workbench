@@ -1,4 +1,3 @@
-import { buildUpsert } from './statements';
 import {
   accentSchema,
   readLayout,
@@ -8,8 +7,7 @@ import {
   type ThemePreference,
 } from '../domain/preferences';
 import { assertNoDuplicate, RecordConflict } from '../domain/records';
-import Database from '@tauri-apps/plugin-sql';
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { sessionInvoke as invoke, workspaceRead, workspaceWrite } from './session';
 import {
   emptyData,
   schemas,
@@ -22,19 +20,6 @@ import {
 } from '../domain/model';
 
 export type TaskBatchAction = 'complete' | 'reopen' | 'archive' | 'restore' | 'delete';
-let database: Promise<Database> | undefined;
-async function db(): Promise<Database> {
-  if (!isTauri())
-    throw new Error('请通过 npm run tauri dev 启动桌面应用。浏览器预览无法访问本地 SQLite。');
-  if (!database)
-    database = Database.load('sqlite:workbench.db').catch((e) => {
-      database = undefined;
-      throw e;
-    });
-  return database;
-}
-// Assistant records live in separate tables, using the same migrated SQLite file.
-export const assistantDatabase = db;
 let queue: Promise<unknown> = Promise.resolve();
 function serialized<T>(action: () => Promise<T>): Promise<T> {
   const next = queue.then(action);
@@ -49,7 +34,6 @@ export const repository = {
     taskUpdatedAt: string | null = null,
   ): Promise<void> {
     return serialized(async () => {
-      await db();
       return invoke('set_schedule_completion', {
         id: schedule.id,
         completed,
@@ -61,11 +45,7 @@ export const repository = {
     });
   },
   async preferences(): Promise<{ accent: Accent; layout: DashboardLayout }> {
-    const rows = await (
-      await db()
-    ).select<{ key: string; value: string }[]>(
-      "SELECT key,value FROM settings WHERE key IN ('accent','dashboard-layout')",
-    );
+    const rows = await workspaceRead<{ key: string; value: string }[]>('preferences');
     const values = Object.fromEntries(rows.map((row) => [row.key, row.value]));
     const accent = accentSchema.safeParse(values.accent);
     return {
@@ -76,23 +56,13 @@ export const repository = {
   setAccent(value: Accent): Promise<void> {
     const parsed = accentSchema.parse(value);
     return serialized(async () => {
-      await (
-        await db()
-      ).execute(
-        "INSERT INTO settings(key,value) VALUES ('accent',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [parsed],
-      );
+      await workspaceWrite('accent', [parsed]);
     });
   },
   setDashboardLayout(value: DashboardLayout): Promise<void> {
     const parsed = layoutSchema.parse(value);
     return serialized(async () => {
-      await (
-        await db()
-      ).execute(
-        "INSERT INTO settings(key,value) VALUES ('dashboard-layout',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [JSON.stringify(parsed)],
-      );
+      await workspaceWrite('dashboard_layout', [JSON.stringify(parsed)]);
     });
   },
   saveTaskSchedules(
@@ -101,7 +71,6 @@ export const repository = {
     expected: Pick<Schedule, 'id' | 'updated_at'>[],
   ): Promise<number> {
     return serialized(async () => {
-      await db();
       const parsed = plans.map((plan) => schemas.schedules.parse(plan));
       const data = await this.load();
       data.schedules = data.schedules.filter((plan) => plan.task_id !== taskId);
@@ -114,11 +83,8 @@ export const repository = {
     });
   },
   async load(): Promise<Data> {
-    const conn = await db();
     const names = Object.keys(emptyData) as Table[];
-    const rows = await Promise.all(
-      names.map((name) => conn.select(`SELECT * FROM ${name} ORDER BY created_at, id`)),
-    );
+    const rows = await Promise.all(names.map((name) => workspaceRead(name)));
     return Object.fromEntries(names.map((name, i) => [name, rows[i]])) as Data;
   },
   save<K extends Table>(table: K, record: Tables[K]): Promise<void> {
@@ -130,20 +96,16 @@ export const repository = {
           table,
           parsed as Tables['tasks'] | Tables['schedules'],
         );
-      const statement = buildUpsert(table, parsed as Tables[K]);
-      const result = await (await db()).execute(statement.sql, statement.values);
-      if (result.rowsAffected === 0)
-        throw new RecordConflict('已有相同任务或同时间安排，请编辑已有记录。');
+      await invoke('workspace_save', { table, record: parsed });
     });
   },
   remove(table: Table, id: string): Promise<void> {
     return serialized(async () => {
-      await (await db()).execute(`DELETE FROM ${table} WHERE id=?`, [id]);
+      await invoke('workspace_delete', { table, id });
     });
   },
   batchTasks(ids: string[], action: TaskBatchAction): Promise<number> {
     return serialized(async () => {
-      await db();
       if (action === 'restore') {
         const data = await this.load();
         for (const id of ids) {
@@ -158,38 +120,24 @@ export const repository = {
     });
   },
   async theme(): Promise<ThemePreference> {
-    const rows = await (
-      await db()
-    ).select<{ value: string }[]>("SELECT value FROM settings WHERE key='theme'");
+    const rows = await workspaceRead<{ value: string }[]>('theme');
     const value = rows[0]?.value;
     return value === 'light' || value === 'dark' ? value : 'system';
   },
   async fontScale(): Promise<string> {
-    const rows = await (
-      await db()
-    ).select<{ value: string }[]>("SELECT value FROM settings WHERE key='font-scale'");
+    const rows = await workspaceRead<{ value: string }[]>('font_scale');
     return ['compact', 'standard', 'large'].includes(rows[0]?.value) ? rows[0].value : 'standard';
   },
   setFontScale(value: string): Promise<void> {
     if (!['compact', 'standard', 'large'].includes(value))
       return Promise.reject(new Error('无效的字体大小'));
     return serialized(async () => {
-      await (
-        await db()
-      ).execute(
-        "INSERT INTO settings(key,value) VALUES ('font-scale',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [value],
-      );
+      await workspaceWrite('font_scale', [value]);
     });
   },
   setTheme(value: ThemePreference): Promise<void> {
     return serialized(async () => {
-      await (
-        await db()
-      ).execute(
-        "INSERT INTO settings(key,value) VALUES ('theme',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        [value],
-      );
+      await workspaceWrite('theme', [value]);
     });
   },
   async snapshot(): Promise<Snapshot> {
@@ -203,9 +151,14 @@ export const repository = {
   },
   restore(snapshot: Snapshot): Promise<string> {
     return serialized(async () => {
-      await db();
       return invoke<string>('restore_snapshot', { snapshot: snapshotSchema.parse(snapshot) });
     });
+  },
+  readBackup(path: string): Promise<string> {
+    return invoke<string>('workspace_read_backup', { path });
+  },
+  writeBackup(path: string): Promise<void> {
+    return invoke<void>('workspace_write_backup', { path });
   },
   directory(): Promise<string> {
     return invoke<string>('data_directory');

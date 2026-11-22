@@ -9,8 +9,8 @@ import { ViewSwitch } from './components/PageTransition';
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
-import { Welcome, localModePreference } from './components/Welcome';
-import { AccountAvatar, localProfileName } from './components/AccountAvatar';
+import { AccountAvatar } from './components/AccountAvatar';
+import type { AccountProfile } from './data/session';
 import workbenchLogo from '../src-tauri/icons/source.svg';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
 import { ScheduleReview } from './components/ScheduleReview';
@@ -57,21 +57,21 @@ const pages = [
   { id: 'assistant', label: '工作台助手', icon: Sparkles },
   { id: 'settings', label: '设置', icon: SettingsIcon },
 ];
-export default function App({ startAtWelcome = false }: { startAtWelcome?: boolean }) {
+export default function App({
+  profile,
+  onProfileChange,
+  onLogout,
+}: {
+  profile: AccountProfile;
+  onProfileChange: (profile: AccountProfile) => void;
+  onLogout: () => Promise<void>;
+}) {
   const { data, loading, error, toast, reload, report } = useStore();
-  const [welcome, setWelcome] = useState(() => {
-    if (!startAtWelcome) return false;
-    try {
-      return localStorage.getItem(localModePreference) !== '1';
-    } catch {
-      return true;
-    }
-  });
   const [page, setPage] = useState('dashboard'),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
   const [compact, setCompact] = useState(() => window.innerWidth <= 760);
-  const assistant = useAssistantController(!welcome && page === 'assistant');
+  const assistant = useAssistantController(page === 'assistant');
   const [assistantCache] = useState(createAssistantViewCache);
   const sidebar = useRef<HTMLElement>(null),
     sidebarToggle = useRef<HTMLButtonElement>(null);
@@ -108,7 +108,6 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (
-        !welcome &&
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === 'j' &&
         !event.repeat &&
@@ -121,7 +120,7 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [page, compact, welcome]);
+  }, [page, compact]);
   const reduced = useMotionPreference();
   useEffect(() => {
     if (reduced) document.getAnimations().forEach((animation) => animation.finish());
@@ -146,7 +145,6 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
     window.addEventListener('focus', update);
     const shortcut = (e: KeyboardEvent) => {
       if (
-        !welcome &&
         (e.ctrlKey || e.metaKey) &&
         e.key.toLowerCase() === 'n' &&
         !document.querySelector('dialog[open]')
@@ -161,25 +159,15 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
       window.removeEventListener('focus', update);
       window.removeEventListener('keydown', shortcut);
     };
-  }, [welcome]);
-  const continueLocally = () => {
-    try {
-      localStorage.setItem(localModePreference, '1');
-    } catch {
-      // The current window can still enter local mode when storage is unavailable.
-    }
-    setWelcome(false);
-    requestAnimationFrame(() => sidebarToggle.current?.focus({ preventScroll: true }));
-  };
+  }, []);
   const active = activeData(data);
   const unfinished = active.tasks.filter((t) => t.status !== 'done').length;
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
       <div className="desktop-shell">
-        <Titlebar welcome={welcome} />
+        <Titlebar report={report} />
         <div
           className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''} ${compact ? 'compact-shell' : ''}`}
-          inert={welcome}
         >
           <AnimatePresence>
             {compact && !collapsed && (
@@ -299,9 +287,9 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
               title="个人资料"
               onClick={() => navigate('profile')}
             >
-              <AccountAvatar />
+              <AccountAvatar avatar={profile.avatar} />
               <span className="sidebar-account-name" aria-hidden={collapsed}>
-                {localProfileName}
+                {profile.username}
               </span>
             </button>
           </aside>
@@ -451,8 +439,9 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
                         )}
                         {page === 'profile' && (
                           <Profile
-                            onAppearance={() => navigate('settings')}
-                            onWelcome={() => setWelcome(true)}
+                            profile={profile}
+                            onProfileChange={onProfileChange}
+                            onLogout={onLogout}
                           />
                         )}
                         {!['assistant', 'dashboard', 'calendar', 'schedule', 'profile'].includes(
@@ -499,21 +488,17 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
             </AnimatePresence>
           </div>
         </div>
-        <AssistantViewCache
-          cache={assistantCache}
-          active={!welcome && !loading && page === 'assistant'}
-        >
+        <AssistantViewCache cache={assistantCache} active={!loading && page === 'assistant'}>
           <Assistant controller={assistant} />
         </AssistantViewCache>
         <AssistantArtwork
           controller={assistant}
-          active={!welcome && !loading && page === 'assistant' && !(compact && !collapsed)}
+          active={!loading && page === 'assistant' && !(compact && !collapsed)}
         />
         <ScheduleCompletion />
         <ScheduleReview
           transitionKey={transitionKey}
           blocked={
-            welcome ||
             !!editor ||
             !!assistant.previewAttachment ||
             assistant.voice.busy ||
@@ -521,9 +506,6 @@ export default function App({ startAtWelcome = false }: { startAtWelcome?: boole
             assistant.picking
           }
         />
-        <AnimatePresence initial={false}>
-          {welcome && <Welcome onContinue={continueLocally} />}
-        </AnimatePresence>
       </div>
     </MotionConfig>
   );

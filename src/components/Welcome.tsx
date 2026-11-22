@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Eye, EyeOff, Moon, Sun, UserRound } from 'lucide-react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { useStore } from '../state';
+import { errorMessage } from '../state';
+import { accountApi, type AccountBootstrap, type Login } from '../data/session';
+import { useColorScheme } from '../presentation/themeTransition';
+import type { ThemePreference } from '../domain/preferences';
+import { RecoveryCodes } from './RecoveryCodes';
 import { appleEase, useMotionPreference } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
 import mark from '../assets/welcome-mark.svg?inline';
 import darkMark from '../assets/welcome-mark-dark.svg?inline';
 import '../welcome.css';
 
-export const localModePreference = 'local-workbench:continue-locally';
-
-type Mode = 'intro' | 'login' | 'register';
+type Mode = 'intro' | 'login' | 'register' | 'recover';
 
 function WelcomeText({
   text,
@@ -76,11 +78,15 @@ function WelcomeRow({
 
 function PasswordField({
   label,
+  name = 'password',
+  autocomplete = 'new-password',
   enabled,
   visible = false,
   onToggle,
 }: {
   label: string;
+  name?: string;
+  autocomplete?: string;
   enabled: boolean;
   visible?: boolean;
   onToggle?: () => void;
@@ -88,10 +94,12 @@ function PasswordField({
   return (
     <div className="welcome-field welcome-password">
       <input
+        name={name}
         type={visible ? 'text' : 'password'}
         placeholder={label}
         aria-label={label}
-        autoComplete="new-password"
+        autoComplete={autocomplete}
+        maxLength={256}
         disabled={!enabled}
         required
       />
@@ -109,29 +117,82 @@ function PasswordField({
   );
 }
 
-export function Welcome({ onContinue }: { onContinue: () => void }) {
+export function Welcome({
+  bootstrap,
+  startupError,
+  retry,
+  onLogin,
+  titlebar,
+}: {
+  bootstrap?: AccountBootstrap;
+  startupError: string;
+  retry: () => void;
+  onLogin: (login: Login) => void;
+  titlebar: ReactNode;
+}) {
   const reduced = useMotionPreference();
   const present = useIsPresent();
-  const { colorScheme, setTheme, themeReady, themeSaving } = useStore();
-  const [themeError, setThemeError] = useState(false);
+  const [theme, setTheme] = useState<ThemePreference>('system');
+  const [darkSystem, setDarkSystem] = useState(
+    () => matchMedia('(prefers-color-scheme: dark)').matches,
+  );
+  const colorScheme = useColorScheme(
+    theme === 'system' ? (darkSystem ? 'dark' : 'light') : theme,
+    true,
+  );
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => setDarkSystem(media.matches);
+    media.addEventListener('change', sync);
+    return () => media.removeEventListener('change', sync);
+  }, []);
   const [mode, setMode] = useState<Mode>('intro');
-  const [notice, setNotice] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState<{
+    codes: string[];
+    login?: Login;
+    backup?: string | null;
+  }>();
   const [passwordVisible, setPasswordVisible] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const expanded = mode !== 'intro';
   const registering = mode === 'register';
-  const title = registering ? '创建账户' : '欢迎回来';
-  const subtitle = registering ? '注册以使用个人工作台' : '登录以继续使用工作台';
-  const primaryLabel = registering ? '注册账户' : expanded ? '登录工作台' : '登录';
+  const recovering = mode === 'recover';
+  const setup = bootstrap?.legacy_pending === true;
+  const title = receipt
+    ? '保存恢复码'
+    : recovering
+      ? '重设密码'
+      : registering
+        ? '创建账户'
+        : '欢迎回来';
+  const subtitle = receipt
+    ? '为账户保留恢复方式'
+    : setup
+      ? '创建首个账户并迁移已有工作台'
+      : recovering
+        ? '使用预先保存的一枚恢复码'
+        : registering
+          ? '注册以使用个人工作台'
+          : '登录以继续使用工作台';
+  const primaryLabel = busy
+    ? '正在处理…'
+    : recovering
+      ? '重设密码'
+      : registering
+        ? '注册账户'
+        : expanded
+          ? '登录工作台'
+          : setup
+            ? '开始迁移'
+            : '登录';
   const alternateLabel = registering ? '登录' : '注册';
-  const status = notice
-    ? `${registering ? '注册' : '登录'}暂未开放，可继续使用本地模式。`
-    : '账户功能暂未开放';
   const dark = colorScheme === 'dark';
   const nextThemeLabel = dark ? '浅色模式' : '深色模式';
   useEffect(() => {
-    if (themeReady) heading.current?.focus({ preventScroll: true });
+    heading.current?.focus({ preventScroll: true });
     if (mode !== 'intro') return;
     const clear = () => {
       form.current?.reset();
@@ -143,161 +204,255 @@ export function Welcome({ onContinue }: { onContinue: () => void }) {
     }
     const timer = window.setTimeout(clear, 220);
     return () => window.clearTimeout(timer);
-  }, [mode, reduced, themeReady]);
-  const toggleTheme = async () => {
-    if (!themeReady || themeSaving) return;
-    setThemeError(false);
-    try {
-      await setTheme(dark ? 'light' : 'dark');
-    } catch {
-      setThemeError(true);
-    }
-  };
+  }, [mode, reduced]);
   const changeMode = (next: Mode) => {
-    if (next === mode) return;
+    if (next === mode || busy || receipt) return;
     if (next !== 'intro') {
       form.current?.reset();
       setPasswordVisible(false);
     }
-    setNotice(false);
+    setError('');
     setMode(next);
   };
+  async function submit(element: HTMLFormElement) {
+    if (!bootstrap || busy) return;
+    if (!expanded) {
+      changeMode(setup ? 'register' : 'login');
+      return;
+    }
+    const fields = new FormData(element);
+    const name = String(fields.get('username') ?? '');
+    const password = String(fields.get('password') ?? '');
+    if ((registering || recovering) && password !== fields.get('confirm')) {
+      setError('两次输入的密码不一致');
+      return;
+    }
+    setError('');
+    setBusy(true);
+    try {
+      if (registering) {
+        const result = await accountApi.register(name, password);
+        element.reset();
+        setReceipt({
+          codes: result.recovery_codes,
+          login: result.login,
+          backup: result.migration_backup,
+        });
+      } else if (recovering) {
+        const codes = await accountApi.recover(name, String(fields.get('code') ?? ''), password);
+        element.reset();
+        setReceipt({ codes });
+      } else {
+        const login = await accountApi.login(name, password, fields.has('remember'));
+        element.reset();
+        onLogin(login);
+      }
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <motion.div
-      className="workbench-welcome"
-      data-theme-ready={themeReady}
+      className="desktop-shell auth-entry"
       inert={!present}
       initial={reduced ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: reduced ? 0 : 0.34, ease: appleEase }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && expanded) {
+        if (event.key === 'Escape' && expanded && !receipt) {
           event.preventDefault();
           changeMode('intro');
         }
       }}
     >
-      <WelcomeFibers animated={!reduced} live={present && themeReady} colorScheme={colorScheme} />
-      <div className="welcome-scroll">
-        <main className="welcome-layout">
-          <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
-            <img
-              className="welcome-mark"
-              src={dark ? darkMark : mark}
-              alt="Local Workbench"
-              width={100}
-              height={100}
-              draggable={false}
-            />
-            <div className="welcome-copy">
-              <h1 id="welcome-title" ref={heading} tabIndex={-1} aria-label={title}>
-                <WelcomeText text={title} reduced={reduced} />
-              </h1>
-              <p>
-                <span className="sr-only">{subtitle}</span>
-                <WelcomeText
-                  text={subtitle}
-                  measure="登录以继续使用工作台"
-                  delay={0.07}
-                  reduced={reduced}
-                />
-              </p>
-            </div>
-            <form
-              className="welcome-form"
-              ref={form}
-              autoComplete="off"
-              noValidate={!expanded}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!expanded) changeMode('login');
-                else setNotice(true);
-              }}
-            >
-              <div className="welcome-fields">
-                <WelcomeRow open={expanded}>
-                  <input
-                    className="welcome-field"
-                    placeholder="账户名称"
-                    aria-label="账户名称"
-                    disabled={!expanded}
-                    required
+      {titlebar}
+      <div className="workbench-welcome">
+        <WelcomeFibers animated={!reduced} live={present} colorScheme={colorScheme} />
+        <div className="welcome-scroll">
+          <main className="welcome-layout">
+            <section className="welcome-content" data-mode={mode} aria-labelledby="welcome-title">
+              <img
+                className="welcome-mark"
+                src={dark ? darkMark : mark}
+                alt="Local Workbench"
+                width={100}
+                height={100}
+                draggable={false}
+              />
+              <div className="welcome-copy">
+                <h1 id="welcome-title" ref={heading} tabIndex={-1} aria-label={title}>
+                  <WelcomeText text={title} reduced={reduced} />
+                </h1>
+                <p>
+                  <span className="sr-only">{subtitle}</span>
+                  <WelcomeText
+                    text={subtitle}
+                    measure="登录以继续使用工作台"
+                    delay={0.07}
+                    reduced={reduced}
                   />
-                </WelcomeRow>
-                <WelcomeRow open={expanded} index={1}>
-                  <PasswordField
-                    label="密码"
-                    enabled={expanded}
-                    visible={passwordVisible}
-                    onToggle={() => setPasswordVisible((value) => !value)}
-                  />
-                </WelcomeRow>
-                <WelcomeRow open={registering} index={2}>
-                  <PasswordField label="确认密码" enabled={registering} />
-                </WelcomeRow>
+                </p>
               </div>
-              <button type="submit" className="welcome-submit" aria-label={primaryLabel}>
-                <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
-              </button>
-              <button
-                type="button"
-                className="welcome-switch welcome-text-button"
-                aria-label={alternateLabel}
-                onClick={() => changeMode(registering ? 'login' : 'register')}
-              >
-                <WelcomeText text={alternateLabel} reduced={reduced} />
-              </button>
-              <WelcomeRow open={expanded}>
-                <div className="welcome-helper">
-                  <button
-                    type="button"
-                    className="welcome-text-button"
-                    onClick={() => changeMode('intro')}
-                  >
-                    返回
-                  </button>
-                  <p>
-                    <span className="sr-only" role="status">
-                      {status}
-                    </span>
-                    <WelcomeText
-                      text={status}
-                      measure="登录暂未开放，可继续使用本地模式。"
-                      reduced={reduced}
-                    />
-                  </p>
+              {receipt ? (
+                <div className="welcome-form">
+                  {receipt.backup && (
+                    <p className="welcome-account-hint" title={receipt.backup}>
+                      已有工作台已迁移，旧库和迁移备份已保留。
+                    </p>
+                  )}
+                  <RecoveryCodes
+                    codes={receipt.codes}
+                    done={() => {
+                      setReceipt(undefined);
+                      if (receipt.login) onLogin(receipt.login);
+                      else setMode('login');
+                    }}
+                  />
                 </div>
-              </WelcomeRow>
-            </form>
-          </section>
-        </main>
-      </div>
-      <footer className="welcome-footer">
-        <button
-          type="button"
-          className="welcome-text-button"
-          aria-disabled={themeSaving}
-          onClick={() => {
-            if (!themeSaving) onContinue();
-          }}
-        >
-          继续使用本地模式
-        </button>
-        <div className="welcome-theme-control">
-          {themeError && <p role="status">外观未能保存，请重试。</p>}
-          <button
-            type="button"
-            className="welcome-text-button welcome-theme-toggle"
-            aria-label={`切换到${nextThemeLabel}`}
-            aria-disabled={!themeReady || themeSaving}
-            onClick={toggleTheme}
-          >
-            {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-            {nextThemeLabel}
-          </button>
+              ) : startupError && !bootstrap ? (
+                <div className="welcome-form">
+                  <p role="alert" className="welcome-account-error">
+                    {startupError}
+                  </p>
+                  <button type="button" onClick={retry}>
+                    重试
+                  </button>
+                </div>
+              ) : (
+                <form
+                  className="welcome-form"
+                  ref={form}
+                  autoComplete="off"
+                  noValidate={!expanded}
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void submit(event.currentTarget);
+                  }}
+                >
+                  <div className="welcome-fields">
+                    <WelcomeRow open={expanded}>
+                      <input
+                        className="welcome-field"
+                        name="username"
+                        autoComplete="username"
+                        defaultValue={setup ? (bootstrap?.setup_username ?? '') : ''}
+                        readOnly={setup && !!bootstrap?.setup_username}
+                        maxLength={32}
+                        placeholder="账户名称"
+                        aria-label="账户名称"
+                        disabled={!expanded}
+                        required
+                      />
+                    </WelcomeRow>
+                    <WelcomeRow open={expanded} index={1}>
+                      <PasswordField
+                        label={recovering ? '新密码' : '密码'}
+                        autocomplete={mode === 'login' ? 'current-password' : 'new-password'}
+                        enabled={expanded}
+                        visible={passwordVisible}
+                        onToggle={() => setPasswordVisible((value) => !value)}
+                      />
+                    </WelcomeRow>
+                    <WelcomeRow open={registering || recovering} index={2}>
+                      <PasswordField
+                        name="confirm"
+                        label="确认密码"
+                        enabled={registering || recovering}
+                      />
+                    </WelcomeRow>
+                    <WelcomeRow open={recovering} index={3}>
+                      <input
+                        className="welcome-field"
+                        name="code"
+                        placeholder="恢复码"
+                        aria-label="恢复码"
+                        autoComplete="off"
+                        maxLength={64}
+                        disabled={!recovering}
+                        required
+                      />
+                    </WelcomeRow>
+                  </div>
+                  <WelcomeRow open={mode === 'login'}>
+                    <label className="welcome-remember">
+                      <input name="remember" type="checkbox" disabled={mode !== 'login'} />{' '}
+                      记住登录状态（30 天）
+                    </label>
+                  </WelcomeRow>
+                  {error && (
+                    <p role="alert" className="welcome-account-error">
+                      {error}
+                    </p>
+                  )}
+                  {setup && !expanded && (
+                    <p className="welcome-account-hint">创建账户时将自动备份并验证旧库。</p>
+                  )}
+                  <button
+                    type="submit"
+                    className="welcome-submit"
+                    aria-label={primaryLabel}
+                    disabled={busy || !bootstrap}
+                  >
+                    <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
+                  </button>
+                  {!setup && !recovering && (
+                    <button
+                      type="button"
+                      className="welcome-switch welcome-text-button"
+                      aria-label={alternateLabel}
+                      disabled={busy || !bootstrap}
+                      onClick={() => changeMode(registering ? 'login' : 'register')}
+                    >
+                      <WelcomeText text={alternateLabel} reduced={reduced} />
+                    </button>
+                  )}
+                  <WelcomeRow open={expanded}>
+                    <div className="welcome-helper">
+                      <button
+                        type="button"
+                        className="welcome-text-button"
+                        disabled={busy}
+                        onClick={() => changeMode(recovering ? 'login' : 'intro')}
+                      >
+                        返回
+                      </button>
+                      {mode === 'login' && (
+                        <button
+                          type="button"
+                          className="welcome-text-button"
+                          disabled={busy}
+                          onClick={() => changeMode('recover')}
+                        >
+                          忘记密码
+                        </button>
+                      )}
+                      {(registering || recovering) && (
+                        <p className="welcome-account-hint">密码至少 10 个字符</p>
+                      )}
+                    </div>
+                  </WelcomeRow>
+                </form>
+              )}
+            </section>
+          </main>
         </div>
-      </footer>
+        <footer className="welcome-footer">
+          <div className="welcome-theme-control">
+            <button
+              type="button"
+              className="welcome-text-button welcome-theme-toggle"
+              aria-label={`切换到${nextThemeLabel}`}
+              onClick={() => setTheme(dark ? 'light' : 'dark')}
+            >
+              {dark ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
+              {nextThemeLabel}
+            </button>
+          </div>
+        </footer>
+      </div>
     </motion.div>
   );
 }

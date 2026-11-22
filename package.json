@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:desktop": "node scripts/ui-round3.mjs && node scripts/ui-round2-edge.mjs",
     "test:release": "node scripts/release-smoke.mjs",
+    "test:accounts": "node scripts/native-account-smoke.mjs",
     "test:ui": "node scripts/ui-round3.mjs",
     "test:ui:edge": "node scripts/ui-round2-edge.mjs",
     "test:motion": "node scripts/motion-smoke.mjs",
@@ -20,8 +21,6 @@
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",
     "@tauri-apps/plugin-dialog": "^2.4.0",
-    "@tauri-apps/plugin-fs": "^2.4.0",
-    "@tauri-apps/plugin-sql": "^2.3.0",
     "lucide-react": "^0.468.0",
     "motion": "^12.23.0",
     "react": "^19.2.0",

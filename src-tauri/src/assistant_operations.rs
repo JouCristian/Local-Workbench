@@ -2,12 +2,8 @@
 //! Models can prepare/revise previews, never invoke apply or arbitrary SQL.
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use serde_json::{json, Value};
-use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
-use std::{
-    collections::{HashMap, HashSet},
-    str::FromStr,
-};
-use tauri::Manager;
+use sqlx::{Connection, Row, SqliteConnection};
+use std::collections::{HashMap, HashSet};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub fn stamp() -> String {
@@ -22,22 +18,6 @@ pub fn columns(table: &str) -> Result<&'static [&'static str]> {
         .find(|(t, _)| *t == table)
         .map(|(_, c)| *c)
         .ok_or("不支持的业务类型".into())
-}
-pub async fn connect(app: &tauri::AppHandle) -> Result<SqliteConnection> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join("workbench.db");
-    SqliteConnection::connect_with(
-        &SqliteConnectOptions::from_str("sqlite:")
-            .map_err(|e| e.to_string())?
-            .filename(path)
-            .foreign_keys(true)
-            .busy_timeout(std::time::Duration::from_secs(10)),
-    )
-    .await
-    .map_err(|e| e.to_string())
 }
 pub async fn load(conn: &mut SqliteConnection) -> Result<Value> {
     let mut data = json!({});
@@ -113,6 +93,14 @@ pub fn active(data: &Value, table: &str, row: &Value) -> bool {
         .is_some_and(|p| !p["archived_at"].is_null())
 }
 fn validate(table: &str, row: &Value, data: &Value) -> Result<()> {
+    validate_record(table, row, data, false)
+}
+
+pub fn validate_workspace(table: &str, row: &Value, data: &Value) -> Result<()> {
+    validate_record(table, row, data, true)
+}
+
+fn validate_record(table: &str, row: &Value, data: &Value, manual: bool) -> Result<()> {
     let fields = columns(table)?;
     for f in fields {
         let optional = matches!(
@@ -206,7 +194,15 @@ fn validate(table: &str, row: &Value, data: &Value) -> Result<()> {
                 );
             }
         }
-        if active(data, table, row)
+        let same_identity = manual
+            && find(data, table, text(row, "id")).is_some_and(|old| {
+                active(data, table, old)
+                    && old["project_id"] == row["project_id"]
+                    && old["stage_id"] == row["stage_id"]
+                    && norm(text(old, "title")) == norm(text(row, "title"))
+            });
+        if !same_identity
+            && active(data, table, row)
             && rows(data, "tasks").iter().any(|r| {
                 r["id"] != row["id"]
                     && active(data, "tasks", r)
@@ -238,17 +234,21 @@ fn validate(table: &str, row: &Value, data: &Value) -> Result<()> {
         {
             return Err("字段 end_time：结束必须晚于开始；核对用户原意，不得自行改变时间或丢弃用户明确的结束时间".into());
         }
-        if !active(data, table, row) {
+        if !manual && !active(data, table, row) {
             return Err("请先恢复日程所属的任务和项目".into());
         }
-        if rows(data, table).iter().any(|r| {
-            r["id"] != row["id"]
-                && r["task_id"] == row["task_id"]
+        let same_plan = |r: &Value| {
+            r["task_id"] == row["task_id"]
                 && r["date"] == row["date"]
                 && r["period"] == row["period"]
                 && r["start_time"] == row["start_time"]
                 && (!row["task_id"].is_null() || norm(text(r, "title")) == norm(text(row, "title")))
-        }) {
+        };
+        if !(manual && find(data, table, text(row, "id")).is_some_and(same_plan))
+            && rows(data, table)
+                .iter()
+                .any(|r| r["id"] != row["id"] && same_plan(r))
+        {
             return Err("该任务在同一天同一时段已有安排".into());
         }
     }
@@ -256,12 +256,14 @@ fn validate(table: &str, row: &Value, data: &Value) -> Result<()> {
         if !["event", "rest"].contains(&text(row, "kind")) {
             return Err("字段 kind：事件类型只接受event/rest".into());
         }
-        if rows(data, table).iter().any(|r| {
-            r["id"] != row["id"]
-                && r["date"] == row["date"]
-                && r["kind"] == row["kind"]
-                && norm(text(r, "title")) == norm(text(row, "title"))
-        }) {
+        if !manual
+            && rows(data, table).iter().any(|r| {
+                r["id"] != row["id"]
+                    && r["date"] == row["date"]
+                    && r["kind"] == row["kind"]
+                    && norm(text(r, "title")) == norm(text(row, "title"))
+            })
+        {
             return Err("该日期已有同名事件".into());
         }
     }
@@ -965,28 +967,34 @@ pub async fn apply(
 #[tauri::command]
 pub async fn assistant_operations(
     app: tauri::AppHandle,
+    session: String,
     conversation_id: String,
 ) -> Result<Vec<Value>> {
-    list(&mut connect(&app).await?, &conversation_id).await
+    let account = crate::accounts::lease(&app, &session).await?;
+    list(&mut account.connect().await?, &conversation_id).await
 }
 #[tauri::command]
 pub async fn assistant_presentations(
     app: tauri::AppHandle,
+    session: String,
     conversation_id: String,
 ) -> Result<Vec<Value>> {
-    presentations(&mut connect(&app).await?, &conversation_id).await
+    let account = crate::accounts::lease(&app, &session).await?;
+    presentations(&mut account.connect().await?, &conversation_id).await
 }
 #[tauri::command]
 pub async fn assistant_operation_edit(
     app: tauri::AppHandle,
+    session: String,
     conversation_id: String,
     id: String,
     revision: i64,
     actions: Vec<Value>,
     title: String,
 ) -> Result<Value> {
+    let account = crate::accounts::lease(&app, &session).await?;
     prepare(
-        &mut connect(&app).await?,
+        &mut account.connect().await?,
         &conversation_id,
         "",
         &title,
@@ -998,13 +1006,15 @@ pub async fn assistant_operation_edit(
 #[tauri::command]
 pub async fn assistant_operation_transition(
     app: tauri::AppHandle,
+    session: String,
     conversation_id: String,
     id: String,
     revision: i64,
     state: String,
 ) -> Result<Value> {
+    let account = crate::accounts::lease(&app, &session).await?;
     transition(
-        &mut connect(&app).await?,
+        &mut account.connect().await?,
         &conversation_id,
         &id,
         revision,
@@ -1015,23 +1025,41 @@ pub async fn assistant_operation_transition(
 #[tauri::command]
 pub async fn assistant_operation_apply(
     app: tauri::AppHandle,
+    session: String,
     conversation_id: String,
     id: String,
     revision: i64,
 ) -> Result<Value> {
-    apply(&mut connect(&app).await?, &conversation_id, &id, revision).await
+    let account = crate::accounts::lease(&app, &session).await?;
+    apply(
+        &mut account.connect().await?,
+        &conversation_id,
+        &id,
+        revision,
+    )
+    .await
 }
 #[tauri::command]
-pub async fn assistant_trace(app: tauri::AppHandle, conversation_id: String) -> Result<Vec<Value>> {
-    traces(&mut connect(&app).await?, &conversation_id).await
+pub async fn assistant_trace(
+    app: tauri::AppHandle,
+    session: String,
+    conversation_id: String,
+) -> Result<Vec<Value>> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    traces(&mut account.connect().await?, &conversation_id).await
 }
 async fn traces(conn: &mut SqliteConnection, conversation_id: &str) -> Result<Vec<Value>> {
     let rows=sqlx::query("SELECT s.*,r.message_id,r.state AS run_state FROM assistant_steps s JOIN assistant_runs r ON r.id=s.run_id WHERE r.conversation_id=? ORDER BY r.started_at,s.sequence").bind(conversation_id).fetch_all(conn).await.map_err(|e|e.to_string())?;
     rows.iter().map(|r|Ok(json!({"id":r.get::<String,_>("id"),"run_id":r.get::<String,_>("run_id"),"message_id":r.get::<String,_>("message_id"),"tool":r.get::<String,_>("tool"),"label":r.get::<String,_>("label"),"state":if r.get::<String,_>("state")=="running"{"interrupted"}else{r.get::<&str,_>("state")},"result":serde_json::from_str::<Value>(&r.get::<String,_>("result")).map_err(|_|"执行记录无效")?}))).collect()
 }
 #[tauri::command]
-pub async fn assistant_activity(app: tauri::AppHandle, conversation_id: String) -> Result<Value> {
-    let mut conn = connect(&app).await?;
+pub async fn assistant_activity(
+    app: tauri::AppHandle,
+    session: String,
+    conversation_id: String,
+) -> Result<Value> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
     let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
     let result = json!({"ops":list(&mut tx,&conversation_id).await?,"views":presentations(&mut tx,&conversation_id).await?,"trace":traces(&mut tx,&conversation_id).await?});
     tx.commit().await.map_err(|e| e.to_string())?;

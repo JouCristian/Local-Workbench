@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use serde_json::json;
 use serde_json::Value;
-use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
-use std::{collections::HashMap, io::Read, str::FromStr, sync::Mutex, time::Duration};
-use tauri::{ipc::Channel, Manager, State};
+use sqlx::{Connection, Row, SqliteConnection};
+use std::{collections::HashMap, io::Read, sync::Mutex, time::Duration};
+use tauri::{ipc::Channel, State};
 use tokio::sync::watch;
 use unicode_normalization::UnicodeNormalization;
 #[cfg(test)]
@@ -27,31 +27,50 @@ mod tests;
 
 #[derive(Default)]
 pub struct Requests(Mutex<HashMap<String, watch::Sender<bool>>>);
-fn credential() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("org.localworkbench.desktop", "deepseek-api-key")
+fn credential(uid: Option<&str>) -> Result<keyring::Entry, String> {
+    let name = uid
+        .map(|uid| format!("deepseek-api-key:{uid}"))
+        .unwrap_or_else(|| "deepseek-api-key".into());
+    keyring::Entry::new("org.localworkbench.desktop", &name)
         .map_err(|_| "无法访问 Windows 凭据管理器".to_string())
 }
+pub fn copy_legacy_key(uid: &str) -> Result<(), String> {
+    match credential(None)?.get_password() {
+        Ok(key) => credential(Some(uid))?
+            .set_password(&zeroize::Zeroizing::new(key))
+            .map_err(|_| "无法迁移已有的 DeepSeek 凭据，旧凭据仍保留".into()),
+        Err(keyring::Error::NoEntry) => Ok(()),
+        Err(_) => Err("无法读取已有的 DeepSeek 凭据，迁移已暂停".into()),
+    }
+}
 #[tauri::command]
-pub fn assistant_key_status() -> Result<bool, String> {
-    match credential()?.get_password() {
+pub async fn assistant_key_status(app: tauri::AppHandle, session: String) -> Result<bool, String> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    match credential(Some(&account.uid))?.get_password() {
         Ok(key) => Ok(!key.is_empty()),
         Err(keyring::Error::NoEntry) => Ok(false),
         Err(_) => Err("无法读取 Windows 凭据，请检查系统凭据管理器".into()),
     }
 }
 #[tauri::command]
-pub fn assistant_save_key(key: String) -> Result<(), String> {
+pub async fn assistant_save_key(
+    app: tauri::AppHandle,
+    session: String,
+    key: String,
+) -> Result<(), String> {
+    let account = crate::accounts::lease(&app, &session).await?;
     let key = key.trim();
     if key.len() < 12 || key.len() > 512 || key.chars().any(char::is_whitespace) {
         return Err("请输入有效的 DeepSeek API Key".into());
     }
-    credential()?
+    credential(Some(&account.uid))?
         .set_password(key)
         .map_err(|_| "API Key 保存失败".into())
 }
 #[tauri::command]
-pub fn assistant_delete_key() -> Result<(), String> {
-    match credential()?.delete_credential() {
+pub async fn assistant_delete_key(app: tauri::AppHandle, session: String) -> Result<(), String> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    match credential(Some(&account.uid))?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err("API Key 移除失败".into()),
     }
@@ -64,8 +83,12 @@ fn client() -> Result<reqwest::Client, String> {
         .build()
         .map_err(|_| "无法创建网络连接".into())
 }
+#[cfg(test)]
 fn secret() -> Result<String, String> {
-    credential()?
+    secret_for(None)
+}
+fn secret_for(uid: Option<&str>) -> Result<String, String> {
+    credential(uid)?
         .get_password()
         .map_err(|_| "请先设置 DeepSeek API Key".into())
 }
@@ -80,13 +103,21 @@ fn provider_error(status: reqwest::StatusCode) -> String {
     .into()
 }
 #[tauri::command]
-pub async fn assistant_test_connection() -> Result<(), String> {
-    let response = client()?
+pub async fn assistant_test_connection(
+    app: tauri::AppHandle,
+    session: String,
+) -> Result<(), String> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut ended = account.cancellation();
+    let request = client()?
         .get("https://api.deepseek.com/models")
-        .bearer_auth(secret()?)
-        .send()
-        .await
-        .map_err(|_| "无法连接 DeepSeek，请检查网络".to_string())?;
+        .bearer_auth(secret_for(Some(&account.uid))?)
+        .send();
+    let response = tokio::select! {
+        response = request => response,
+        _ = ended.wait_for(|ended| *ended) => return Err(crate::accounts::SESSION_EXPIRED.into()),
+    }
+    .map_err(|_| "无法连接 DeepSeek，请检查网络".to_string())?;
     if !response.status().is_success() {
         return Err(provider_error(response.status()));
     }
@@ -128,10 +159,13 @@ struct ActionEvent {
 #[tauri::command]
 pub async fn assistant_chat(
     app: tauri::AppHandle,
+    session: String,
     request: ChatRequest,
     events: Channel<StreamEvent>,
     state: State<'_, Requests>,
 ) -> Result<String, String> {
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut ended = account.cancellation();
     if !["deepseek-flash", "deepseek-v4-pro"].contains(&request.model.as_str())
         || uuid::Uuid::parse_str(&request.id).is_err()
     {
@@ -166,7 +200,7 @@ pub async fn assistant_chat(
     {
         return Err("草稿过多或内容过长，请先处理已有草稿".into());
     }
-    let key = secret()?;
+    let key = secret_for(Some(&account.uid))?;
     let http = client()?;
     let (sender, mut cancel) = watch::channel(false);
     {
@@ -177,7 +211,7 @@ pub async fn assistant_chat(
         running.insert(request.id.clone(), sender);
     }
     let work = async {
-        let mut conn = crate::assistant_operations::connect(&app).await?;
+        let mut conn = account.connect().await?;
         let conversation = request.context["conversation_id"]
             .as_str()
             .ok_or("对话标识缺失")?;
@@ -190,11 +224,11 @@ pub async fn assistant_chat(
             .bind(&request.id).bind(conversation).bind(message).bind(crate::assistant_operations::stamp()).execute(&mut conn).await.map_err(|e|e.to_string())?;
         runtime::run(&http, &key, &request, &events, &mut conn).await
     };
-    let result = tokio::select! { result = tokio::time::timeout(Duration::from_secs(300),work) => result.unwrap_or_else(|_|Err("本轮处理超时，已准备的预览仍保留，请继续或重试".into())), _ = cancel.changed() => Err("已停止生成，已准备的操作仍保留，业务记录未自动保存".into()) };
-    if let Ok(mut conn) = crate::assistant_operations::connect(&app).await {
+    let result = tokio::select! { result = tokio::time::timeout(Duration::from_secs(300),work) => result.unwrap_or_else(|_|Err("本轮处理超时，已准备的预览仍保留，请继续或重试".into())), _ = cancel.changed() => Err("已停止生成，已准备的操作仍保留，业务记录未自动保存".into()), _ = ended.wait_for(|ended| *ended) => Err(crate::accounts::SESSION_EXPIRED.into()) };
+    if let Ok(mut conn) = account.connect().await {
         let status = if result.is_ok() {
             "complete"
-        } else if *cancel.borrow() {
+        } else if *cancel.borrow() || *ended.borrow() {
             "stopped"
         } else {
             "failed"
@@ -262,12 +296,19 @@ async fn receive_completion(
     stream::receive(response, events).await
 }
 #[tauri::command]
-pub fn assistant_cancel(id: String, state: State<'_, Requests>) {
+pub async fn assistant_cancel(
+    app: tauri::AppHandle,
+    session: String,
+    id: String,
+    state: State<'_, Requests>,
+) -> Result<(), String> {
+    let _account = crate::accounts::lease(&app, &session).await?;
     if let Ok(running) = state.0.lock() {
         if let Some(sender) = running.get(&id) {
             let _ = sender.send(true);
         }
     }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -279,8 +320,14 @@ pub struct Attachment {
     bytes: usize,
 }
 #[tauri::command]
-pub fn assistant_attachment(path: String) -> Result<Attachment, String> {
+pub async fn assistant_attachment(
+    app: tauri::AppHandle,
+    session: String,
+    path: String,
+) -> Result<Attachment, String> {
+    let account = crate::accounts::lease(&app, &session).await?;
     let path = std::path::Path::new(&path);
+    crate::accounts::outside_data(&account.root, path)?;
     let mut file = std::fs::File::open(path).map_err(|_| "无法读取所选文件")?;
     let metadata = file.metadata().map_err(|_| "无法读取文件信息")?;
     if !metadata.is_file() || metadata.len() > 5 * 1024 * 1024 {
@@ -303,7 +350,17 @@ pub fn assistant_attachment(path: String) -> Result<Attachment, String> {
 }
 
 #[tauri::command]
-pub fn assistant_attachment_bytes(name: String, data: String) -> Result<Attachment, String> {
+pub async fn assistant_attachment_bytes(
+    app: tauri::AppHandle,
+    session: String,
+    name: String,
+    data: String,
+) -> Result<Attachment, String> {
+    let _account = crate::accounts::lease(&app, &session).await?;
+    decode_attachment(name, data)
+}
+
+fn decode_attachment(name: String, data: String) -> Result<Attachment, String> {
     if data.len() > (5 * 1024 * 1024 + 2) / 3 * 4 {
         return Err("请选择 5 MB 以内的文件".into());
     }
@@ -368,7 +425,11 @@ fn attachment_from_bytes(name: String, bytes: Vec<u8>) -> Result<Attachment, Str
 
 /// Read file paths only in response to an explicit paste action. Never poll the clipboard.
 #[tauri::command]
-pub fn assistant_clipboard_files() -> Result<Vec<String>, String> {
+pub async fn assistant_clipboard_files(
+    app: tauri::AppHandle,
+    session: String,
+) -> Result<Vec<String>, String> {
+    let _account = crate::accounts::lease(&app, &session).await?;
     #[cfg(windows)]
     {
         use windows_sys::Win32::{
@@ -636,22 +697,12 @@ async fn apply_revision(
 #[tauri::command]
 pub async fn assistant_apply(
     app: tauri::AppHandle,
+    session: String,
     message_id: String,
     inserts: Vec<Insert>,
     expected_revision: Option<i64>,
 ) -> Result<usize, String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join("workbench.db");
-    let options = SqliteConnectOptions::from_str("sqlite:")
-        .map_err(|e| e.to_string())?
-        .filename(path)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
-    let mut conn = SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|e| e.to_string())?;
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
     apply_revision(&mut conn, &message_id, &inserts, expected_revision).await
 }

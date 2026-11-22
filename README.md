@@ -77,7 +77,7 @@ _截图由实际应用组件使用虚构通用数据渲染，不连接个人数�
 
 1. 打开 [Releases](https://github.com/JouCristian/Local-Workbench/releases/latest)。
 2. 下载 Windows x64 安装包，运行安装。
-3. 启动后直接创建任务；无需登录。
+3. 选择版本。已发布的 v0.1.0 是无需登录的冻结版。当前开发分支启用了本机账户，首次使用需创建账户并登录。
 4. 如需 AI，在「工作台助手 → API 与隐私设置」中填入自己的 DeepSeek API Key。
 
 **系统要求**：Windows 10/11 x64。安装包携带 WebView2 离线安装器，已有 Runtime 时按安装器提示处理。发行包未做代码签名，Windows 可能显示未知发布者提示；请核对仓库来源和 Release 中的 SHA-256 校验文件。
@@ -98,16 +98,25 @@ _截图由实际应用组件使用虚构通用数据渲染，不连接个人数�
 ```text
 %APPDATA%\org.localworkbench.desktop\workbench.db
 %APPDATA%\org.localworkbench.desktop\backups\
+%APPDATA%\org.localworkbench.desktop\accounts.db
+%APPDATA%\org.localworkbench.desktop\workspaces\<账户 UID>\workbench.db
+%APPDATA%\org.localworkbench.desktop\legacy-backups\
 ```
 
-- 任务、日程、对话及偏好在本机 SQLite 中，重启保留。数据库和业务备份目前未加密。
-- API Key 存在 Windows 凭据管理器，不回读到前端，不写入业务导出。
+- 新版按账户 UID 隔离任务、项目、日程、对话、偏好、头像和应用内备份。密码使用 Argon2id；SQLite 数据库、头像和备份文件未加密，拥有本机文件访问权的人仍可直接读取。
+- API Key 与可选的 30 天记住登录状态存入 Windows 凭据管理器。会话校验和数据库访问由 Rust 完成。
 - 核心任务管理不需要联网。开启 AI 读取后按需发送查询结果；不预先上传整库。
 - 关闭「读取工作台」限制后续业务访问，**不抹除当前对话已经分享的消息、附件和预览**。
 - 点击语音录音并结束后，音频发送到 DeepSeek ASR；原始录音不长期落盘。取消不能撤回已上传内容或已产生费用。
-- 没有应用账户、后台云同步或遥测。AI 服务的费用与数据处理适用供应商规则。
+- 账户在本机创建和恢复，无后台云同步或遥测。AI 服务的费用与数据处理适用供应商规则。
 
-> **JSON 导入是完整替换，不是合并。** 恢复前自动备份原业务数据，写入使用事务；业务 JSON 不包含助手历史、API Key 和设备外观偏好。请另行妥善保管自己的备份。
+### 首次迁移和恢复
+
+先关闭旧版工作台。在新版登录页选择「开始迁移」，创建拥有旧工作空间的首个账户，并保存生成的恢复码。迁移会备份原 SQLite 文件，逐表验证记录数量、内容及外键，再登记账户。旧库原件与迁移备份均保留。发现完整性错误或无法兼容的迁移时，应用会暂停并提供错误提示。
+
+恢复码用于离线重设密码。重设成功会更换整批恢复码，只显示新码一次。已登录时可在「个人资料」验证密码后生成新码。
+
+> **JSON 导入完整替换当前账户的业务数据。** 恢复前自动备份到该账户目录。旧版 v1 JSON 可继续导入，业务 JSON 的范围仍是项目、任务、阶段、日程和事件。助手历史、账户、头像、API Key 和外观偏好保留在各自的本机存储。
 
 公开示例位于 [`examples/generic.json`](examples/generic.json)。个人数据请放在被忽略的 `private/` 或使用 `*.local.json` 后缀；仓库与安装包不附带个人计划。
 
@@ -127,12 +136,12 @@ npm run tauri dev
 ```text
 src/
   domain/                 业务类型、日期、校验与防重
-  data/                   SQL 仓储和原生 IPC
+  data/                   账户会话、业务仓储和原生 IPC
   components/assistant/   对话、操作预览和语音状态
   pages/                  总览、任务、日程、日历、设置
 src-tauri/
   migrations/             12 个版本化迁移
-  src/                    Agent、原生事务、凭据和麦克风采集
+  src/                    认证、工作空间隔离、原生事务和助手
 scripts/                  桌面、语音、发行验收脚本
 examples/                 公开通用数据
 ```
@@ -147,7 +156,17 @@ cargo check --manifest-path src-tauri/Cargo.toml --lib
 npm run tauri build
 ```
 
-桌面验收需要带 CDP 的 Tauri 窗口；真实模型测试默认跳过，按需单独执行并会消耗 API 额度。详细命令见 [Agent 验证说明](docs/assistant-runtime.md) 和 [语音验证说明](docs/VOICE-INPUT.md)。
+账户端到端验收可先构建带嵌入前端的 Windows 调试 EXE，再运行脚本。它使用临时数据目录和独立 WebView2 配置。真实模型测试默认跳过，按需单独执行并会消耗 API 额度。
+
+```powershell
+npm run build
+cargo build --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
+npm run test:accounts
+```
+
+旧版无需登录的发行包继续使用 `npm run test:release` 验收。
+
+[Agent 验证说明](docs/assistant-runtime.md) · [语音验证说明](docs/VOICE-INPUT.md)
 
 ## 当前边界
 

@@ -1,526 +1,426 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { chromium } from 'playwright';
 
+const sandbox = await mkdtemp(join(tmpdir(), 'workbench-auth-test-'));
+const dataDir = join(sandbox, 'data');
+const webview = join(sandbox, 'webview');
 const output = 'artifacts/account-ui';
+await mkdir(dataDir);
+await mkdir(join(dataDir, 'backups'));
 await mkdir(output, { recursive: true });
-const profile = await mkdtemp(join(tmpdir(), 'workbench-account-webview-'));
-const databasePath = join(profile, 'fixture.db');
-const migrations = resolve('src-tauri/migrations');
-const fixture = new DatabaseSync(databasePath);
-for (const name of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
-  fixture.exec(await readFile(join(migrations, name), 'utf8'));
+await writeFile(join(dataDir, 'initial-username.txt'), 'FixtureOwner');
+const snapshot = JSON.parse(await readFile('examples/generic.json', 'utf8'));
+const stamp = new Date().toISOString();
+for (const schedule of snapshot.schedules) schedule.completed_at = stamp;
+const legacyJson = join(dataDir, 'backups', 'before-restore-legacy.json');
+await writeFile(legacyJson, JSON.stringify(snapshot));
+const legacy = new DatabaseSync(join(dataDir, 'workbench.db'));
+legacy.exec(
+  'CREATE TABLE _sqlx_migrations(version BIGINT PRIMARY KEY,description TEXT,installed_on TIMESTAMP DEFAULT CURRENT_TIMESTAMP,success BOOLEAN,checksum BLOB,execution_time BIGINT)',
+);
+for (const file of (await readdir('src-tauri/migrations')).sort()) {
+  const sql = await readFile(join('src-tauri/migrations', file));
+  legacy.exec(sql.toString());
+  legacy
+    .prepare(
+      'INSERT INTO _sqlx_migrations(version,description,success,checksum,execution_time) VALUES(?,?,1,?,0)',
+    )
+    .run(Number(file.slice(0, 3)), file, createHash('sha384').update(sql).digest());
 }
-fixture.close();
-const child = spawn(resolve('src-tauri/target/debug/local-workbench.exe'), [], {
-  windowsHide: true,
-  stdio: 'ignore',
-  env: {
-    ...process.env,
-    WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=19383',
-  },
-});
-let browser, page;
-try {
-  for (let attempt = 0; attempt < 35; attempt++) {
+for (const table of ['projects', 'stages', 'tasks', 'schedules', 'events']) {
+  for (const row of snapshot[table]) {
+    const fields = Object.keys(row);
+    legacy
+      .prepare(
+        `INSERT INTO ${table} (${fields.join(',')}) VALUES (${fields.map(() => '?').join(',')})`,
+      )
+      .run(...Object.values(row));
+  }
+}
+legacy.prepare("INSERT INTO settings VALUES('theme','dark')").run();
+const conversation = randomUUID();
+legacy
+  .prepare('INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES(?,?,?,?)')
+  .run(conversation, '迁移测试对话', stamp, stamp);
+legacy.close();
+const originalHash = createHash('sha256')
+  .update(await readFile(join(dataDir, 'workbench.db')))
+  .digest('hex');
+
+let child, browser, page;
+const issues = [];
+const external = new Set();
+async function start() {
+  child = spawn(
+    resolve(process.env.WORKBENCH_TEST_EXE ?? 'src-tauri/target/debug/local-workbench.exe'),
+    [],
+    {
+      windowsHide: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        WORKBENCH_TEST_DATA_DIR: dataDir,
+        WEBVIEW2_USER_DATA_FOLDER: webview,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:
+          '--remote-debugging-port=19383 --proxy-server=http://127.0.0.1:9',
+      },
+    },
+  );
+  for (let attempt = 0; attempt < 40; attempt++) {
     try {
-      browser = await chromium.connectOverCDP('http://127.0.0.1:19383', { timeout: 800 });
+      browser = await chromium.connectOverCDP('http://127.0.0.1:19383', { timeout: 1000 });
       break;
     } catch {
       if (child.exitCode !== null) throw new Error('Native window exited before startup.');
-      await new Promise((done) => setTimeout(done, 350));
+      await new Promise((done) => setTimeout(done, 300));
     }
   }
-  assert(browser, 'Native WebView2 did not become available.');
+  assert(browser, 'Windows WebView2 did not start.');
   page = browser.contexts()[0].pages()[0];
-  const issues = [];
-  const external = new Set();
   page.on('pageerror', (error) => issues.push(error.message));
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    if (!['127.0.0.1', 'ipc.localhost', 'tauri.localhost'].includes(url.hostname)) {
-      external.add(url.origin);
-      return route.abort();
-    }
-    return route.continue();
+    if (['127.0.0.1', 'ipc.localhost', 'tauri.localhost'].includes(url.hostname))
+      return route.continue();
+    external.add(url.origin);
+    return route.abort();
   });
-  // Keep theme writes in the migrated fixture. The app still uses the native Tauri SQL plugin.
-  let fixtureIntercepts = 0;
-  await page.route(/\/src\/data\/repository\.ts(?:\?.*)?$/, async (route) => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const database = /Database\.load\(["']sqlite:workbench\.db["']\)/;
-    assert(database.test(source), 'The fixture could not replace the live database path.');
-    const connection = `sqlite:${databasePath.replaceAll('\\', '/')}`;
-    fixtureIntercepts++;
-    await route.fulfill({
-      response,
-      body: source.replace(database, `Database.load(${JSON.stringify(connection)})`),
-    });
-  });
-  await page.emulateMedia({ colorScheme: 'light' });
-  await page.reload();
-  const welcome = page.locator('.workbench-welcome');
-  const canvas = welcome.locator('canvas');
-  const next = welcome.getByRole('button', { name: '继续使用本地模式' });
-  const continueLocal = async () => {
-    await next.click();
-    await welcome.waitFor({ state: 'detached' });
-    const notice = page.getByRole('dialog', { name: '日程时间已过' });
-    await notice.waitFor({ timeout: 1800 }).catch(() => {});
-    if (await notice.isVisible()) await notice.getByRole('button', { name: '暂不处理' }).click();
-  };
-  await welcome.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
-  assert(fixtureIntercepts > 0, 'The test must use its own database before editing appearance.');
-  const themeToggle = welcome.locator('.welcome-theme-toggle');
-  const waitForTheme = (theme) =>
-    page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
-  const themeFade = async (button, scheme) => {
-    await button.click();
-    await waitForTheme(scheme);
-    await page.waitForFunction(() => {
-      const oldPage = getComputedStyle(document.documentElement, '::view-transition-old(root)');
-      return oldPage.animationName === 'theme-crossfade' && Number(oldPage.opacity) < 0.95;
-    });
-    const timing = await page.evaluate(async () => {
-      const animation = document
-        .getAnimations()
-        .find((item) => item.animationName === 'theme-crossfade');
-      const root = document.documentElement;
-      const { animationDuration: duration, animationTimingFunction: easing } = getComputedStyle(
-        root,
-        '::view-transition-old(root)',
-      );
-      const { animationName: geometry } = getComputedStyle(root, '::view-transition-group(root)');
-      await animation.finished;
-      return { duration, easing, geometry };
-    });
-    assert.deepEqual(timing, {
-      duration: '0.48s',
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-      geometry: 'none',
-    });
-  };
-  const savedTheme = () => {
-    const connection = new DatabaseSync(databasePath, { readOnly: true });
-    try {
-      return connection.prepare("SELECT value FROM settings WHERE key='theme'").get()?.value;
-    } finally {
-      connection.close();
-    }
-  };
-  await waitForTheme('light');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await waitForTheme('dark');
-  assert.equal(savedTheme(), undefined, 'Following the system should not write a preference.');
-  await page.emulateMedia({ colorScheme: 'light' });
-  await waitForTheme('light');
-  const titlebar = page.getByRole('banner', { name: '窗口标题栏' });
-  const minimize = titlebar.getByRole('button', { name: '最小化窗口' });
-  const maximize = titlebar.getByRole('button', { name: '最大化窗口' });
-  const restoreWindow = titlebar.getByRole('button', { name: '还原窗口' });
-  const close = titlebar.getByRole('button', { name: '关闭窗口' });
-  await Promise.all([minimize.waitFor(), maximize.waitFor(), close.waitFor()]);
-  await maximize.click();
-  await restoreWindow.waitFor();
-  await restoreWindow.click();
-  await maximize.waitFor();
-  assert(await page.locator('.app-shell').evaluate((element) => element.inert));
-  await page.keyboard.press('Control+n');
-  assert.equal(await page.locator('dialog[open]').count(), 0);
-  const initial = await canvas.evaluate((element) => ({
-    width: element.width,
-    height: element.height,
-  }));
-  assert(initial.width > 300 && initial.height > 200 && initial.width * initial.height < 1_424_000);
-  const view = { width: 1380, height: 920 };
-  await page.setViewportSize(view);
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: `${output}/welcome.png` });
-  const frameA = await canvas.screenshot();
-  const intervals = await page.evaluate(
-    () =>
-      new Promise((done) => {
-        const samples = [];
-        let last;
-        function sample(now) {
-          if (last !== undefined) samples.push(now - last);
-          last = now;
-          if (samples.length < 120) requestAnimationFrame(sample);
-          else done(samples.sort((a, b) => a - b));
-        }
-        requestAnimationFrame(sample);
-      }),
-  );
-  const frameB = await canvas.screenshot();
-  assert(!frameA.equals(frameB), 'The particle background did not change.');
-  assert(intervals[114] < 50, 'WebView2 frame callbacks show sustained gaps.');
-  const name = welcome.getByRole('textbox', { name: '账户名称' });
-  assert.equal(await name.count(), 0);
-  const logo = welcome.locator('.welcome-mark');
-  const logoBrightness = () =>
-    logo.evaluate(async (image) => {
-      await image.decode();
-      const surface = document.createElement('canvas');
-      surface.width = surface.height = 64;
-      const context = surface.getContext('2d');
-      context.drawImage(image, 0, 0, 64, 64);
-      return context.getImageData(2, 30, 1, 1).data[0];
-    });
-  assert((await logoBrightness()) < 80, 'Welcome mark should use the dark outline on white.');
-  const beforeLogo = (await logo.boundingBox()).y;
-  const beforeButton = (await welcome.locator('.welcome-submit').boundingBox()).y;
-  await welcome.getByRole('button', { name: '登录', exact: true }).click();
-  await name.waitFor();
-  await page.waitForTimeout(650);
-  assert((await logo.boundingBox()).y < beforeLogo - 30, 'Logo did not move up');
-  assert(
-    (await welcome.locator('.welcome-submit').boundingBox()).y > beforeButton,
-    'Login button did not move down',
-  );
-  await page.screenshot({ path: `${output}/login.png` });
-  assert(!(await name.evaluate((element) => element === document.activeElement)));
-  await name.click();
-  await page.waitForTimeout(230);
-  const focus = await name.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { outline: style.outlineStyle, glow: style.boxShadow };
-  });
-  assert.equal(focus.outline, 'none');
-  assert.notEqual(focus.glow, 'none');
-  await name.fill('示例账户');
-  await themeFade(themeToggle, 'dark');
-  assert.equal(await themeToggle.getAttribute('aria-label'), '切换到浅色模式');
-  assert.equal(await name.inputValue(), '示例账户', 'Changing theme erased the form.');
-  assert((await logoBrightness()) > 180, 'Welcome mark should use a light outline in dark mode.');
-  assert.equal(savedTheme(), 'dark');
-  assert.equal(
-    await welcome.evaluate((element) => getComputedStyle(element).backgroundColor),
-    'rgb(16, 19, 25)',
-  );
-  await page.screenshot({ path: `${output}/login-dark.png` });
-  const password = welcome.getByLabel('密码', { exact: true });
-  await password.fill('fixture-only');
-  await welcome.getByRole('button', { name: '显示密码' }).click();
-  assert.equal(await password.getAttribute('type'), 'text');
-  await welcome.getByRole('button', { name: '隐藏密码' }).click();
-  assert.equal(await password.getAttribute('type'), 'password');
-  await password.press('Enter');
-  assert.match(await welcome.getByRole('status').innerText(), /登录暂未开放/);
-  const copyFrames = await welcome.evaluate(async (element) => {
-    const register = element.querySelector('.welcome-switch');
-    const title = element.querySelector('#welcome-title');
-    const samples = [];
-    const start = performance.now();
-    register.click();
-    await new Promise((done) => {
-      const record = (now) => {
-        const nodes = [...title.querySelectorAll('[data-welcome-text]')];
-        samples.push({
-          text: nodes[0]?.textContent,
-          opacity: nodes[0] ? Number(getComputedStyle(nodes[0]).opacity) : null,
-          count: nodes.length,
-          height: title.offsetHeight,
-        });
-        if (now - start < 780) requestAnimationFrame(record);
-        else done();
-      };
-      requestAnimationFrame(record);
-    });
-    return samples;
-  });
-  assert(
-    copyFrames.every(({ count }) => count <= 1),
-    'Titles overlapped during the handoff.',
-  );
-  assert.equal(new Set(copyFrames.map(({ height }) => height)).size, 1, 'Title height shifted.');
-  for (const text of ['欢迎回来', '创建账户']) {
-    assert(
-      copyFrames.some(
-        (frame) => frame.text === text && frame.opacity > 0.03 && frame.opacity < 0.97,
-      ),
-      `${text} switched without an opacity transition.`,
-    );
+  if (new URL(page.url()).hostname === 'tauri.localhost') {
+    await page.context().setOffline(true);
+    await page.reload();
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
   }
-  assert.equal(copyFrames.at(-1).text, '创建账户');
-  const confirmation = welcome.getByLabel('确认密码', { exact: true });
-  await confirmation.waitFor();
-  assert.equal(await name.inputValue(), '');
-  assert.equal(await password.inputValue(), '');
-  await name.fill('注册示例');
-  await password.fill('fixture-only');
-  await confirmation.fill('fixture-only');
-  await welcome.getByRole('button', { name: '注册账户' }).click();
-  assert.match(await welcome.getByRole('status').innerText(), /注册暂未开放/);
-  await page.waitForTimeout(550);
-  await page.screenshot({ path: `${output}/register.png` });
-  const sampleFields = (action) =>
-    welcome.evaluate(async (element, action) => {
-      const rows = [...element.querySelectorAll('.welcome-fields .welcome-row')];
-      const inputs = rows.map((row) => row.querySelector('input'));
-      const clip = rows.map((row) => row.querySelector('.welcome-row-clip'));
-      const content = rows.map((row) => row.querySelector('.welcome-row-content'));
-      const measure = () =>
-        inputs.map((input, index) => {
-          const { x, y, width } = input.getBoundingClientRect();
-          return {
-            x,
-            y,
-            width,
-            mounted: input.isConnected,
-            height: clip[index].getBoundingClientRect().height,
-            opacity: Number(getComputedStyle(content[index]).opacity),
-          };
-        });
-      const before = measure();
-      const frames = [];
-      const start = performance.now();
-      element.querySelector(action).click();
-      await new Promise((done) => {
-        const capture = (now) => {
-          frames.push(measure());
-          if (now - start < 590) requestAnimationFrame(capture);
-          else done();
-        };
-        requestAnimationFrame(capture);
-      });
-      return { before, frames };
-    }, action);
-  for (const [from, to, action] of [
-    ['register', 'login', '.welcome-switch'],
-    ['login', 'register', '.welcome-switch'],
-    ['register', 'intro', '.welcome-helper button'],
-    ['login', 'intro', '.welcome-helper button'],
-  ]) {
-    const label = `${from} → ${to}`;
-    if (from === 'login' && to === 'intro') {
-      await welcome.getByRole('button', { name: '登录', exact: true }).click();
-      await page.waitForTimeout(550);
-    }
-    const { before, frames } = await sampleFields(action);
-    assert.equal(await welcome.locator('.welcome-content').getAttribute('data-mode'), to);
-    for (const [index, first] of before.entries()) {
-      const poses = frames.map((frame) => frame[index]);
-      assert(
-        poses.every(
-          (pose) =>
-            pose.mounted &&
-            Math.abs(pose.x - first.x) < 1 &&
-            Math.abs(pose.width - first.width) < 1,
-        ),
-        `${label}: input ${index} was remounted or jumped horizontally`,
-      );
-      const last = poses.at(-1);
-      if (first.height > 0 && last.height === 0) {
-        assert(
-          poses.some(({ height }) => height > 1 && height < first.height - 1),
-          `${label}: input ${index} collapsed in one frame`,
-        );
-        assert(
-          poses.some(({ opacity }) => opacity > 0.03 && opacity < 0.97),
-          `${label}: input ${index} did not fade out`,
-        );
-      } else if (first.height > 0 && last.height > 0) {
-        assert(
-          poses.every(({ opacity }) => opacity === 1),
-          `${label}: shared input ${index} blinked`,
-        );
-        assert(
-          poses.every(
-            ({ y }) => y >= Math.min(first.y, last.y) - 1 && y <= Math.max(first.y, last.y) + 1,
-          ),
-          `${label}: shared input ${index} overshot its vertical path`,
-        );
-      }
-    }
-  }
-  await welcome.getByRole('button', { name: '登录', exact: true }).click();
-  await welcome.getByRole('button', { name: '返回', exact: true }).click();
-  await welcome.getByRole('button', { name: '注册', exact: true }).click();
-  await confirmation.waitFor();
-  await page.waitForTimeout(550);
-  assert.equal(await confirmation.count(), 1);
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
-    null,
-  );
-  await page.setViewportSize({ width: 360, height: 480 });
-  await next.scrollIntoViewIfNeeded();
-  assert(await welcome.evaluate((element) => element.scrollWidth <= element.clientWidth));
-  await page.screenshot({ path: `${output}/welcome-narrow.png` });
-  await page.setViewportSize(view);
-  await continueLocal();
-  await page.locator('.dashboard-page').waitFor();
-  await waitForTheme('dark');
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('local-workbench:continue-locally')),
-    '1',
-  );
-  const account = page.getByRole('button', { name: '个人资料', exact: true });
-  const nameLabel = account.locator('.sidebar-account-name');
-  const expand = page.getByRole('button', { name: '展开侧边栏' });
-  if (await expand.isVisible()) await expand.click();
-  await nameLabel.waitFor();
-  await account.click();
-  await page.getByRole('heading', { name: '个人资料' }).waitFor();
-  assert.equal(await account.getAttribute('aria-current'), 'page');
-  await page.waitForTimeout(480);
-  await page.screenshot({
-    path: `${output}/profile.png`,
-    style: '.sidebar-project, .nav-count { visibility: hidden !important; }',
-  });
-  await page.getByRole('button', { name: '收起侧边栏' }).click();
-  await nameLabel.waitFor({ state: 'hidden' });
-  await page.waitForTimeout(430);
-  const centerOffset = await account.evaluate((element) => {
-    const avatar = element.querySelector('.account-avatar').getBoundingClientRect();
-    const button = element.getBoundingClientRect();
-    return Math.abs(avatar.x + avatar.width / 2 - button.x - button.width / 2);
-  });
-  assert(centerOffset < 2, 'Collapsed profile avatar is not centered.');
-  await page.setViewportSize({ width: 360, height: 480 });
-  await page.waitForTimeout(460);
-  assert(await account.isVisible());
-  assert(!(await nameLabel.isVisible()));
-  assert(
-    await account.evaluate((element) => {
-      const avatar = element.querySelector('.account-avatar').getBoundingClientRect();
-      const sidebar = element.closest('.sidebar').getBoundingClientRect();
-      return Math.abs(avatar.x + avatar.width / 2 - sidebar.x - sidebar.width / 2) < 2;
-    }),
-  );
-  await page.setViewportSize(view);
-  await page.getByRole('button', { name: /外观设置/ }).click();
-  await page.getByRole('heading', { name: '外观', exact: true }).waitFor();
-  const darkOption = page.getByRole('button', { name: '深色', exact: true });
-  const lightOption = page.getByRole('button', { name: '浅色', exact: true });
-  const systemOption = page.getByRole('button', { name: '跟随系统', exact: true });
-  assert.equal(await darkOption.getAttribute('aria-pressed'), 'true');
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.evaluate(() => {
-    const root = document.documentElement;
-    const options = [...document.querySelectorAll('.theme-option')];
-    const samples = { themeWrites: 0, frames: 0, dimmed: false, animated: false };
-    const observer = new MutationObserver((records) => (samples.themeWrites += records.length));
-    observer.observe(root, { attributeFilter: ['data-theme'] });
-    let frame;
-    const read = () => {
-      samples.frames++;
-      samples.dimmed ||= options.some(
-        (option) => option.disabled || getComputedStyle(option).opacity !== '1',
-      );
-      samples.animated ||= root.matches(':active-view-transition-type(color-scheme)');
-      frame = requestAnimationFrame(read);
-    };
-    frame = requestAnimationFrame(read);
-    window.finishThemeAudit = () => {
-      samples.themeWrites += observer.takeRecords().length;
-      observer.disconnect();
-      cancelAnimationFrame(frame);
-      return samples;
-    };
-  });
-  for (const [button, preference] of [
-    [systemOption, 'system'],
-    [darkOption, 'dark'],
-    [systemOption, 'system'],
-    [darkOption, 'dark'],
-  ]) {
-    await button.click();
-    await page
-      .locator(`.theme-option[aria-pressed="true"]`)
-      .filter({ hasText: preference === 'dark' ? '深色' : '跟随系统' })
-      .waitFor();
-    assert.equal(savedTheme(), preference);
-  }
-  const { frames, ...unchanged } = await page.evaluate(() => window.finishThemeAudit());
-  assert(frames > 0);
-  assert.deepEqual(unchanged, { themeWrites: 0, dimmed: false, animated: false });
-  await page.screenshot({ path: `${output}/settings-dark.png` });
-  await themeFade(lightOption, 'light');
-  assert.equal(savedTheme(), 'light');
-  const nav = page.getByRole('navigation', { name: '主要导航' });
-  for (const [label, locator] of [
-    ['任务与项目', '.tasks-page'],
-    ['日程', '.schedule-page'],
-    ['工作台助手', '.assistant-main'],
-    ['总览', '.dashboard-page'],
-  ]) {
-    await nav.getByRole('button', { name: label, exact: true }).click();
-    await page.locator(locator).waitFor();
-  }
-  await account.click();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.getByRole('button', { name: '查看登录界面' }).click();
-  await welcome.waitFor();
-  await canvas.waitFor();
-  assert.equal(await themeToggle.getAttribute('aria-label'), '切换到深色模式');
-  assert(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
-  await welcome.getByRole('button', { name: '注册', exact: true }).click();
-  assert.equal(await welcome.locator('#welcome-title').innerText(), '创建账户');
-  assert.equal(await welcome.locator('[data-welcome-text]').count(), 0);
-  await page.waitForTimeout(120);
-  const canvasPixels = () => canvas.evaluate((element) => element.toDataURL());
-  const stillFrame = await canvasPixels();
-  await page.waitForTimeout(250);
-  assert(stillFrame === (await canvasPixels()), 'Reduced motion should keep particles static.');
-  await themeToggle.click();
-  await waitForTheme('dark');
-  assert(
-    !(await page.evaluate(() =>
-      document.documentElement.matches(':active-view-transition-type(color-scheme)'),
-    )),
-  );
-  const darkStillFrame = await canvasPixels();
-  assert.notEqual(darkStillFrame, stillFrame, 'Theme changing did not repaint the canvas.');
-  await page.waitForTimeout(250);
-  assert.equal(await canvasPixels(), darkStillFrame, 'Dark particles should remain static.');
-  await continueLocal();
-  assert(await page.getByRole('heading', { name: '个人资料' }).isVisible());
-  await page.reload();
-  await page.locator('.dashboard-page').waitFor();
-  await waitForTheme('dark');
-  assert.equal(savedTheme(), 'dark');
-  assert.equal(await welcome.count(), 0, 'Local choice did not survive reload.');
-  await account.click();
-  await page.getByRole('button', { name: '查看登录界面' }).click();
-  await welcome.waitFor();
-  await minimize.click();
-  await page.waitForFunction(
-    () => window.__TAURI_INTERNALS__.invoke('plugin:window|is_minimized', { label: 'main' }),
-    null,
-    { polling: 100, timeout: 5000 },
-  );
-  const exited = once(child, 'exit', { signal: AbortSignal.timeout(9000) });
-  // The minimized WebView still accepts DOM evaluation, even though pointer input is hidden.
-  const [exitCode] = await Promise.all([
-    exited.then(([code]) => code),
-    close.evaluate((button) => {
-      setTimeout(() => button.click(), 0);
-    }),
-  ]);
-  assert.equal(exitCode, 0, 'The welcome close button did not exit the native app.');
-  assert.deepEqual(issues, []);
-  assert.deepEqual([...external], []);
-  const metrics = { medianFrameMs: intervals[60], p95FrameMs: intervals[114] };
-  await writeFile(`${output}/result.json`, JSON.stringify(metrics, null, 2));
-  console.log(
-    'Windows WebView2: theme fade, same-color preferences, welcome window controls, account transitions, and core pages passed.',
-    metrics,
-  );
-} finally {
-  if (page && !page.isClosed()) {
+}
+async function stop() {
+  if (child?.exitCode === null) {
+    const exited = once(child, 'exit', { signal: AbortSignal.timeout(10000) }).catch(() => null);
     await page
       .getByRole('button', { name: '关闭窗口' })
-      .click({ noWaitAfter: true })
+      .click({ timeout: 3000 })
       .catch(() => {});
+    const result = await exited;
+    if (!result) {
+      child.kill();
+      throw new Error('The test window did not exit through its titlebar');
+    }
   }
-  if (child.exitCode === null) child.kill();
   await browser?.close().catch(() => {});
+  browser = undefined;
+}
+const call = (command, args = {}) =>
+  page.evaluate(
+    async ({ command, args }) => {
+      try {
+        return { ok: true, value: await window.__TAURI_INTERNALS__.invoke(command, args) };
+      } catch (error) {
+        return { ok: false, error: String(error) };
+      }
+    },
+    { command, args },
+  );
+async function invoke(command, args = {}) {
+  const result = await call(command, args);
+  assert(result.ok, `${command}: ${result.error ?? 'failed'}`);
+  return result.value;
+}
+const button = (name) => page.getByRole('button', { name, exact: true });
+const dashboard = () => page.locator('.dashboard-page');
+const welcome = () => page.locator('.workbench-welcome');
+async function waitForDashboard() {
+  await dashboard().waitFor({ timeout: 25000 });
+  const reminder = page.getByRole('dialog', { name: '日程时间已过' });
+  await reminder.waitFor({ timeout: 1650 }).catch(() => {});
+  if (await reminder.isVisible()) {
+    await reminder.getByRole('button', { name: '暂不处理' }).click();
+    await reminder.waitFor({ state: 'hidden' });
+  }
+}
+const firstPassword = randomUUID();
+const changedPassword = randomUUID();
+const recoveredPassword = randomUUID();
+const secondPassword = randomUUID();
+async function fillAccount(username, password, confirm = false) {
+  const field = welcome().getByLabel('账户名称', { exact: true });
+  if ((await field.getAttribute('readonly')) === null) await field.fill(username);
+  else assert.equal(await field.inputValue(), username);
+  await welcome().getByLabel('密码', { exact: true }).fill(password);
+  if (confirm) await welcome().getByLabel('确认密码', { exact: true }).fill(password);
+}
+async function login(username, password, remember = false) {
+  await button('登录').click();
+  await fillAccount(username, password);
+  if (remember)
+    await welcome()
+      .getByRole('checkbox', { name: /记住登录状态/ })
+      .check();
+  await button('登录工作台').click();
+  await waitForDashboard();
+}
+async function profile() {
+  await button('个人资料').click();
+  await page.getByRole('heading', { name: '基本资料' }).waitFor();
+}
+async function logout() {
+  if (!(await page.getByRole('heading', { name: '账户操作' }).isVisible())) await profile();
+  await button('退出登录').click();
+  await button('确认退出').click();
+  await button('登录').waitFor({ timeout: 20000 });
+  assert.equal(await dashboard().count(), 0);
+}
+async function codes() {
+  const items = page.locator('.recovery-codes code');
+  await items.first().waitFor({ timeout: 30000 });
+  const result = await items.allTextContents();
+  assert.equal(result.length, 8);
+  await button('我已保存恢复码').click();
+  return result;
+}
+const business = (session, operation) =>
+  invoke('workspace_read', { session, operation, values: [] });
+
+try {
+  await start();
+  await button('开始迁移').waitFor();
+  assert.equal(await dashboard().count(), 0);
+  assert.equal(
+    (await call('workspace_read', { session: 'invalid', operation: 'tasks', values: [] })).ok,
+    false,
+  );
+  assert.equal((await call('plugin:sql|load', { db: 'sqlite:workbench.db' })).ok, false);
+  const canvas = welcome().locator('canvas');
+  await canvas.waitFor();
+  await page.waitForTimeout(650);
+  await page.screenshot({ path: `${output}/account-setup.png` });
+  await button('开始迁移').click();
+  await fillAccount('FixtureOwner', firstPassword, true);
+  await button('注册账户').click();
+  const originalCodes = await codes();
+  await waitForDashboard();
+  const firstSession = (await invoke('auth_bootstrap')).login;
+  const firstToken = firstSession.token;
+  const ownerUid = firstSession.profile.uid;
+  const originalDirectory = await invoke('data_directory', { session: firstToken });
+  assert.equal((await business(firstToken, 'tasks')).length, snapshot.tasks.length);
+  assert.equal((await business(firstToken, 'theme'))[0].value, 'dark');
+  assert.equal((await business(firstToken, 'conversations'))[0].id, conversation);
+  assert.equal(
+    JSON.parse(await invoke('workspace_read_backup', { session: firstToken, path: legacyJson }))
+      .version,
+    1,
+  );
+  assert.equal((await readdir(join(dataDir, 'legacy-backups'))).length, 1);
+
+  await profile();
+  const pageProfile = page.locator('.profile-page');
+  await pageProfile.getByLabel('显示名称').fill('离线测试账户');
+  await pageProfile.getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
+  await button('保存资料').click();
+  await page.locator('.sidebar-account-name').filter({ hasText: 'OwnerRenamed' }).waitFor();
+  assert.equal((await invoke('auth_bootstrap')).login.profile.uid, ownerUid);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 80;
+    canvas.height = 40;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#3490ad';
+    context.fillRect(0, 0, 80, 40);
+    return canvas.toDataURL().split(',')[1];
+  });
+  await page.getByLabel('头像图片').setInputFiles({
+    name: 'fixture.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
+  await page.getByRole('dialog', { name: '裁剪头像' }).waitFor();
+  await page.getByRole('slider', { name: '水平位置' }).press('ArrowRight');
+  await button('保存头像').click();
+  await page.getByRole('dialog', { name: '裁剪头像' }).waitFor({ state: 'hidden' });
+  await page.locator('.sidebar-account img').waitFor();
+  assert((await readFile(join(originalDirectory, 'avatar.png'))).length > 0);
+  assert.equal((await call('auth_avatar', { session: firstToken, data: 'aGVsbG8=' })).ok, false);
+  await pageProfile.getByLabel('当前密码').fill(firstPassword);
+  await pageProfile.getByLabel('新密码', { exact: true }).fill(changedPassword);
+  await pageProfile.getByLabel('确认新密码').fill(changedPassword);
+  await button('修改密码').click();
+  const savedPassword = page.getByText('密码已修改，已撤销记住的登录状态', { exact: true });
+  const passwordError = pageProfile
+    .locator('form')
+    .filter({ has: page.getByRole('heading', { name: '修改密码' }) })
+    .getByRole('alert');
+  await savedPassword.or(passwordError).waitFor();
+  assert.equal(await passwordError.count(), 0, await passwordError.allTextContents());
+  await page.screenshot({ path: `${output}/authenticated-profile.png` });
+
+  const jsonPath = join(sandbox, 'exported.json');
+  await invoke('workspace_write_backup', { session: firstToken, path: jsonPath });
+  const exported = JSON.parse(
+    await invoke('workspace_read_backup', { session: firstToken, path: jsonPath }),
+  );
+  assert.equal(exported.version, 1);
+  assert.equal(exported.tasks.length, snapshot.tasks.length);
+  assert(!('accounts' in exported || 'assistant_messages' in exported));
+  const invalid = structuredClone(exported);
+  invalid.tasks[0].project_id = randomUUID();
+  assert.equal(
+    (await call('restore_snapshot', { session: firstToken, snapshot: invalid })).ok,
+    false,
+  );
+  assert.deepEqual(
+    await business(firstToken, 'tasks'),
+    exported.tasks
+      .slice()
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)),
+  );
+  await logout();
+  assert.equal(
+    (await call('workspace_read', { session: firstToken, operation: 'tasks', values: [] })).ok,
+    false,
+  );
+
+  await button('注册').click();
+  await fillAccount('ownerRenamed', secondPassword, true);
+  await button('注册账户').click();
+  await welcome().getByText('该用户名已被使用').waitFor();
+  await fillAccount('SecondOwner', secondPassword, true);
+  await button('注册账户').click();
+  await codes();
+  await waitForDashboard();
+  const second = (await invoke('auth_bootstrap')).login;
+  assert.notEqual(second.profile.uid, ownerUid);
+  for (const operation of ['projects', 'tasks', 'schedules', 'theme', 'conversations']) {
+    assert.equal((await business(second.token, operation)).length, 0);
+  }
+  assert.equal(second.profile.avatar, null);
+  assert.equal(
+    (await call('assistant_operations', { session: firstToken, conversationId: conversation })).ok,
+    false,
+  );
+  assert.equal((await call('assistant_key_status', { session: second.token })).value, false);
+  assert.equal((await call('restore_snapshot', { session: firstToken, snapshot })).ok, false);
+  const backup = await invoke('restore_snapshot', { session: second.token, snapshot });
+  const preRestore = JSON.parse(await readFile(backup, 'utf8'));
+  assert.equal(preRestore.tasks.length, 0);
+  assert.equal((await business(second.token, 'tasks')).length, snapshot.tasks.length);
+  const renamedTask = { ...exported.tasks[0], title: '另一个账户的任务标题' };
+  await invoke('workspace_save', { session: second.token, table: 'tasks', record: renamedTask });
+  assert.equal(
+    (await business(second.token, 'tasks')).find((task) => task.id === renamedTask.id).title,
+    renamedTask.title,
+  );
+  assert.equal(
+    JSON.parse(await invoke('workspace_read_backup', { session: second.token, path: backup })).tasks
+      .length,
+    0,
+  );
+  assert.equal(
+    (await call('workspace_read_backup', { session: second.token, path: legacyJson })).ok,
+    false,
+  );
+  await logout();
+
+  await button('登录').click();
+  await fillAccount('OwnerRenamed', firstPassword);
+  await button('登录工作台').click();
+  await welcome().getByText('账户名称或密码不正确').waitFor();
+  await button('忘记密码').click();
+  await welcome().getByLabel('账户名称', { exact: true }).fill('OwnerRenamed');
+  await welcome().getByLabel('恢复码', { exact: true }).fill(originalCodes[0]);
+  await welcome().getByLabel('新密码', { exact: true }).fill(recoveredPassword);
+  await welcome().getByLabel('确认密码', { exact: true }).fill(recoveredPassword);
+  await button('重设密码').click();
+  const newCodes = await codes();
+  assert.notDeepEqual(newCodes, originalCodes);
+  assert.equal(
+    (
+      await call('auth_recover', {
+        username: 'OwnerRenamed',
+        code: originalCodes[0],
+        password: randomUUID(),
+      })
+    ).ok,
+    false,
+  );
+  await fillAccount('OwnerRenamed', recoveredPassword);
+  await welcome()
+    .getByRole('checkbox', { name: /记住登录状态/ })
+    .check();
+  await button('登录工作台').click();
+  await waitForDashboard();
+  await stop();
+  await start();
+  await waitForDashboard();
+  const remembered = (await invoke('auth_bootstrap')).login;
+  assert.equal(remembered.profile.uid, ownerUid);
+  assert.equal((await business(remembered.token, 'conversations')).length, 1);
+  assert.equal(
+    (await business(remembered.token, 'tasks')).find((task) => task.id === renamedTask.id).title,
+    exported.tasks[0].title,
+  );
+  await profile();
+  await button('恢复默认头像').click();
+  await page.locator('.sidebar-account img').waitFor({ state: 'detached' });
+  await page.getByLabel('输入密码以生成恢复码').fill(recoveredPassword);
+  await button('生成新的恢复码').click();
+  const rotatedCodes = await codes();
+  assert.notDeepEqual(rotatedCodes, newCodes);
+  await logout();
+  assert.equal(
+    (
+      await call('auth_recover', {
+        username: 'OwnerRenamed',
+        code: newCodes[0],
+        password: randomUUID(),
+      })
+    ).ok,
+    false,
+  );
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal(
+      (
+        await call('auth_login', {
+          username: 'MissingUser',
+          password: randomUUID(),
+          remember: false,
+        })
+      ).ok,
+      false,
+    );
+  }
+  assert.match(
+    (await call('auth_login', { username: 'MissingUser', password: randomUUID(), remember: false }))
+      .error,
+    /尝试次数过多/,
+  );
+  await stop();
+  await start();
+  await button('登录').waitFor();
+  assert.equal(await dashboard().count(), 0);
+  await login('OwnerRenamed', recoveredPassword);
+  const final = (await invoke('auth_bootstrap')).login;
+  assert.equal((await business(final.token, 'projects')).length, exported.projects.length);
+  await logout();
+  assert.equal(
+    createHash('sha256')
+      .update(await readFile(join(dataDir, 'workbench.db')))
+      .digest('hex'),
+    originalHash,
+  );
+  assert.deepEqual(issues, []);
+  assert.deepEqual([...external], []);
+  console.log(
+    'Windows Tauri offline: account setup, migrated scope, unrelated account isolation, credentials, remembered restart, recovery, avatars, JSON rollback, and login rate limit passed.',
+  );
+} catch (error) {
+  console.error('Account smoke failed at', page?.url(), error.message);
+  throw error;
+} finally {
+  if (browser) await stop().catch(() => {});
+  if (child?.exitCode === null) child.kill();
 }

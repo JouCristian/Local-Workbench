@@ -1,4 +1,5 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel } from '@tauri-apps/api/core';
+import { sessionInvoke as invoke } from './session';
 
 export type VoiceEvent =
   | { type: 'level'; level: number; elapsed_ms: number }

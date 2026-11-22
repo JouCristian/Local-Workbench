@@ -1,8 +1,10 @@
 use super::*;
+use sqlx::sqlite::SqliteConnectOptions;
+use std::str::FromStr;
 
 #[test]
 fn pasted_attachments_share_native_validation() {
-    let text = assistant_attachment_bytes(
+    let text = decode_attachment(
         "notes.md".into(),
         STANDARD.encode("# 本地笔记\n明天下午复习"),
     )
@@ -10,10 +12,9 @@ fn pasted_attachments_share_native_validation() {
     assert_eq!(text.kind, "text");
     assert!(text.content.contains("明天下午"));
     let source =
-        assistant_attachment_bytes("example.ts".into(), STANDARD.encode("const answer = 42;"))
-            .unwrap();
+        decode_attachment("example.ts".into(), STANDARD.encode("const answer = 42;")).unwrap();
     assert_eq!(source.kind, "text");
-    let image = assistant_attachment_bytes(
+    let image = decode_attachment(
         "clipboard.png".into(),
         STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture"),
     )
@@ -24,19 +25,12 @@ fn pasted_attachments_share_native_validation() {
 
 #[test]
 fn pasted_attachments_reject_binary_invalid_and_oversized_content() {
-    assert!(assistant_attachment_bytes("notes.txt".into(), "not base64!".into()).is_err());
-    assert!(
-        assistant_attachment_bytes("document.pdf".into(), STANDARD.encode(b"%PDF-1.7")).is_err()
-    );
-    assert!(
-        assistant_attachment_bytes("binary.txt".into(), STANDARD.encode([0xff, 0xfe])).is_err()
-    );
-    assert!(assistant_attachment_bytes("null.txt".into(), STANDARD.encode(b"a\0b")).is_err());
-    assert!(
-        assistant_attachment_bytes("large.txt".into(), STANDARD.encode(vec![b'x'; 100_001]))
-            .is_err()
-    );
-    assert!(assistant_attachment_bytes("large.png".into(), "A".repeat(7_000_000)).is_err());
+    assert!(decode_attachment("notes.txt".into(), "not base64!".into()).is_err());
+    assert!(decode_attachment("document.pdf".into(), STANDARD.encode(b"%PDF-1.7")).is_err());
+    assert!(decode_attachment("binary.txt".into(), STANDARD.encode([0xff, 0xfe])).is_err());
+    assert!(decode_attachment("null.txt".into(), STANDARD.encode(b"a\0b")).is_err());
+    assert!(decode_attachment("large.txt".into(), STANDARD.encode(vec![b'x'; 100_001])).is_err());
+    assert!(decode_attachment("large.png".into(), "A".repeat(7_000_000)).is_err());
 }
 #[test]
 fn conversation_preferences_migration_preserves_old_history() {

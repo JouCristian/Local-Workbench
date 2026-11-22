@@ -1,17 +1,18 @@
+mod accounts;
 mod assistant;
 mod assistant_operations;
 mod assistant_tools;
 mod schedule_completion;
 mod task_batch;
 mod task_schedules;
+mod workspace;
 use serde_json::{json, Value};
-use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
+use sqlx::{Connection, Row, SqliteConnection};
 use std::{
-    str::FromStr,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
-use tauri_plugin_sql::{Migration, MigrationKind};
 
 const TABLES: &[(&str, &[&str])] = &[
     (
@@ -85,33 +86,31 @@ const TABLES: &[(&str, &[&str])] = &[
 ];
 
 #[tauri::command]
-fn data_directory(app: tauri::AppHandle) -> Result<String, String> {
-    app.path()
-        .app_config_dir()
-        .map(|p| p.to_string_lossy().to_string())
-        .map_err(|e| e.to_string())
+async fn data_directory(app: tauri::AppHandle, session: String) -> Result<String, String> {
+    let account = accounts::lease(&app, &session).await?;
+    Ok(account.dir.to_string_lossy().into_owned())
 }
 
-// Uses one SQLite connection/transaction. A JS-side BEGIN on a connection pool is unsafe.
 #[tauri::command]
-async fn restore_snapshot(app: tauri::AppHandle, snapshot: Value) -> Result<String, String> {
-    restore_inner(app, snapshot)
+async fn restore_snapshot(
+    app: tauri::AppHandle,
+    session: String,
+    snapshot: Value,
+) -> Result<String, String> {
+    let account = accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
+    restore_inner(&mut conn, &account.dir, snapshot)
         .await
         .map_err(|e| e.to_string())
 }
 
 async fn restore_inner(
-    app: tauri::AppHandle,
+    conn: &mut SqliteConnection,
+    dir: &Path,
     snapshot: Value,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     validate_snapshot(&snapshot)?;
-    let dir = app.path().app_config_dir()?;
-    let options = SqliteConnectOptions::from_str("sqlite:")?
-        .filename(dir.join("workbench.db"))
-        .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(10));
-    let mut conn = SqliteConnection::connect_with(&options).await?;
-    let mut tx = conn.begin().await?;
+    let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
     let exported_at: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
         .fetch_one(&mut *tx)
         .await?;
@@ -138,8 +137,14 @@ async fn restore_inner(
     let backup_dir = dir.join("backups");
     std::fs::create_dir_all(&backup_dir)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let backup_path = backup_dir.join(format!("before-restore-{}.json", stamp));
-    std::fs::write(&backup_path, serde_json::to_vec_pretty(&old)?)?;
+    let backup_path = backup_dir.join(format!(
+        "before-restore-{stamp}-{}.json",
+        uuid::Uuid::new_v4()
+    ));
+    let mut backup = tempfile::NamedTempFile::new_in(&backup_dir)?;
+    std::io::Write::write_all(&mut backup, &serde_json::to_vec_pretty(&old)?)?;
+    backup.as_file().sync_all()?;
+    backup.persist_noclobber(&backup_path)?;
     replace_rows(&mut tx, &snapshot).await?;
     tx.commit().await?;
     Ok(backup_path.to_string_lossy().to_string())
@@ -205,90 +210,33 @@ pub fn run() {
     tauri::Builder::default()
         .manage(assistant::Requests::default())
         .manage(assistant::voice::VoiceState::default())
-        .plugin(
-            tauri_plugin_sql::Builder::default()
-                .add_migrations(
-                    "sqlite:workbench.db",
-                    vec![
-                        Migration {
-                            version: 1,
-                            description: "initial_schema",
-                            sql: include_str!("../migrations/001_initial.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 2,
-                            description: "relationship_integrity",
-                            sql: include_str!("../migrations/002_integrity.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 3,
-                            description: "preserve_tasks_on_project_delete",
-                            sql: include_str!("../migrations/003_preserve_tasks.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 4,
-                            description: "archives",
-                            sql: include_str!("../migrations/004_archives.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 5,
-                            description: "project_delete_contents",
-                            sql: include_str!("../migrations/005_project_delete_contents.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 6,
-                            description: "task_delete_schedules",
-                            sql: include_str!("../migrations/006_task_delete_schedules.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 7,
-                            description: "assistant_history",
-                            sql: include_str!("../migrations/007_assistant.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 8,
-                            description: "schedule_completion",
-                            sql: include_str!("../migrations/008_schedule_completion.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 9,
-                            description: "conversation_preferences",
-                            sql: include_str!("../migrations/009_conversation_preferences.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 10,
-                            description: "assistant_agent",
-                            sql: include_str!("../migrations/010_assistant_agent.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 11,
-                            description: "agent_runtime",
-                            sql: include_str!("../migrations/011_agent_runtime.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                        Migration {
-                            version: 12,
-                            description: "operation_presentations",
-                            sql: include_str!("../migrations/012_operation_presentations.sql"),
-                            kind: MigrationKind::Up,
-                        },
-                    ],
-                )
-                .build(),
-        )
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            app.manage(accounts::Accounts::new(app.handle()).map_err(std::io::Error::other)?);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            accounts::auth_bootstrap,
+            accounts::auth_register,
+            accounts::auth_login,
+            accounts::auth_logout,
+            accounts::auth_recover,
+            accounts::auth_update_profile,
+            accounts::auth_change_password,
+            accounts::auth_rotate_codes,
+            accounts::auth_avatar,
+            workspace::workspace_read,
+            workspace::workspace_write,
+            workspace::workspace_save,
+            workspace::workspace_delete,
+            workspace::workspace_read_backup,
+            workspace::workspace_write_backup,
             restore_snapshot,
             data_directory,
             task_batch::batch_tasks,
@@ -322,6 +270,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::sqlite::SqliteConnectOptions;
+    use std::str::FromStr;
     #[test]
     fn restore_preserves_archives_and_accepts_legacy_json() {
         tauri::async_runtime::block_on(async {

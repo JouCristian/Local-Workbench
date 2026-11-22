@@ -1,10 +1,9 @@
-use sqlx::{sqlite::SqliteConnectOptions, Connection, Row, SqliteConnection};
-use std::{str::FromStr, time::Duration};
-use tauri::Manager;
+use sqlx::{Connection, Row, SqliteConnection};
 
 #[tauri::command]
 pub async fn set_schedule_completion(
     app: tauri::AppHandle,
+    session: String,
     id: String,
     completed: bool,
     expected_updated_at: String,
@@ -12,19 +11,8 @@ pub async fn set_schedule_completion(
     complete_task: bool,
     expected_task_updated_at: Option<String>,
 ) -> Result<(), String> {
-    let options = SqliteConnectOptions::from_str("sqlite:")
-        .map_err(|e| e.to_string())?
-        .filename(
-            app.path()
-                .app_config_dir()
-                .map_err(|e| e.to_string())?
-                .join("workbench.db"),
-        )
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
-    let mut conn = SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|e| e.to_string())?;
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
     apply(
         &mut conn,
         &id,

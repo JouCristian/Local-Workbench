@@ -1,3 +1,8 @@
+.desktop-shell.auth-entry {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+}
 .desktop-shell > .titlebar-welcome {
   position: relative;
   z-index: 12;
@@ -34,8 +39,33 @@
   color: var(--welcome-text);
   background: var(--welcome-canvas);
 }
-.workbench-welcome[data-theme-ready='false'] .welcome-content {
-  visibility: hidden;
+.welcome-account-error,
+.welcome-account-hint {
+  margin-top: 10px;
+  font-size: 0.86rem;
+}
+.welcome-account-error {
+  color: var(--overdue);
+}
+.welcome-account-hint,
+.welcome-remember {
+  color: var(--welcome-muted);
+}
+.welcome-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 2px 0;
+  font-size: 0.9rem;
+}
+.welcome-remember input {
+  accent-color: var(--welcome-accent);
+}
+.welcome-form .recovery-codes {
+  color: var(--welcome-text);
+}
+.welcome-form .recovery-codes .button-group {
+  justify-content: center;
 }
 .welcome-fibers {
   position: absolute;
@@ -301,24 +331,13 @@
   gap: 8px;
 }
 .welcome-theme-control {
-  position: relative;
-}
-.welcome-theme-control p {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 4px);
-  white-space: nowrap;
-  color: var(--welcome-muted);
-  font-size: 0.82rem;
+  margin-inline-start: auto;
 }
 .welcome-theme-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-}
-.welcome-theme-toggle[aria-disabled='true'] {
-  cursor: wait;
 }
 .welcome-footer button,
 .welcome-helper button {

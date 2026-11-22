@@ -1,7 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Provider } from './state';
-import App from './App';
+import { AccountGate } from './AccountGate';
 import './styles.css';
 import './ui.css';
 import './motion.css';
@@ -13,8 +12,6 @@ import './assistant.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Provider>
-      <App startAtWelcome />
-    </Provider>
+    <AccountGate />
   </StrictMode>,
 );

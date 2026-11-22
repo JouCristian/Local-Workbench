@@ -15,7 +15,6 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { getVersion } from '@tauri-apps/api/app';
 import { useStore, errorMessage } from '../state';
 import { repository } from '../data/repository';
@@ -61,7 +60,7 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
         filters: [{ name: 'Local Workbench JSON', extensions: ['json'] }],
       });
       if (!path) return;
-      await writeTextFile(path, JSON.stringify(await repository.snapshot(), null, 2));
+      await repository.writeBackup(path);
       setResult(`已${backup ? '备份' : '导出'}：${path}`);
       notify(backup ? '备份已保存' : 'JSON 已导出');
     } catch (e) {
@@ -81,7 +80,7 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
         filters: [{ name: 'Local Workbench JSON', extensions: ['json'] }],
       });
       if (!path) return;
-      setPending(parseSnapshot(await readTextFile(path)));
+      setPending(parseSnapshot(await repository.readBackup(path)));
     } catch (e) {
       report(e);
       setResult(`导入未执行：${errorMessage(e)}`);

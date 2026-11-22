@@ -1,7 +1,6 @@
 use serde::Deserialize;
-use sqlx::{sqlite::SqliteConnectOptions, Connection, QueryBuilder, Row, Sqlite, SqliteConnection};
-use std::{collections::HashSet, str::FromStr};
-use tauri::Manager;
+use sqlx::{Connection, QueryBuilder, Row, Sqlite, SqliteConnection};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,22 +15,12 @@ pub enum Action {
 #[tauri::command]
 pub async fn batch_tasks(
     app: tauri::AppHandle,
+    session: String,
     ids: Vec<String>,
     action: Action,
 ) -> Result<usize, String> {
-    let options = SqliteConnectOptions::from_str("sqlite:")
-        .map_err(|e| e.to_string())?
-        .filename(
-            app.path()
-                .app_config_dir()
-                .map_err(|e| e.to_string())?
-                .join("workbench.db"),
-        )
-        .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(10));
-    let mut conn = SqliteConnection::connect_with(&options)
-        .await
-        .map_err(|e| e.to_string())?;
+    let account = crate::accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
     apply(&mut conn, &ids, action)
         .await
         .map_err(|e| e.to_string())

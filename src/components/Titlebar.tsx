@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauri } from '@tauri-apps/api/core';
-import { useStore } from '../state';
 import workbenchLogo from '../../src-tauri/icons/source.svg';
 
-export function Titlebar({ welcome = false }: { welcome?: boolean }) {
-  const { report } = useStore();
+export function Titlebar({
+  welcome = false,
+  report,
+}: {
+  welcome?: boolean;
+  report: (error: unknown) => void;
+}) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     if (!isTauri()) return;

@@ -1,5 +1,5 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
-import { assistantDatabase } from './repository';
+import { Channel } from '@tauri-apps/api/core';
+import { sessionInvoke as invoke, workspaceRead, workspaceWrite } from './session';
 import type {
   AgentAction,
   AgentOperation,
@@ -60,18 +60,11 @@ export const assistantRepository = {
     }),
   async conversations(): Promise<Conversation[]> {
     await writes;
-    return (await assistantDatabase()).select(
-      'SELECT * FROM assistant_conversations ORDER BY pinned_at IS NOT NULL DESC,pinned_at DESC,created_at DESC,id DESC',
-    );
+    return workspaceRead<Conversation[]>('conversations');
   },
   async messages(id: string): Promise<ChatMessage[]> {
     await writes;
-    const rows = await (
-      await assistantDatabase()
-    ).select<MessageRow[]>(
-      'SELECT * FROM assistant_messages WHERE conversation_id=? ORDER BY created_at,rowid',
-      [id],
-    );
+    const rows = await workspaceRead<MessageRow[]>('messages', [id]);
     return rows.map((r) => ({
       ...r,
       attachments: JSON.parse(r.attachments),
@@ -80,12 +73,7 @@ export const assistantRepository = {
   },
   create(c: Conversation) {
     return write(async () => {
-      await (
-        await assistantDatabase()
-      ).execute(
-        'INSERT INTO assistant_conversations(id,title,created_at,updated_at) VALUES (?,?,?,?)',
-        [c.id, c.title, c.created_at, c.updated_at],
-      );
+      await workspaceWrite('create_conversation', [c.id, c.title, c.created_at, c.updated_at]);
     });
   },
   rename(id: string, title: string, manual = true) {
@@ -93,79 +81,60 @@ export const assistantRepository = {
     if (!trimmed || trimmed.length > 40)
       return Promise.reject(new Error('对话名称需要 1–40 个字符'));
     return write(async () => {
-      await (
-        await assistantDatabase()
-      ).execute(
-        'UPDATE assistant_conversations SET title=?,updated_at=?,title_manual=CASE WHEN ?=1 THEN 1 ELSE title_manual END WHERE id=? AND (?=1 OR title_manual=0)',
-        [trimmed, new Date().toISOString(), Number(manual), id, Number(manual)],
-      );
+      await workspaceWrite('rename_conversation', [
+        trimmed,
+        new Date().toISOString(),
+        Number(manual),
+        id,
+        Number(manual),
+      ]);
     });
   },
   setPinned(id: string, pinned: boolean) {
     return write(async () => {
-      await (
-        await assistantDatabase()
-      ).execute('UPDATE assistant_conversations SET pinned_at=? WHERE id=?', [
-        pinned ? new Date().toISOString() : null,
-        id,
-      ]);
+      await workspaceWrite('pin_conversation', [pinned ? new Date().toISOString() : null, id]);
     });
   },
   save(m: ChatMessage) {
     return write(async () => {
-      const conn = await assistantDatabase();
-      await conn.execute(
-        "INSERT INTO assistant_messages(id,conversation_id,role,text,attachments,proposals,draft_state,created_at,draft_revision,response_status,notice,related_draft_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text,proposals=excluded.proposals WHERE assistant_messages.draft_state IN ('none','pending') AND assistant_messages.draft_revision=excluded.draft_revision",
-        [
-          m.id,
-          m.conversation_id,
-          m.role,
-          m.text,
-          JSON.stringify(m.attachments),
-          JSON.stringify(m.proposals),
-          m.draft_state,
-          m.created_at,
-          m.draft_revision ?? 0,
-          m.response_status ?? 'complete',
-          m.notice ?? '',
-          m.related_draft_id ?? null,
-        ],
-      );
-      await conn.execute('UPDATE assistant_conversations SET updated_at=? WHERE id=?', [
-        new Date().toISOString(),
+      await workspaceWrite('save_message', [
+        m.id,
         m.conversation_id,
+        m.role,
+        m.text,
+        JSON.stringify(m.attachments),
+        JSON.stringify(m.proposals),
+        m.draft_state,
+        m.created_at,
+        m.draft_revision ?? 0,
+        m.response_status ?? 'complete',
+        m.notice ?? '',
+        m.related_draft_id ?? null,
       ]);
+      await workspaceWrite('touch_conversation', [new Date().toISOString(), m.conversation_id]);
     });
   },
   updateDraft(id: string, proposals: unknown[], revision: number) {
     return write(async () => {
-      const result = await (
-        await assistantDatabase()
-      ).execute(
-        "UPDATE assistant_messages SET proposals=?,draft_revision=draft_revision+1 WHERE id=? AND draft_state='pending' AND draft_revision=?",
-        [JSON.stringify(proposals), id, revision],
-      );
+      const result = await workspaceWrite('update_draft', [
+        JSON.stringify(proposals),
+        id,
+        revision,
+      ]);
       if (result.rowsAffected !== 1) throw new Error('草稿已变化或已结束，请查看最新内容后重试');
       return revision + 1;
     });
   },
   cancelDraft(id: string, revision?: number) {
     return write(async () => {
-      const result = await (
-        await assistantDatabase()
-      ).execute(
-        "UPDATE assistant_messages SET draft_state='cancelled',draft_revision=draft_revision+1 WHERE id=? AND draft_state='pending' AND (? IS NULL OR draft_revision=?)",
-        [id, revision ?? null, revision ?? null],
-      );
+      const result = await workspaceWrite('cancel_draft', [id, revision ?? null, revision ?? null]);
       if (revision !== undefined && result.rowsAffected !== 1)
         throw new Error('草稿已变化或已结束，请查看最新内容后重试');
     });
   },
   remove(id: string) {
     return write(async () => {
-      await (
-        await assistantDatabase()
-      ).execute('DELETE FROM assistant_conversations WHERE id=?', [id]);
+      await workspaceWrite('delete_conversation', [id]);
     });
   },
   async apply(messageId: string, inserts: AssistantInsert[], expectedRevision?: number) {
