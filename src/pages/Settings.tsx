@@ -1,4 +1,9 @@
-import { useContentEntrance } from '../components/motion';
+import {
+  setReducedMotionSetting,
+  useContentEntrance,
+  useReducedMotionSetting,
+} from '../components/motion';
+import SquishSwitch from '../vendor/squish-switch/SquishSwitch';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import {
@@ -27,6 +32,7 @@ import { Check } from 'lucide-react';
 
 export function Settings({ onAssistantSettings }: { onAssistantSettings: () => void }) {
   const entrance = useContentEntrance();
+  const reduceMotion = useReducedMotionSetting();
   const {
     data,
     theme,
@@ -134,7 +140,6 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
               </button>
             ))}
           </div>
-          <p className="field-hint">页面、侧栏与弹窗使用轻柔过渡，并遵循系统减少动态效果设置。</p>
           <div className="accent-setting">
             <h3>个性化颜色</h3>
             <p>为导航、按钮和焦点选择强调色。截止状态与项目色保留原意。</p>
@@ -178,6 +183,26 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
                 </button>
               ))}
             </div>
+          </div>
+          <div className="font-size-setting">
+            <div>
+              <h3>减少动画效果</h3>
+              <p id="reduce-motion-hint">
+                开启后，以短暂淡入淡出切换页面。始终遵循 Windows 的动画设置。
+              </p>
+            </div>
+            <SquishSwitch
+              ariaLabel="减少动画效果"
+              ariaDescribedBy="reduce-motion-hint"
+              checked={reduceMotion}
+              onChange={setReducedMotionSetting}
+              width={44}
+              height={26}
+              trackColor="var(--scroll-thumb)"
+              trackOnColor="var(--primary)"
+              thumbColor="var(--on-primary)"
+              thumbOnColor="var(--on-primary)"
+            />
           </div>
         </motion.section>
         <motion.section

@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import Strands from '../../vendor/strands/Strands';
-import { appleEase, useMotionPreference } from '../motion';
+import { appleEase, quickFadeMs, useMotionMode, useMotionPreference } from '../motion';
 import { Select } from '../Controls';
 import { assistantRepository as api } from '../../data/assistant';
 import { acceptAgentDraft, partialMessage } from '../../data/assistantTurn';
@@ -252,6 +252,7 @@ export function AssistantArtwork({
               count={3}
               mode={busy ? 'output' : 'idle'}
               paused={!visible || !active || routeMoving}
+              reducedMotion={reduced}
               speed={busy ? 0.65 : composerFocused ? 0.6 : 0.38}
               energy={busy ? 0.46 : composerFocused ? 0.4 : 0.26}
               waviness={busy ? 2.4 : 1.2}
@@ -934,8 +935,8 @@ export function Assistant({
           <AnimatePresence initial={false}>
             {history.map((c) => (
               <motion.div
-                layout="position"
-                initial={{ height: 0, opacity: 0, y: -8 }}
+                layout={reduced ? false : 'position'}
+                initial={reduced ? false : { height: 0, opacity: 0, y: -8 }}
                 animate={{ height: 'auto', opacity: 1, y: 0 }}
                 exit={{ height: 0, opacity: 0 }}
                 transition={{
@@ -1079,10 +1080,7 @@ function AssistantConversation({
     input,
     composer,
   });
-  useLayoutEffect(
-    () => () => navigationAnimation.current?.stop(),
-    [controller.active],
-  );
+  useLayoutEffect(() => () => navigationAnimation.current?.stop(), [controller.active]);
   useEffect(() => () => clearTimeout(pasteFallback.current), []);
   const navigateMessage = useCallback(
     (id: string) => {
@@ -1460,7 +1458,8 @@ const MessageContent = memo(
     actions: MessageActions;
   }) {
     const { newMessageIds, pendingMessage, messages, sending, stream, agentPhase } = controller;
-    const reduced = useMotionPreference();
+    const motionMode = useMotionMode();
+    const reduced = motionMode !== 'full';
     const displayedMessages = pendingMessage
       ? [...messages, { ...pendingMessage, text: stream }]
       : messages;
@@ -1499,9 +1498,18 @@ const MessageContent = memo(
           <motion.article
             key={m.id}
             data-message-id={m.id}
-            initial={newMessageIds.includes(m.id) ? { opacity: 0, y: 16, scale: 0.985 } : false}
+            initial={
+              newMessageIds.includes(m.id)
+                ? reduced
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 16, scale: 0.985 }
+                : false
+            }
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: reduced ? 0 : 0.65, ease: appleEase }}
+            transition={{
+              duration: reduced ? (motionMode === 'fade' ? quickFadeMs / 1000 : 0) : 0.65,
+              ease: appleEase,
+            }}
             className={`assistant-message assistant-message-${m.role}`}
             aria-label={m.role === 'user' ? '我的消息' : '助手回复'}
           >

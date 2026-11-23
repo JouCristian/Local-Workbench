@@ -8,7 +8,8 @@ import React, {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import { animate, useReducedMotion, type AnimationPlaybackControls } from 'motion/react';
+import { animate, type AnimationPlaybackControls } from 'motion/react';
+import { useMotionPreference } from '../../components/motion';
 // React Bits, MIT + Commons Clause. Local changes: Lucide icons and app easing.
 import { ChevronDown, Sparkles, Check } from 'lucide-react';
 import { appleEase } from '../../components/motion';
@@ -81,7 +82,7 @@ const ThoughtLine: React.FC<ThoughtLineProps> = ({
   className = '',
   style,
 }) => {
-  const reduce = useReducedMotion();
+  const reduce = useMotionPreference();
   const [autoSettled, setAutoSettled] = useState(false);
   const [open, setOpen] = useState(true);
   const isWorking = working && !autoSettled;

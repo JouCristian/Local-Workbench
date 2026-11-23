@@ -19,6 +19,30 @@ await writeFile(join(dataDir, 'initial-username.txt'), 'FixtureOwner');
 const snapshot = JSON.parse(await readFile('examples/generic.json', 'utf8'));
 const stamp = new Date().toISOString();
 for (const schedule of snapshot.schedules) schedule.completed_at = stamp;
+const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
+const completedTitle = '已完成动效测试';
+const completedTaskId = randomUUID();
+for (const task of snapshot.tasks) if (task.due_date === today) task.due_date = null;
+snapshot.tasks.push({
+  ...snapshot.tasks[0],
+  id: completedTaskId,
+  title: completedTitle,
+  due_date: today,
+  due_time: null,
+  status: 'done',
+  archived_at: null,
+});
+snapshot.schedules.push({
+  ...snapshot.schedules[0],
+  id: randomUUID(),
+  title: completedTitle,
+  task_id: completedTaskId,
+  date: today,
+  period: 'exact',
+  start_time: '12:00',
+  end_time: '13:00',
+  completed_at: stamp,
+});
 const legacyJson = join(dataDir, 'backups', 'before-restore-legacy.json');
 await writeFile(legacyJson, JSON.stringify(snapshot));
 const legacy = new DatabaseSync(join(dataDir, 'workbench.db'));
@@ -104,7 +128,8 @@ async function start() {
 function observeAccountEntrances() {
   window.accountEntrances = [];
   document.addEventListener('animationstart', ({ animationName, target }) => {
-    if (animationName === 'account-page-enter') window.accountEntrances.push(target.className);
+    if (['account-page-enter', 'account-page-fade'].includes(animationName))
+      window.accountEntrances.push(target.className);
   });
 }
 async function stop() {
@@ -234,6 +259,42 @@ async function sampleFields(control, startIndex, expanding) {
   }
 }
 
+async function sampleCompletedAgenda(section) {
+  const control = section.getByRole('checkbox', { name: '显示已完成' });
+  for (const show of [true, false]) {
+    const frames = await control.evaluate(async (toggle, title) => {
+      const area = toggle.closest('.today-agenda, .daily-agenda');
+      const result = [];
+      toggle.click();
+      await new Promise((done) => {
+        const start = performance.now();
+        const read = (now) => {
+          const slot = area.querySelector('.agenda-deadline-slot');
+          const card = [...area.querySelectorAll('.hour-event-position')].find((node) => node.textContent.includes(title));
+          result.push({ height: slot?.offsetHeight ?? 0, opacity: card ? Number(getComputedStyle(card).opacity) : 0 });
+          if (now - start < 440) requestAnimationFrame(read);
+          else done();
+        };
+        requestAnimationFrame(read);
+      });
+      return result;
+    }, completedTitle);
+    const height = Math.max(...frames.map((frame) => frame.height));
+    assert(height > 30 && frames.some((frame) => frame.height > 0 && frame.height < height));
+    assert(frames.some((frame) => frame.opacity > 0 && frame.opacity < 1));
+    assert.equal(frames.at(-1).opacity, show ? 1 : 0);
+    assert.equal(frames.at(-1).height, show ? height : 0);
+  }
+  await control.evaluate(async (toggle) => {
+    for (let i = 0; i < 4; i++) {
+      toggle.click();
+      await new Promise((done) => setTimeout(done, 35));
+    }
+  });
+  await section.locator('.agenda-deadline-slot').waitFor({ state: 'detached' });
+  assert(!(await control.isChecked()));
+}
+
 try {
   await start();
   await button('开始迁移').waitFor();
@@ -269,8 +330,10 @@ try {
 
   const nav = page.getByRole('navigation', { name: '主要导航' });
   const completed = dashboard().getByRole('checkbox', { name: '显示已完成' });
+  await sampleCompletedAgenda(dashboard().locator('.today-agenda'));
   await completed.check();
   await nav.getByRole('button', { name: '日程', exact: true }).click();
+  await sampleCompletedAgenda(page.locator('.schedule-page .daily-agenda'));
   await nav.getByRole('button', { name: '总览', exact: true }).click();
   assert(await completed.isChecked());
   await completed.uncheck();
@@ -517,7 +580,42 @@ try {
   await login('OwnerRenamed', recoveredPassword);
   const final = (await invoke('auth_bootstrap')).login;
   assert.equal((await business(final.token, 'projects')).length, exported.projects.length);
+  await button('设置').click();
+  const lessMotion = page.getByRole('switch', { name: '减少动画效果' });
+  await lessMotion.scrollIntoViewIfNeeded();
+  await lessMotion.focus();
+  await page.keyboard.press('Space');
+  assert.equal(await lessMotion.getAttribute('aria-checked'), 'true');
+  const color = await lessMotion.evaluate((control) => getComputedStyle(control).getPropertyValue('--primary').trim());
+  assert(color);
+  await page.screenshot({ path: `${output}/motion-setting.png` });
+  const reducedFrames = await button('总览').evaluate(async (navButton) => {
+    const frames = [];
+    navButton.click();
+    await new Promise((done) => {
+      const start = performance.now();
+      const read = (now) => {
+        const panel = document.querySelector('[data-page="dashboard"][data-present="true"]');
+        if (panel) {
+          const style = getComputedStyle(panel);
+          frames.push({ transform: style.transform, opacity: Number(style.opacity), clip: style.clipPath });
+        }
+        if (now - start < 200) requestAnimationFrame(read);
+        else done();
+      };
+      requestAnimationFrame(read);
+    });
+    return frames;
+  });
+  assert(reducedFrames.some((frame) => frame.opacity > 0 && frame.opacity < 1));
+  assert(reducedFrames.every((frame) => frame.transform === 'none' && frame.clip === 'none'));
+  assert.equal(reducedFrames.at(-1).opacity, 1);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await invoke('plugin:window|set_background_color', { label: 'main', value: '#101319' });
+  await invoke('plugin:webview|set_webview_background_color', { label: 'main', value: '#101319' });
   await logout();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--account-cover').trim()), '#101319');
+  assert(await page.locator('html[data-reduce-motion]').count());
   assert.equal(
     createHash('sha256')
       .update(await readFile(join(dataDir, 'workbench.db')))
@@ -526,6 +624,10 @@ try {
   );
   assert.deepEqual(issues, []);
   assert.deepEqual([...external], []);
+  await stop();
+  await start();
+  await button('登录').waitFor();
+  assert.equal(await page.locator('html[data-reduce-motion]').count(), 1);
   console.log(
     'Windows Tauri offline: account setup, migrated scope, unrelated account isolation, credentials, remembered restart, recovery, avatars, JSON rollback, and login rate limit passed.',
   );

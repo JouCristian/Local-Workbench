@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { useMotionPreference } from './motion';
+import { appleEase, quickFadeMs, useMotionMode, useMotionPreference } from './motion';
 import { scheduleTasksTransition as preset } from '../presentation/routeTransitions';
 import type { MotionIntent } from '../presentation/navigation';
 
@@ -36,21 +36,30 @@ function Pane({
   present: boolean;
   finish: (sequence: number) => void;
 }) {
-  const reduced = useMotionPreference(),
-    run = useContext(TransitionContext);
+  const mode = useMotionMode();
+  const reduced = mode !== 'full';
+  const run = useContext(TransitionContext);
   const calendarLevel = run.axis === 'depth';
   const enterY = run.axis === 'y' ? preset.enterOffsetPx : calendarLevel ? 24 : 0;
   const exitY = run.axis === 'y' ? preset.exitOffsetPx : calendarLevel ? 16 : 0;
   const keepSize = calendarLevel || run.preserveScale;
-  const clipPath = page || keepSize ? 'none' : 'inset(0% 0% 0% 0% round 0px)';
+  const clipPath = reduced || page || keepSize ? 'none' : 'inset(0% 0% 0% 0% round 0px)';
+  const fade = {
+    duration: mode === 'fade' ? quickFadeMs / 1000 : 0,
+    ease: appleEase,
+    x: { duration: 0 },
+    y: { duration: 0 },
+    scale: { duration: 0 },
+    clipPath: { duration: 0 },
+  };
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (page && ref.current)
       ref.current.dataset.motionState = reduced || run.sequence === 0 ? 'settled' : 'moving';
   }, [page, present, reduced, run.sequence]);
   useEffect(() => {
-    if (!present && reduced) finish(run.sequence);
-  }, [present, reduced, finish, run.sequence]);
+    if (!present && mode === 'system') finish(run.sequence);
+  }, [present, mode, finish, run.sequence]);
   useLayoutEffect(() => {
     if (!measure || !present || !ref.current) return;
     const el = ref.current,
@@ -90,15 +99,17 @@ function Pane({
         }
       }}
       initial={
-        reduced || run.sequence === 0
+        mode === 'system' || run.sequence === 0
           ? false
-          : {
-              x: run.axis === 'x' ? run.direction * preset.enterOffsetPx : 0,
-              y: run.direction * enterY,
-              scale: keepSize ? 1 : preset.enterScale,
-              clipPath,
-              opacity: run.enterOpacity ?? 0,
-            }
+          : reduced
+            ? { opacity: run.enterOpacity ?? 0 }
+            : {
+                x: run.axis === 'x' ? run.direction * preset.enterOffsetPx : 0,
+                y: run.direction * enterY,
+                scale: keepSize ? 1 : preset.enterScale,
+                clipPath,
+                opacity: run.enterOpacity ?? 0,
+              }
       }
       animate={
         present
@@ -108,21 +119,25 @@ function Pane({
               scale: 1,
               opacity: 1,
               clipPath,
-              transition: {
-                duration: reduced ? 0 : preset.enterMs / 1000,
-                ease: preset.ease,
-              },
+              transition: reduced
+                ? fade
+                : {
+                    duration: preset.enterMs / 1000,
+                    ease: preset.ease,
+                  },
             }
           : {
-              x: run.axis === 'x' ? -run.direction * preset.exitOffsetPx : 0,
-              y: -run.direction * exitY,
-              scale: keepSize ? 1 : preset.exitScale,
+              x: !reduced && run.axis === 'x' ? -run.direction * preset.exitOffsetPx : 0,
+              y: reduced ? 0 : -run.direction * exitY,
+              scale: reduced || keepSize ? 1 : preset.exitScale,
               clipPath,
               opacity: 0,
-              transition: {
-                duration: reduced ? 0 : preset.exitMs / 1000,
-                ease: preset.ease,
-              },
+              transition: reduced
+                ? fade
+                : {
+                    duration: preset.exitMs / 1000,
+                    ease: preset.ease,
+                  },
             }
       }
       style={{

@@ -34,6 +34,28 @@
     opacity: 0;
   }
 }
+:root[data-reduce-motion] *,
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after,
+:root[data-reduce-motion] *::backdrop {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+:root[data-reduce-motion]
+  :not(.account-workspace[data-entering='fade'], .welcome-content[data-entering='fade']),
+:root[data-reduce-motion] *::before,
+:root[data-reduce-motion] *::after,
+:root[data-reduce-motion] *::backdrop {
+  animation: none !important;
+}
+:root[data-reduce-motion]
+  button:active:not(:disabled):not(.nav-item):not(.date-cell):not(.window-controls button) {
+  transform: none;
+}
+:root[data-reduce-motion]:active-view-transition-type(color-scheme)::view-transition-old(root) {
+  animation-duration: 120ms;
+}
 /* A single width drives the grid and drawer, so reversal continues from the current size. */
 .app-shell {
   --sidebar-width: 230px;

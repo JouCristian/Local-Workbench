@@ -13,8 +13,19 @@ import {
 } from '../presentation/view';
 import { TaskCheck, completionExit } from './Items';
 import { ScheduleCheck } from './ScheduleCompletion';
-import { useMotionPreference } from './motion';
+import { appleEase, quickFadeMs, useMotionMode } from './motion';
 import type { EditorSpec } from './Editor';
+
+function useAgendaMotion() {
+  const mode = useMotionMode();
+  return {
+    reduced: mode !== 'full',
+    fade: {
+      duration: mode === 'full' ? 0.22 : mode === 'fade' ? quickFadeMs / 1000 : 0,
+      ease: appleEase,
+    },
+  };
+}
 
 export function useClock() {
   const [now, setNow] = useState(() => new Date());
@@ -42,7 +53,8 @@ function AgendaItem({
 }) {
   const { data } = useStore();
   const [intent, setIntent] = useState<boolean | null>(null);
-  const reduced = useMotionPreference();
+  const { reduced, fade } = useAgendaMotion();
+  const present = useIsPresent();
   const done = entryDone(entry) || intent === true;
   useEffect(() => {
     if (intent !== null && entryDone(entry) === intent) setIntent(null);
@@ -54,10 +66,11 @@ function AgendaItem({
       : entry.task && edit({ table: 'tasks', record: entry.task });
   return (
     <motion.div
-      initial={false}
+      initial={block ? false : { opacity: 0 }}
       animate={{ opacity: done ? 0.6 : 1 }}
-      transition={{ duration: reduced ? 0 : 0.18 }}
-      exit={completionExit(intent === true, reduced)}
+      transition={fade}
+      exit={block ? undefined : reduced ? { opacity: 0 } : completionExit(intent === true, false)}
+      inert={!present}
       className={`agenda-item ${block ? 'time-block' : ''} ${done ? 'is-done' : ''} ${entry.period === 'deadline' ? 'deadline-reminder' : ''}`}
       style={
         {
@@ -107,22 +120,22 @@ function AgendaItem({
 function AgendaGroup({
   title,
   entries,
-  showDone,
   edit,
 }: {
   title: string;
   entries: AgendaEntry[];
-  showDone: boolean;
   edit: (spec: EditorSpec) => void;
 }) {
-  const reduced = useMotionPreference(),
+  const { reduced, fade } = useAgendaMotion(),
     present = useIsPresent();
   return (
     <motion.section
       className="agenda-group"
-      initial={false}
+      initial={reduced ? { opacity: 0 } : { height: 0, opacity: 0, paddingBottom: 0 }}
+      animate={{ height: 'auto', opacity: 1, paddingBottom: 18 }}
+      transition={fade}
       inert={!present}
-      exit={completionExit(false, reduced)}
+      exit={reduced ? { opacity: 0 } : completionExit(false, false)}
     >
       <h3>{title}</h3>
       <AnimatePresence initial={false}>
@@ -159,13 +172,7 @@ export function FlexibleAgenda({
             (entry) => entry.period === period && (showDone || !entryDone(entry)),
           );
           return visible.length ? (
-            <AgendaGroup
-              key={period}
-              title={title}
-              entries={visible}
-              showDone={showDone}
-              edit={edit}
-            />
+            <AgendaGroup key={period} title={title} entries={visible} edit={edit} />
           ) : null;
         })}
       </AnimatePresence>
@@ -186,14 +193,16 @@ function CompactTimeNode({
   showDone: boolean;
   edit: (spec: EditorSpec) => void;
 }) {
-  const reduced = useMotionPreference(),
+  const { reduced, fade } = useAgendaMotion(),
     present = useIsPresent();
   return (
     <motion.div
       className="compact-time-node"
-      initial={false}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={fade}
       inert={!present}
-      exit={completionExit(false, reduced)}
+      exit={reduced ? { opacity: 0 } : completionExit(false, false)}
     >
       <time>{time}</time>
       <div className="compact-time-content">
@@ -266,6 +275,7 @@ export function HourTimeline({
   edit: (spec: EditorSpec) => void;
   fullDay?: boolean;
 }) {
+  const { fade } = useAgendaMotion();
   const unit = 56,
     start = fullDay ? 0 : 8 * 60,
     finish = 24 * 60;
@@ -287,7 +297,6 @@ export function HourTimeline({
             key="early"
             title="08:00 之前"
             entries={outside.filter((entry) => showDone || !entryDone(entry))}
-            showDone={showDone}
             edit={edit}
           />
         )}
@@ -309,9 +318,13 @@ export function HourTimeline({
             {placed
               .filter((item) => showDone || !entryDone(item.entry))
               .map((item) => (
-                <div
+                <motion.div
                   className="hour-event-position"
                   key={item.entry.key}
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0, pointerEvents: 'none' }}
+                  transition={fade}
                   style={{
                     top: ((item.start - start) / 60) * unit,
                     left: `${(item.lane / item.lanes) * 100}%`,
@@ -320,7 +333,7 @@ export function HourTimeline({
                   }}
                 >
                   <AgendaItem entry={item.entry} block edit={edit} />
-                </div>
+                </motion.div>
               ))}
           </AnimatePresence>
         </div>

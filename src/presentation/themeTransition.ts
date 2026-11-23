@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { ColorScheme } from '../domain/preferences';
+import { useMotionMode } from '../components/motion';
 
 export function useColorScheme(target: ColorScheme, ready: boolean): ColorScheme {
+  const motionMode = useMotionMode();
   const [scheme, setScheme] = useState(target);
   const hydrated = useRef(false);
 
@@ -20,7 +22,7 @@ export function useColorScheme(target: ColorScheme, ready: boolean): ColorScheme
     if (
       !document.startViewTransition ||
       !CSS.supports('selector(:active-view-transition-type(color-scheme))') ||
-      matchMedia('(prefers-reduced-motion: reduce)').matches
+      motionMode === 'system'
     ) {
       setScheme(target);
       return;
@@ -38,7 +40,7 @@ export function useColorScheme(target: ColorScheme, ready: boolean): ColorScheme
       cancelled = true;
       transition.skipTransition();
     };
-  }, [ready, target]);
+  }, [ready, target, motionMode]);
 
   return scheme;
 }

@@ -1,11 +1,34 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import type { CalendarEvent, Data } from '../domain/model';
 import { compareDeadlines, deadline, type AgendaEntry } from '../presentation/view';
 import { EventRow, TaskCheck, TaskScheduleCount } from './Items';
 import { ViewSwitch } from './PageTransition';
 import { FlexibleAgenda, HourTimeline } from './Timeline';
 import type { EditorSpec } from './Editor';
+import { appleEase, quickFadeMs, useMotionMode } from './motion';
+
+function DeadlineSlot({ children }: { children: ReactNode }) {
+  const mode = useMotionMode();
+  const present = useIsPresent();
+  const expand = mode === 'full';
+  return (
+    <motion.div
+      className="agenda-deadline-slot"
+      inert={!present}
+      initial={expand ? { height: 0, opacity: 0, y: -8 } : { opacity: 0 }}
+      animate={{ height: 'auto', opacity: 1, y: 0 }}
+      exit={expand ? { height: 0, opacity: 0, y: -8 } : { opacity: 0 }}
+      transition={{
+        duration: expand ? 0.32 : mode === 'fade' ? quickFadeMs / 1000 : 0,
+        ease: appleEase,
+      }}
+    >
+      {children}
+    </motion.div>
+  );
+}
 
 export function AgendaDeadlines({
   data,
@@ -32,59 +55,65 @@ export function AgendaDeadlines({
     tasks.findIndex((task) => task.id === selection?.id),
   );
   const task = tasks[index];
-  if (!task) return null;
   const remaining = tasks.length - 1;
   const heading = today ? '今日截止' : '当日截止';
-  const scheduleCount = data.schedules.filter((schedule) => schedule.task_id === task.id).length;
-  const countId = `${id}-${task.id}-schedule-count`;
-  const tone = deadline(task, now).tone;
+  const scheduleCount = task
+    ? data.schedules.filter((schedule) => schedule.task_id === task.id).length
+    : 0;
+  const countId = `${id}-${task?.id}-schedule-count`;
   return (
-    <div className="agenda-deadlines" role="region" aria-label={heading}>
-      <ViewSwitch
-        viewKey={task.id}
-        order={selection?.order}
-        layout="viewport"
-        className="agenda-deadline-switch"
-      >
-        <div className="agenda-deadline-item">
-          <TaskCheck key={task.id} task={task} />
-          <button
-            type="button"
-            className="agenda-deadline-task"
-            onClick={() => edit({ table: 'tasks', record: task })}
-            aria-label={`编辑任务：${task.title}`}
-            aria-describedby={scheduleCount ? countId : undefined}
-            title={task.title}
-          >
-            <span className="agenda-deadline-title">{task.title}</span>
-            <span className="agenda-deadline-meta">
-              <span className={`deadline-badge tone-${tone}`}>
-                {heading}
-                {task.due_time ? ` ${task.due_time}` : ''}
-              </span>
-              <TaskScheduleCount count={scheduleCount} id={countId} />
-              {scheduleCount === 0 && task.status !== 'done' && <span>待安排</span>}
-              {task.status === 'done' && <span>已完成</span>}
-            </span>
-          </button>
-        </div>
-      </ViewSwitch>
-      {remaining > 0 && (
-        <button
-          type="button"
-          className="text-button agenda-deadline-next"
-          aria-label={`查看另外 ${remaining} 条`}
-          title={`查看另外 ${remaining} 条`}
-          onClick={() => {
-            const next = tasks[(index + 1) % tasks.length];
-            setSelection((current) => ({ id: next.id, order: (current?.order ?? 0) + 1 }));
-          }}
-        >
-          <span>查看另外 {remaining} 条</span>
-          <ChevronRight size={14} aria-hidden="true" />
-        </button>
+    <AnimatePresence initial={false}>
+      {task && (
+        <DeadlineSlot key={date}>
+          <div className="agenda-deadlines" role="region" aria-label={heading}>
+            <ViewSwitch
+              viewKey={task.id}
+              order={selection?.order}
+              layout="viewport"
+              className="agenda-deadline-switch"
+            >
+              <div className="agenda-deadline-item">
+                <TaskCheck key={task.id} task={task} />
+                <button
+                  type="button"
+                  className="agenda-deadline-task"
+                  onClick={() => edit({ table: 'tasks', record: task })}
+                  aria-label={`编辑任务：${task.title}`}
+                  aria-describedby={scheduleCount ? countId : undefined}
+                  title={task.title}
+                >
+                  <span className="agenda-deadline-title">{task.title}</span>
+                  <span className="agenda-deadline-meta">
+                    <span className={`deadline-badge tone-${deadline(task, now).tone}`}>
+                      {heading}
+                      {task.due_time ? ` ${task.due_time}` : ''}
+                    </span>
+                    <TaskScheduleCount count={scheduleCount} id={countId} />
+                    {scheduleCount === 0 && task.status !== 'done' && <span>待安排</span>}
+                    {task.status === 'done' && <span>已完成</span>}
+                  </span>
+                </button>
+              </div>
+            </ViewSwitch>
+            {remaining > 0 && (
+              <button
+                type="button"
+                className="text-button agenda-deadline-next"
+                aria-label={`查看另外 ${remaining} 条`}
+                title={`查看另外 ${remaining} 条`}
+                onClick={() => {
+                  const next = tasks[(index + 1) % tasks.length];
+                  setSelection((current) => ({ id: next.id, order: (current?.order ?? 0) + 1 }));
+                }}
+              >
+                <span>查看另外 {remaining} 条</span>
+                <ChevronRight size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </DeadlineSlot>
       )}
-    </div>
+    </AnimatePresence>
   );
 }
 

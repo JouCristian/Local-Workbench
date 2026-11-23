@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { MoreHorizontal, Trash2, Pencil, Pin, PinOff } from 'lucide-react';
 import { errorMessage } from '../../state';
 import { Popover } from '../Controls';
-import { appleEase, useMotionPreference } from '../motion';
+import { appleEase, quickFadeMs, useMotionMode } from '../motion';
 import type { Conversation } from '../../domain/assistant';
 
 export function ConversationMenu({
@@ -155,7 +155,8 @@ export function ConversationMenu({
 }
 
 export function ContextCaption({ readLocal }: { readLocal: boolean }) {
-  const reduced = useMotionPreference();
+  const motionMode = useMotionMode();
+  const reduced = motionMode !== 'full';
   const [face, setFace] = useState({ value: readLocal, sequence: 0 });
   if (face.value !== readLocal) {
     // A returning boolean key would revive an exiting face and rotate it back.
@@ -169,10 +170,13 @@ export function ContextCaption({ readLocal }: { readLocal: boolean }) {
           key={face.sequence}
           data-caption-sequence={face.sequence}
           className="assistant-composer-caption"
-          initial={{ rotateX: -90, opacity: 0, y: 8 }}
+          initial={reduced ? { opacity: 0 } : { rotateX: -90, opacity: 0, y: 8 }}
           animate={{ rotateX: 0, opacity: 1, y: 0 }}
-          exit={{ rotateX: 90, opacity: 0, y: -8 }}
-          transition={{ duration: reduced ? 0 : 0.54, ease: appleEase }}
+          exit={reduced ? { opacity: 0 } : { rotateX: 90, opacity: 0, y: -8 }}
+          transition={{
+            duration: reduced ? (motionMode === 'fade' ? quickFadeMs / 1000 : 0) : 0.54,
+            ease: appleEase,
+          }}
           style={{ transformOrigin: '50% 50% -12px', backfaceVisibility: 'hidden' }}
         >
           {face.value

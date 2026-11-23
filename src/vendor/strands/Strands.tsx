@@ -33,6 +33,7 @@ interface StrandsProps {
   mode?: 'idle' | 'thinking' | 'output';
   contrast?: number;
   paused?: boolean;
+  reducedMotion?: boolean;
   intro?: boolean;
   lightMode?: boolean;
   maxDevicePixelRatio?: number;
@@ -71,6 +72,7 @@ interface StrandsConfig {
   mode: 'idle' | 'thinking' | 'output';
   contrast: number;
   paused: boolean;
+  reducedMotion: boolean;
   intro: boolean;
   lightMode: boolean;
   maxDevicePixelRatio: number;
@@ -457,6 +459,7 @@ export default function Strands({
   mode = 'idle',
   contrast = 1,
   paused = false,
+  reducedMotion = false,
   intro = true,
   lightMode = false,
   maxDevicePixelRatio = 2,
@@ -497,6 +500,7 @@ export default function Strands({
     mode,
     contrast,
     paused,
+    reducedMotion,
     intro,
     lightMode,
     maxDevicePixelRatio,
@@ -577,6 +581,7 @@ export default function Strands({
       typeof window.matchMedia === 'function'
         ? window.matchMedia('(prefers-reduced-motion: reduce)')
         : null;
+    const motionReduced = () => propsRef.current.reducedMotion || !!query?.matches;
     const st = {
       glass: propsRef.current.glass ? 1 : 0,
       glassFrom: propsRef.current.glass ? 1 : 0,
@@ -679,7 +684,7 @@ export default function Strands({
         st.paletteStart = performance.now();
         st.palette = { flat: initial ? flat : new Float32Array(st.paletteFrom), count: ROLES };
       }
-      const progress = query?.matches
+      const progress = motionReduced()
         ? 1
         : clamp((performance.now() - st.paletteStart) / 760, 0, 1);
       const eased = motionEase(progress);
@@ -706,7 +711,7 @@ export default function Strands({
         st.appearanceTarget = target;
         st.appearanceStart = now;
       }
-      const t = motionEase(query?.matches ? 1 : clamp((now - st.appearanceStart) / 760, 0, 1));
+      const t = motionEase(motionReduced() ? 1 : clamp((now - st.appearanceStart) / 760, 0, 1));
       st.appearance = st.appearanceFrom.map((v, i) => v + (st.appearanceTarget[i] - v) * t);
       container.dataset.appearance = st.appearance.map((v) => v.toFixed(3)).join(',');
       container.dataset.mode = p.mode;
@@ -772,7 +777,7 @@ export default function Strands({
       }
       const dt = st.last ? clamp((now - st.last) / 1000, 0, 0.05) : 0;
       st.last = now;
-      const reduced = !!query?.matches;
+      const reduced = motionReduced();
       updateAppearance(now);
       const nextGlass = p.glass ? 1 : 0;
       if (nextGlass !== st.glassTarget) {
@@ -869,7 +874,7 @@ export default function Strands({
     };
 
     const onDown = () => {
-      if (!propsRef.current.clickPulse || query?.matches) return;
+      if (!propsRef.current.clickPulse || motionReduced()) return;
       st.pulseV = Math.min(st.pulseV + 5, 10);
       container.dataset.pulses = String(Number(container.dataset.pulses || 0) + 1);
       if (!propsRef.current.pulseOnly) st.burst = Math.min(1.2, st.burst + 0.9);
@@ -946,7 +951,20 @@ export default function Strands({
   // Static/reduced-motion frames must still refresh when state or theme changes.
   useEffect(
     () => wakeRef.current?.(),
-    [colors, glass, energy, listening, level, lightMode, speed, intensity, opacity, mode, paused],
+    [
+      colors,
+      glass,
+      energy,
+      listening,
+      level,
+      lightMode,
+      speed,
+      intensity,
+      opacity,
+      mode,
+      paused,
+      reducedMotion,
+    ],
   );
   return (
     <div ref={containerRef} className={`strands-container ${className}`.trim()} style={style} />

@@ -37,7 +37,7 @@ import { Settings } from './pages/Settings';
 import { Profile } from './pages/Profile';
 import { CalendarPage } from './pages/Calendar';
 import { Editor, type EditorSpec } from './components/Editor';
-import { appleEase, useMotionPreference } from './components/motion';
+import { appleEase, useMotionMode } from './components/motion';
 import {
   Assistant,
   AssistantArtwork,
@@ -122,10 +122,15 @@ export default function App({
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, [page, compact]);
-  const reduced = useMotionPreference();
+  const motionMode = useMotionMode();
+  const reduced = motionMode !== 'full';
   useEffect(() => {
-    if (reduced) document.getAnimations().forEach((animation) => animation.finish());
-  }, [reduced]);
+    if (motionMode !== 'system') return;
+    for (const animation of document.getAnimations()) {
+      if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+      else animation.cancel();
+    }
+  }, [motionMode]);
   useEffect(() => {
     if (!compact || collapsed) return;
     sidebar.current?.querySelector<HTMLButtonElement>('nav button')?.focus({ preventScroll: true });

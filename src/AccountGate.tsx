@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App';
 import { Provider, errorMessage, useStore } from './state';
 import { Welcome } from './components/Welcome';
 import { Titlebar } from './components/Titlebar';
-import { accountEntranceMs, appleEase, useMotionPreference } from './components/motion';
+import { accountEntranceMs, appleEase, quickFadeMs, useMotionMode } from './components/motion';
 import {
   accountApi,
   attachSession,
@@ -29,12 +30,14 @@ export function AccountGate() {
   const [error, setError] = useState('');
   const [visit, retry] = useState(0);
   const [pendingLogin, setPendingLogin] = useState<Login>();
-  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const [workspaceEntrance, setWorkspaceEntrance] = useState<ReturnType<typeof useMotionMode>>();
   const [leaving, setLeaving] = useState(false);
   const [returning] = useState(() => sessionStorage.getItem(logoutHandoff) === '1');
-  const reduced = useMotionPreference();
+  const mode = useMotionMode();
+  const handoffSeconds = mode === 'full' ? 0.28 : mode === 'fade' ? quickFadeMs / 1000 : 0;
+  const reloading = useRef(false);
   const covered =
-    leaving || !!pendingLogin || (!!profile && !workspaceReady) || (!bootstrap && !error);
+    leaving || !!pendingLogin || (!!profile && !workspaceEntrance) || (!bootstrap && !error);
   const enter = (login: Login) => {
     attachSession(login.token);
     setProfile(login.profile);
@@ -66,9 +69,19 @@ export function AccountGate() {
     setLeaving(true);
   }
 
-  function onCovered() {
+  async function onCovered() {
     if (leaving) {
-      // Keep the cover painted during the reload that discards the old renderer and its pending callbacks.
+      if (reloading.current) return;
+      reloading.current = true;
+      // Match the WebView's clear color and the next document's first paint to this cover.
+      const color = getComputedStyle(document.documentElement)
+        .getPropertyValue('--account-cover')
+        .trim();
+      try {
+        await getCurrentWebviewWindow().setBackgroundColor(color);
+      } catch {
+        // The CSS cover still stays opaque when the host does not support this API.
+      }
       sessionStorage.setItem(logoutHandoff, '1');
       requestAnimationFrame(() => requestAnimationFrame(() => window.location.reload()));
     } else if (pendingLogin) {
@@ -82,13 +95,17 @@ export function AccountGate() {
       {profile && (
         <div
           className="account-workspace"
-          data-entering={workspaceReady && !reduced}
-          style={{ animationDuration: `${accountEntranceMs}ms` }}
+          data-entering={workspaceEntrance}
+          style={
+            workspaceEntrance === 'full'
+              ? { animationDuration: `${accountEntranceMs}ms` }
+              : undefined
+          }
           inert={covered}
         >
           <Provider key={profile.uid}>
             <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
-            <WorkspaceReady ready={() => setWorkspaceReady(true)} />
+            <WorkspaceReady ready={() => setWorkspaceEntrance((current) => current ?? mode)} />
           </Provider>
         </div>
       )}
@@ -109,18 +126,21 @@ export function AccountGate() {
             className="account-handoff"
             role="status"
             aria-label={leaving ? '正在返回登录页' : '正在准备工作台'}
-            initial={{ opacity: 0, backdropFilter: 'blur(0px)' }}
-            animate={{ opacity: 1, backdropFilter: reduced ? 'none' : 'blur(8px)' }}
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              backdropFilter: mode === 'full' && !leaving ? 'blur(8px)' : 'none',
+            }}
             exit={{
               opacity: 0,
               backdropFilter: 'none',
               transition: {
-                duration: reduced ? 0 : 0.28,
+                duration: handoffSeconds,
                 ease: appleEase,
                 backdropFilter: { duration: 0 },
               },
             }}
-            transition={{ duration: reduced ? 0 : 0.28, ease: appleEase }}
+            transition={{ duration: handoffSeconds, ease: appleEase }}
             onAnimationComplete={onCovered}
           >
             <span className="account-handoff-spinner" aria-hidden="true" />

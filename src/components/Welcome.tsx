@@ -6,7 +6,7 @@ import { accountApi, type AccountBootstrap, type Login } from '../data/session';
 import { useColorScheme } from '../presentation/themeTransition';
 import type { ThemePreference } from '../domain/preferences';
 import { RecoveryCodes } from './RecoveryCodes';
-import { accountEntranceMs, appleEase, useMotionPreference } from './motion';
+import { accountEntranceMs, appleEase, useMotionMode } from './motion';
 import { WelcomeFibers } from './WelcomeFibers';
 import mark from '../assets/welcome-mark.svg?inline';
 import darkMark from '../assets/welcome-mark-dark.svg?inline';
@@ -134,7 +134,8 @@ export function Welcome({
   onLogin: (login: Login) => void;
   titlebar: ReactNode;
 }) {
-  const reduced = useMotionPreference();
+  const motionMode = useMotionMode();
+  const reduced = motionMode !== 'full';
   const [theme, setTheme] = useState<ThemePreference>('system');
   const [darkSystem, setDarkSystem] = useState(
     () => matchMedia('(prefers-color-scheme: dark)').matches,
@@ -282,8 +283,10 @@ export function Welcome({
             <section
               className="welcome-content"
               data-mode={mode}
-              data-entering={returning && !reduced}
-              style={{ animationDuration: `${accountEntranceMs}ms` }}
+              data-entering={returning ? motionMode : undefined}
+              style={
+                motionMode === 'full' ? { animationDuration: `${accountEntranceMs}ms` } : undefined
+              }
               aria-labelledby="welcome-title"
             >
               <img

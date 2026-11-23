@@ -54,6 +54,12 @@
   margin-top: var(--agenda-center-space, 24px);
   margin-bottom: calc(var(--agenda-center-space, 24px) + 24px);
 }
+.agenda-deadline-slot {
+  display: flow-root;
+  flex: none;
+  min-width: 0;
+  overflow: clip;
+}
 .agenda-deadlines {
   container-type: inline-size;
   display: flex;
