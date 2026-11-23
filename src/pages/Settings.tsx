@@ -30,7 +30,13 @@ import example from '../../examples/generic.json';
 import { accents } from '../domain/preferences';
 import { Check } from 'lucide-react';
 
-export function Settings({ onAssistantSettings }: { onAssistantSettings: () => void }) {
+export function Settings({
+  onAssistantSettings,
+  mobile = false,
+}: {
+  onAssistantSettings: () => void;
+  mobile?: boolean;
+}) {
   const entrance = useContentEntrance();
   const reduceMotion = useReducedMotionSetting();
   const {
@@ -53,6 +59,14 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
   const [pending, setPending] = useState<Snapshot | null>(null),
     [working, setWorking] = useState(false),
     [result, setResult] = useState('');
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    if (!mobile || !navigator.serviceWorker) return;
+    const update = () => setOffline(!!navigator.serviceWorker.controller);
+    update();
+    navigator.serviceWorker.addEventListener('controllerchange', update);
+    return () => navigator.serviceWorker.removeEventListener('controllerchange', update);
+  }, [mobile]);
   useEffect(() => {
     repository.directory().then(setDirectory).catch(report);
     getVersion().then(setVersion).catch(report);
@@ -188,7 +202,7 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
             <div>
               <h3>减少动画效果</h3>
               <p id="reduce-motion-hint">
-                开启后，以短暂淡入淡出切换页面。始终遵循 Windows 的动画设置。
+                开启后，以短暂淡入淡出切换页面。始终遵循{mobile ? '系统' : ' Windows '}的动画设置。
               </p>
             </div>
             <SquishSwitch
@@ -296,7 +310,9 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
           <div className="storage-summary">
             <Database size={24} />
             <div>
-              <strong>SQLite · {total} 条记录</strong>
+              <strong>
+                {mobile ? 'IndexedDB' : 'SQLite'} · {total} 条记录
+              </strong>
               <p>
                 {data.projects.length} 项目 · {data.stages.length} 阶段 · {data.tasks.length} 任务 ·{' '}
                 {data.schedules.length} 日程 · {data.events.length} 事件
@@ -308,9 +324,24 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
             <input aria-label="应用数据目录" readOnly value={directory} />
           </label>
           <p className="field-hint">
-            数据库文件：workbench.db。恢复前的自动备份位于 backups
-            子目录，需自行定期清理。卸载前请导出备份。
+            {mobile
+              ? '账户与测试数据保存在当前浏览器。清除站点数据前请导出备份。'
+              : '数据库文件：workbench.db。恢复前的自动备份位于 backups 子目录，需自行定期清理。卸载前请导出备份。'}
           </p>
+          {mobile && (
+            <div className="mobile-install-help">
+              <p>
+                启动方式：
+                {document.documentElement.dataset.mobileMode === 'standalone'
+                  ? '独立 WebApp'
+                  : '浏览器'}
+              </p>
+              <p>离线缓存：{offline ? '已就绪' : '尚未就绪'}</p>
+              {document.documentElement.dataset.mobileMode !== 'standalone' && (
+                <p>iPhone Safari 可从分享菜单添加到主屏幕。</p>
+              )}
+            </div>
+          )}
         </motion.section>
         <motion.section variants={entrance} className="about-workbench">
           <ShieldCheck size={22} />
@@ -319,7 +350,11 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
               Local Workbench <span>v{version}</span>
             </h2>
             <p>本地优先 · 完全离线 · MIT 开源</p>
-            <p>核心功能无需账号、网络连接或在线服务。</p>
+            <p>
+              {mobile
+                ? '演示账户和工作台数据保存在此设备。'
+                : '核心功能无需账号、网络连接或在线服务。'}
+            </p>
           </div>
         </motion.section>
       </div>
@@ -335,7 +370,7 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
             action={async () => {
               const path = await restore(pending);
               setResult(`导入完成。原数据备份：${path}`);
-              notify('数据已导入并保存到 SQLite');
+              notify(mobile ? '数据已导入并保存到当前浏览器' : '数据已导入并保存到 SQLite');
             }}
           />
         )}

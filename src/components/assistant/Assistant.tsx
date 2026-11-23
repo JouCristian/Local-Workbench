@@ -275,7 +275,7 @@ export function AssistantArtwork({
     </>
   );
 }
-export function useAssistantController(active: boolean) {
+export function useAssistantController(active: boolean, mobile = false) {
   const readingPositions = useRef(new Map<string, ConversationReading>());
   const [artwork] = useState(() => {
     const elements = {
@@ -337,7 +337,7 @@ export function useAssistantController(active: boolean) {
     attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [settings, setSettings] = useState(false),
-    [sidebar, setSidebar] = useState(true),
+    [sidebar, setSidebar] = useState(() => !mobile || window.innerWidth > 760),
     [configured, setConfigured] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false),
     [loading, setLoading] = useState(false),

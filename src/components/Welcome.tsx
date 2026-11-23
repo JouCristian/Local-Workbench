@@ -123,6 +123,7 @@ export function Welcome({
   retry,
   blocked,
   returning,
+  onDemoLogin,
   onLogin,
   titlebar,
 }: {
@@ -131,6 +132,7 @@ export function Welcome({
   retry: () => void;
   blocked: boolean;
   returning: boolean;
+  onDemoLogin?: () => Promise<Login>;
   onLogin: (login: Login) => void;
   titlebar: ReactNode;
 }) {
@@ -413,6 +415,22 @@ export function Welcome({
                   >
                     <WelcomeText text={primaryLabel} icon={<UserRound />} reduced={reduced} />
                   </button>
+                  {onDemoLogin && mode === 'intro' && !busy && (
+                    <button
+                      type="button"
+                      className="welcome-text-button mobile-demo-entry"
+                      onClick={() => {
+                        setBusy(true);
+                        setError('');
+                        void onDemoLogin()
+                          .then(onLogin)
+                          .catch((error) => setError(errorMessage(error)))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      登录演示账户
+                    </button>
+                  )}
                   <WelcomeRow open={!setup && !recovering}>
                     <button
                       type="button"

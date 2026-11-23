@@ -6,7 +6,7 @@ import {
 } from './presentation/navigation';
 import { activeData } from './domain/records';
 import { ViewSwitch } from './components/PageTransition';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
 import { AccountAvatar } from './components/AccountAvatar';
@@ -61,17 +61,24 @@ export default function App({
   profile,
   onProfileChange,
   onLogout,
+  renderMobileNavigation,
 }: {
   profile: AccountProfile;
   onProfileChange: (profile: AccountProfile) => void;
   onLogout: () => Promise<void>;
+  renderMobileNavigation?: (
+    page: string,
+    go: (page: string) => void,
+    calendarParent: string,
+  ) => ReactNode;
 }) {
+  const mobile = !!renderMobileNavigation;
   const { data, loading, error, toast, reload, report } = useStore();
   const [page, setPage] = useState('dashboard'),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
   const [compact, setCompact] = useState(() => window.innerWidth <= 760);
-  const assistant = useAssistantController(page === 'assistant');
+  const assistant = useAssistantController(page === 'assistant', mobile);
   const [assistantCache] = useState(createAssistantViewCache);
   const sidebar = useRef<HTMLElement>(null),
     sidebarToggle = useRef<HTMLButtonElement>(null);
@@ -82,6 +89,7 @@ export default function App({
   const [scheduleDate, setScheduleDate] = useState(localDate());
   const [calendarDate, setCalendarDate] = useState(localDate());
   const [calendarVisit, setCalendarVisit] = useState(0);
+  const [calendarParent, setCalendarParent] = useState('dashboard');
   const transitionKey = `${page}:${page === 'tasks' ? selectedProject : page === 'calendar' ? calendarVisit : page === 'assistant' ? `${assistant.settings}:${assistant.viewSession}` : ''}`;
   const navigationPage = page === 'calendar' ? 'dashboard' : page;
   const order = (id: string) =>
@@ -102,6 +110,7 @@ export default function App({
     if (destination === 'tasks') setSelectedProject('independent');
   };
   const openCalendar = (date: string) => {
+    setCalendarParent(page === 'schedule' ? 'schedule' : 'dashboard');
     setCalendarDate(date);
     setCalendarVisit((value) => value + 1);
     navigate('calendar', calendarLevelIntent(-1));
@@ -170,8 +179,8 @@ export default function App({
   const unfinished = active.tasks.filter((t) => t.status !== 'done').length;
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
-      <div className="desktop-shell">
-        <Titlebar report={report} />
+      <div className={`desktop-shell${mobile ? ' mobile-workspace' : ''}`}>
+        {!mobile && <Titlebar report={report} />}
         <div
           className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''} ${compact ? 'compact-shell' : ''}`}
         >
@@ -299,9 +308,18 @@ export default function App({
               </span>
             </button>
           </aside>
-          <main inert={compact && !collapsed}>
+          <main inert={!mobile && compact && !collapsed}>
             <header className="topbar">
               <div>
+                {mobile && (
+                  <img
+                    className="mobile-brand-mark"
+                    src={workbenchLogo}
+                    alt="Local Workbench"
+                    width={25}
+                    height={25}
+                  />
+                )}
                 <button
                   className="icon-button"
                   ref={sidebarToggle}
@@ -324,6 +342,16 @@ export default function App({
                 </span>
               </div>
               <div className="topbar-actions">
+                {mobile && page === 'dashboard' && (
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="任务与项目"
+                    onClick={() => navigate('tasks')}
+                  >
+                    <ListTodo size={19} />
+                  </button>
+                )}
                 <button
                   className="icon-button assistant-entry"
                   aria-label="打开 AI 助手"
@@ -439,6 +467,7 @@ export default function App({
                         {page === 'assistant' && <AssistantViewHost cache={assistantCache} />}
                         {page === 'settings' && (
                           <Settings
+                            mobile={mobile}
                             onAssistantSettings={() => {
                               assistant.setSettings(true);
                               navigate('assistant');
@@ -450,6 +479,7 @@ export default function App({
                             profile={profile}
                             onProfileChange={onProfileChange}
                             onLogout={onLogout}
+                            onSettings={mobile ? () => navigate('settings') : undefined}
                           />
                         )}
                         {!['assistant', 'dashboard', 'calendar', 'schedule', 'profile'].includes(
@@ -496,6 +526,14 @@ export default function App({
             </AnimatePresence>
           </div>
         </div>
+        {renderMobileNavigation?.(
+          page,
+          (destination) => {
+            if (destination === 'assistant') assistant.setSettings(false);
+            navigate(destination);
+          },
+          calendarParent,
+        )}
         <AssistantViewCache cache={assistantCache} active={!loading && page === 'assistant'}>
           <Assistant controller={assistant} />
         </AssistantViewCache>

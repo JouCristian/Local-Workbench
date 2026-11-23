@@ -8,6 +8,7 @@ import {
   Fingerprint,
   LockKeyhole,
   LogOut,
+  Settings2,
   ShieldCheck,
   UserRound,
   type LucideIcon,
@@ -204,10 +205,12 @@ export function Profile({
   profile,
   onProfileChange,
   onLogout,
+  onSettings,
 }: {
   profile: AccountProfile;
   onProfileChange: (profile: AccountProfile) => void;
   onLogout: () => Promise<void>;
+  onSettings?: () => void;
 }) {
   const entrance = useContentEntrance();
   const { notify } = useStore();
@@ -239,6 +242,12 @@ export function Profile({
   return (
     <div className="profile-page">
       <motion.header className="profile-page-heading" variants={entrance}>
+        {onSettings && (
+          <button type="button" className="mobile-settings-entry" onClick={onSettings}>
+            <Settings2 size={17} />
+            设置
+          </button>
+        )}
         <h1>个人资料</h1>
         <p>管理你的账户信息与安全设置</p>
       </motion.header>
