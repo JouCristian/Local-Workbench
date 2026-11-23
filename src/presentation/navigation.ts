@@ -1,6 +1,6 @@
-export type MotionIntent = { axis: 'x' | 'y' | 'depth'; direction: 1 | -1 };
+export type MotionIntent = { axis: 'x' | 'y'; direction: 1 | -1 };
 export const calendarLevelIntent = (direction: 1 | -1): MotionIntent => ({
-  axis: 'depth',
+  axis: 'y',
   direction,
 });
 export const orderDirection = (from: number | string, to: number | string): 1 | -1 =>

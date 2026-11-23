@@ -41,9 +41,9 @@ describe('calendar navigation', () => {
         ?.tasks,
     ).toHaveLength(1);
   });
-  it('expresses hierarchy as depth instead of a horizontal slide', () => {
-    expect(calendarLevelIntent(-1)).toEqual({ axis: 'depth', direction: -1 });
-    expect(calendarLevelIntent(1)).toEqual({ axis: 'depth', direction: 1 });
+  it('keeps opposite vertical directions when changing calendar levels', () => {
+    expect(calendarLevelIntent(-1)).toEqual({ axis: 'y', direction: -1 });
+    expect(calendarLevelIntent(1)).toEqual({ axis: 'y', direction: 1 });
   });
 });
 describe('personal preferences', () => {

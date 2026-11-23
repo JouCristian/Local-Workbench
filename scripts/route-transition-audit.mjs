@@ -232,23 +232,32 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     await nav('总览').click();
     await page.waitForTimeout(900);
     const active = () => page.locator('.route-switch > [data-present="true"]');
-    const verifyDepth = async (label, direction) => {
-      assert.equal(await active().getAttribute('data-axis'), 'depth', `${label}: depth intent`);
+    const verifyVertical = async (label, direction) => {
+      assert.equal(await active().getAttribute('data-axis'), 'y', `${label}: vertical intent`);
       assert.equal(await active().getAttribute('data-direction'), direction, `${label}: direction`);
       assert(
-        await page.locator('.route-switch > .view-switch-pane').evaluateAll((panes) =>
-          panes.every((pane) => {
-            const style = getComputedStyle(pane);
-            const matrix = new DOMMatrixReadOnly(style.transform);
-            return style.clipPath === 'none' && matrix.m11 === 1 && matrix.m22 === 1;
-          }),
+        await page.locator('.route-switch > .view-switch-pane').evaluateAll(
+          (panes, direction) =>
+            panes.every((pane) => {
+              const style = getComputedStyle(pane);
+              const matrix = new DOMMatrixReadOnly(style.transform);
+              const incoming = pane.dataset.present === 'true';
+              return (
+                style.clipPath === 'none' &&
+                matrix.m41 === 0 &&
+                (incoming
+                  ? matrix.m42 * direction > 0 && matrix.m11 === 1
+                  : matrix.m42 * direction < 0 && matrix.m11 < 1)
+              );
+            }),
+          Number(direction),
         ),
-        `${label}: a page was scaled or clipped`,
+        `${label}: expected the normal vertical entry and exit`,
       );
     };
     await page.getByRole('button', { name: '查看月历', exact: true }).click();
     await page.waitForTimeout(120);
-    await verifyDepth('Month entry', '-1');
+    await verifyVertical('Month entry', '-1');
     await page.waitForTimeout(800);
     await active().getByRole('button', { name: '查看年份', exact: true }).click();
     await page.waitForTimeout(900);
@@ -258,14 +267,14 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
     assert(await active().locator('.month-calendar').isVisible(), 'Month return disappeared');
     await active().locator('.month-day:not(.outside-month)').first().click();
     await page.waitForTimeout(120);
-    await verifyDepth('Day entry', '1');
+    await verifyVertical('Day entry', '1');
     await page.waitForTimeout(800);
     await nav('总览').click();
     await page.waitForTimeout(900);
     assert.equal(
       await page.locator('.route-switch > .page-transition').count(),
       1,
-      'Zoom left a stale route',
+      'Calendar navigation left a stale route',
     );
     assert(
       await active().evaluate((el) => {
@@ -273,7 +282,7 @@ export async function auditRouteTransitions(page, { out, strict = true }) {
           matrix = new DOMMatrixReadOnly(style.transform);
         return style.opacity === '1' && matrix.m11 === 1 && matrix.m41 === 0 && matrix.m42 === 0;
       }),
-      'Returning from zoom did not settle at 1:1',
+      'Returning from the calendar did not settle at 1:1',
     );
   }
   await writeFile(`${out}/frames.json`, JSON.stringify(results, null, 2));

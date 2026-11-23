@@ -17,7 +17,6 @@ type TransitionRun = {
   direction: number;
   sequence: number;
   axis: MotionIntent['axis'];
-  preserveScale?: boolean;
   enterOpacity?: number;
 };
 const TransitionContext = createContext<TransitionRun>({ direction: 1, sequence: 0, axis: 'x' });
@@ -39,11 +38,7 @@ function Pane({
   const mode = useMotionMode();
   const reduced = mode !== 'full';
   const run = useContext(TransitionContext);
-  const calendarLevel = run.axis === 'depth';
-  const enterY = run.axis === 'y' ? preset.enterOffsetPx : calendarLevel ? 24 : 0;
-  const exitY = run.axis === 'y' ? preset.exitOffsetPx : calendarLevel ? 16 : 0;
-  const keepSize = calendarLevel || run.preserveScale;
-  const clipPath = reduced || page || keepSize ? 'none' : 'inset(0% 0% 0% 0% round 0px)';
+  const clipPath = reduced || page ? 'none' : 'inset(0% 0% 0% 0% round 0px)';
   const fade = {
     duration: mode === 'fade' ? quickFadeMs / 1000 : 0,
     ease: appleEase,
@@ -105,8 +100,8 @@ function Pane({
             ? { opacity: run.enterOpacity ?? 0 }
             : {
                 x: run.axis === 'x' ? run.direction * preset.enterOffsetPx : 0,
-                y: run.direction * enterY,
-                scale: keepSize ? 1 : preset.enterScale,
+                y: run.axis === 'y' ? run.direction * preset.enterOffsetPx : 0,
+                scale: preset.enterScale,
                 clipPath,
                 opacity: run.enterOpacity ?? 0,
               }
@@ -128,8 +123,8 @@ function Pane({
             }
           : {
               x: !reduced && run.axis === 'x' ? -run.direction * preset.exitOffsetPx : 0,
-              y: reduced ? 0 : -run.direction * exitY,
-              scale: reduced || keepSize ? 1 : preset.exitScale,
+              y: !reduced && run.axis === 'y' ? -run.direction * preset.exitOffsetPx : 0,
+              scale: reduced ? 1 : preset.exitScale,
               clipPath,
               opacity: 0,
               transition: reduced
@@ -165,7 +160,6 @@ export function ViewSwitch({
   children,
   className = '',
   layout = 'content',
-  preserveScale = false,
 }: {
   viewKey: string;
   order?: number;
@@ -174,7 +168,6 @@ export function ViewSwitch({
   page?: string;
   children: ReactNode;
   className?: string;
-  preserveScale?: boolean;
   /** The workspace owns viewport height; content sections animate measured height. */
   layout?: 'viewport' | 'content';
 }) {
@@ -251,7 +244,6 @@ export function ViewSwitch({
         direction: previous.current.direction,
         sequence: previous.current.sequence,
         axis: previous.current.axis,
-        preserveScale,
         enterOpacity: previous.current.enterOpacity,
       }}
     >

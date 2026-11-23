@@ -111,7 +111,6 @@ export function CalendarPage({
         axis={intent.axis}
         direction={intent.direction}
         order={year * 12 + number}
-        preserveScale
       >
         {level === 'month' ? (
           <div className="month-calendar" aria-label={`${year}年${number}月月历`}>

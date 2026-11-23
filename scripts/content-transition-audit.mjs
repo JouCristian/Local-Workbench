@@ -20,7 +20,7 @@ export async function auditContentTransitions(page, { out }) {
         const active = host.querySelector(':scope > [data-present="true"]');
         if (!first && active !== initial && active) {
           const m = new DOMMatrixReadOnly(getComputedStyle(active).transform);
-          first = { offset: Math.hypot(m.m41, m.m42), axis: active.dataset.axis };
+          first = { offset: Math.hypot(m.m41, m.m42), scale: m.m11 };
         }
       });
       poses.observe(host, {
@@ -58,6 +58,8 @@ export async function auditContentTransitions(page, { out }) {
       poses.disconnect();
       return { first, frames, panes: host.children.length };
     }, selector);
+    if (selector.startsWith('.calendar-page'))
+      assert(result.first, `${label}: calendar did not switch`);
     if (result.first) {
       const { frames, first } = result;
       assert(
@@ -68,30 +70,18 @@ export async function auditContentTransitions(page, { out }) {
         frames.some((f) => f.exit.includes(preset.exitMs)),
         `${label}: exit timing`,
       );
-      assert(
-        frames.every((f) => Math.abs(f.scale - 1) < 0.00001),
-        `${label}: entry scaled`,
-      );
-      const depth = first.axis === 'depth';
-      const calendar = selector.startsWith('.calendar-page');
-      const exitOffset = depth ? 16 : preset.exitOffsetPx;
-      const exitScale = calendar ? 1 : preset.exitScale;
-      assert(Math.abs(first.offset - (depth ? 24 : preset.enterOffsetPx)) < 0.01, `${label}: entry offset`);
+      assert(Math.abs(first.scale - preset.enterScale) < 0.00001, `${label}: entry scale`);
+      assert(Math.abs(first.offset - preset.enterOffsetPx) < 0.01, `${label}: entry offset`);
       assert(
         frames.some(
-          (f) => f.oldOffset !== null && Math.abs(f.oldOffset - exitOffset) < 0.5,
+          (f) => f.oldOffset !== null && Math.abs(f.oldOffset - preset.exitOffsetPx) < 0.5,
         ),
         `${label}: exit offset`,
       );
-      assert(frames.some((f) => f.oldScale !== null && Math.abs(f.oldScale - exitScale) < 0.001), `${label}: exit scale`);
-      if (calendar)
-        assert(
-          frames.every(
-            (f) => f.clipPath === 'none' && (f.oldClipPath === null || f.oldClipPath === 'none') &&
-              (f.oldScale === null || f.oldScale === 1),
-          ),
-          `${label}: calendar zoom or clipping returned`,
-        );
+      assert(
+        frames.some((f) => f.oldScale !== null && Math.abs(f.oldScale - preset.exitScale) < 0.001),
+        `${label}: exit scale`,
+      );
     }
     assert.equal(result.panes, 1, `${label}: stale content remained`);
     assert.equal(result.frames.at(-1).opacity, '1', `${label}: did not settle`);
@@ -187,6 +177,12 @@ export async function auditContentTransitions(page, { out }) {
       '.calendar-page > .view-switch',
       `${theme}/year`,
     );
+    for (const name of ['下一年', '上一年'])
+      await capture(
+        page.getByRole('button', { name, exact: true }),
+        '.calendar-page > .view-switch',
+        `${theme}/${name}`,
+      );
     await capture(
       page.locator('.year-month').first(),
       '.calendar-page > .view-switch',
