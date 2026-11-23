@@ -13,7 +13,8 @@
     "prebuild": "node scripts/build-icons.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build-sw.mjs",
     "preview": "vite preview",
-    "test": "node scripts/pwa-smoke.mjs"
+    "test": "node scripts/pwa-smoke.mjs",
+    "test:update": "node scripts/pwa-update.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

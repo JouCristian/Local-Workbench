@@ -27,5 +27,15 @@ createRoot(document.getElementById('root')!).render(
 );
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+  void navigator.serviceWorker
+    .register('/sw.js', { updateViaCache: 'none' })
+    .then((registration) => {
+      const checkForUpdate = () => {
+        if (document.visibilityState === 'visible' && navigator.onLine)
+          void registration.update().catch(() => {});
+      };
+      document.addEventListener('visibilitychange', checkForUpdate);
+      window.addEventListener('online', checkForUpdate);
+    })
+    .catch(() => {});
 }

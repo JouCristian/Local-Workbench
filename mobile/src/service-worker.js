@@ -2,13 +2,13 @@ const cachedPaths = new Set(PRECACHE);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) =>
-        cache.addAll(
-          PRECACHE.map((path) => new Request(path, { cache: 'reload', redirect: 'error' })),
-        ),
-      ),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(
+        PRECACHE.map((path) => new Request(path, { cache: 'reload', redirect: 'error' })),
+      );
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -30,8 +30,26 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  // Pages redirects /index.html to /. Safari needs a direct response for offline navigation.
-  const path = request.mode === 'navigate' ? '/' : url.pathname;
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request, {
+            cache: 'no-cache',
+            signal: AbortSignal.timeout(4000),
+          });
+          if (response.ok || response.status < 500) return response;
+        } catch {
+          // Use the installed release when the network is unavailable.
+        }
+        // Pages redirects /index.html to /. Safari needs a direct cached response.
+        const cache = await caches.open(CACHE);
+        return (await cache.match('/')) ?? Response.error();
+      })(),
+    );
+    return;
+  }
+  const path = url.pathname;
   if (!cachedPaths.has(path)) return;
 
   event.respondWith(

@@ -8,7 +8,7 @@
 2. 从主屏幕进入，点击「登录演示账户」。首次登录会生成项目、阶段、任务、日程、截止日期和历史对话等虚拟数据。可用 `demo` 和 `WorkbenchDemo24` 手动登录演示账户。演示数据可编辑，退出后保留。新注册的账户从空工作台开始。
 3. 在 Safari 和主屏幕 WebApp 各试一次底栏。进入日程，切换月历和年历。试试已有任务、关联日程、归档记录、主题和个人资料。
 4. 从「AI 助手 → API 与隐私设置」填写自己的 DeepSeek API Key。开启「读取本地工作台数据」，试问「检查主屏幕底栏这项任务安排了几次？」。也可以要求新建任务，检查待确认表单，确认后再到任务列表核对。
-5. 在「我的 → 设置」确认离线缓存已就绪。开飞行模式，再从主屏幕进入，检查本地数据和页面切换。更新时先联网打开一次，然后关闭 Safari 和已安装 WebApp 的站点窗口，再从图标启动。
+5. 在「我的 → 设置」确认离线缓存已就绪。开飞行模式，再从主屏幕进入，检查本地数据和页面切换。联网打开页面会优先获取最新版。已安装的旧版首次更新时，可联网打开后从多任务界面关闭 WebApp，再点主屏幕图标启动。
 
 ## 数据与平台
 
@@ -27,6 +27,7 @@ npm --prefix mobile run build
 npm --prefix mobile test
 npm exec --prefix mobile -- playwright install webkit
 npm --prefix mobile test -- --webkit
+npm --prefix mobile run test:update -- --webkit
 ```
 
 生产构建后也可用 `npm --prefix mobile run preview`。测试可用 `WORKBENCH_TEST_ORIGIN` 指向 HTTPS 部署地址。AI 测试使用模拟流式响应。
