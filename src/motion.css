@@ -34,7 +34,7 @@
     opacity: 0;
   }
 }
-:root[data-reduce-motion] *,
+:root[data-reduce-motion] :not(.squish-switch__track, .squish-switch__thumb),
 :root[data-reduce-motion] *::before,
 :root[data-reduce-motion] *::after,
 :root[data-reduce-motion] *::backdrop {

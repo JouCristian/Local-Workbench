@@ -30,7 +30,7 @@ export function AccountGate() {
   const [error, setError] = useState('');
   const [visit, retry] = useState(0);
   const [pendingLogin, setPendingLogin] = useState<Login>();
-  const [workspaceEntrance, setWorkspaceEntrance] = useState<ReturnType<typeof useMotionMode>>();
+  const [workspaceEntrance, setWorkspaceEntrance] = useState<'full' | 'fade' | 'settled'>();
   const [leaving, setLeaving] = useState(false);
   const [returning] = useState(() => sessionStorage.getItem(logoutHandoff) === '1');
   const mode = useMotionMode();
@@ -45,6 +45,11 @@ export function AccountGate() {
   useLayoutEffect(() => {
     sessionStorage.removeItem(logoutHandoff);
   }, []);
+  useLayoutEffect(() => {
+    if (workspaceEntrance && workspaceEntrance !== 'settled' && workspaceEntrance !== mode) {
+      setWorkspaceEntrance('settled');
+    }
+  }, [workspaceEntrance, mode]);
   useEffect(() => {
     let active = true;
     setError('');
@@ -95,17 +100,24 @@ export function AccountGate() {
       {profile && (
         <div
           className="account-workspace"
-          data-entering={workspaceEntrance}
+          data-entering={workspaceEntrance === 'settled' ? undefined : workspaceEntrance}
           style={
             workspaceEntrance === 'full'
               ? { animationDuration: `${accountEntranceMs}ms` }
               : undefined
           }
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setWorkspaceEntrance('settled');
+          }}
           inert={covered}
         >
           <Provider key={profile.uid}>
             <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
-            <WorkspaceReady ready={() => setWorkspaceEntrance((current) => current ?? mode)} />
+            <WorkspaceReady
+              ready={() =>
+                setWorkspaceEntrance((current) => current ?? (mode === 'system' ? 'settled' : mode))
+              }
+            />
           </Provider>
         </div>
       )}

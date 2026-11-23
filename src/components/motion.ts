@@ -31,6 +31,8 @@ export function motionPreference() {
 }
 export const useMotionMode = () => useSyncExternalStore(subscribe, motionPreference);
 export const useMotionPreference = () => useMotionMode() !== 'full';
+export const useSystemReducedMotion = () =>
+  useSyncExternalStore(subscribe, () => systemMotion.matches);
 export const useReducedMotionSetting = () =>
   useSyncExternalStore(subscribe, getReducedMotionSetting);
 export const quickFadeMs = 120;

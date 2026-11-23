@@ -295,6 +295,36 @@ async function sampleCompletedAgenda(section) {
   assert(!(await control.isChecked()));
 }
 
+async function sampleMotionSwitch(control, enabled) {
+  const frames = await control.evaluate(async (toggle) => {
+    const thumb = toggle.querySelector('.squish-switch__thumb');
+    const workspace = document.querySelector('.account-workspace');
+    const read = () => {
+      const { a: stretch, e: x } = new DOMMatrixReadOnly(getComputedStyle(thumb).transform);
+      return { x, stretch, workspace: getComputedStyle(workspace).transform };
+    };
+    const result = [read()];
+    toggle.click();
+    await new Promise((done) => {
+      const start = performance.now();
+      const frame = (now) => {
+        result.push(read());
+        if (now - start < 580) requestAnimationFrame(frame);
+        else done();
+      };
+      requestAnimationFrame(frame);
+    });
+    return result;
+  });
+  const from = frames[0].x;
+  const to = frames.at(-1).x;
+  assert(enabled ? to > from + 10 : to < from - 10);
+  assert(frames.some(({ x }) => x > Math.min(from, to) + 2 && x < Math.max(from, to) - 2));
+  assert(frames.some(({ stretch }) => stretch > 1.01));
+  assert(frames.every(({ workspace }) => workspace === 'none'));
+  assert.equal(await control.getAttribute('aria-checked'), String(enabled));
+}
+
 try {
   await start();
   await button('开始迁移').waitFor();
@@ -583,6 +613,11 @@ try {
   await button('设置').click();
   const lessMotion = page.getByRole('switch', { name: '减少动画效果' });
   await lessMotion.scrollIntoViewIfNeeded();
+  await page.locator('.account-workspace[data-entering]').waitFor({ state: 'detached' });
+  const entranceCount = await page.evaluate(() => window.accountEntrances.length);
+  await sampleMotionSwitch(lessMotion, true);
+  await sampleMotionSwitch(lessMotion, false);
+  assert.equal(await page.evaluate(() => window.accountEntrances.length), entranceCount);
   await lessMotion.focus();
   await page.keyboard.press('Space');
   assert.equal(await lessMotion.getAttribute('aria-checked'), 'true');

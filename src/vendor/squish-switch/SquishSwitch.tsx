@@ -17,7 +17,7 @@ import {
   useTransform,
   useVelocity,
 } from 'motion/react';
-import { useMotionPreference } from '../../components/motion';
+import { useSystemReducedMotion } from '../../components/motion';
 import './SquishSwitch.css';
 
 export interface SquishSwitchProps {
@@ -82,7 +82,8 @@ const SquishSwitch: React.FC<SquishSwitchProps> = ({
   className = '',
   id,
 }) => {
-  const reduce = useMotionPreference();
+  // The app preference this control changes must not cut off its own feedback.
+  const reduce = useSystemReducedMotion();
   const inset = Math.max(3, Math.round(height * 0.11));
   const thumb = height - inset * 2;
   const min = inset;
