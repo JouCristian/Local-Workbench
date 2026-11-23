@@ -5,7 +5,9 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE)
       .then((cache) =>
-        cache.addAll(PRECACHE.map((path) => new Request(path, { cache: 'reload' }))),
+        cache.addAll(
+          PRECACHE.map((path) => new Request(path, { cache: 'reload', redirect: 'error' })),
+        ),
       ),
   );
 });
@@ -28,7 +30,8 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  const path = request.mode === 'navigate' ? '/index.html' : url.pathname;
+  // Pages redirects /index.html to /. Safari needs a direct response for offline navigation.
+  const path = request.mode === 'navigate' ? '/' : url.pathname;
   if (!cachedPaths.has(path)) return;
 
   event.respondWith(

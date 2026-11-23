@@ -15,5 +15,5 @@ for (const path of precache) hash.update(path).update(await readFile(new URL(pat
 const release = hash.digest('hex').slice(0, 16);
 await writeFile(
   new URL('sw.js', dist),
-  `const CACHE = 'workbench-mobile-${release}';\nconst PRECACHE = ${JSON.stringify(precache.map((path) => `/${path}`))};\n${worker}`,
+  `const CACHE = 'workbench-mobile-${release}';\nconst PRECACHE = ${JSON.stringify(precache.map((path) => (path === 'index.html' ? '/' : `/${path}`)))};\n${worker}`,
 );

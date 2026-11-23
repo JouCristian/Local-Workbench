@@ -23,6 +23,7 @@ try {
   await page.goto(origin);
   await heading('工作台').waitFor();
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+  assert(await page.evaluate(async () => (await caches.match('/'))?.redirected === false));
 
   const manifest = await (await context.request.get(`${origin}/manifest.webmanifest`)).json();
   assert.equal(manifest.display, 'standalone');

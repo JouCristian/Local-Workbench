@@ -24,14 +24,14 @@ npm --prefix mobile run preview
 
 目标地址为 `https://workbench.zoujunyispace.cn`。在拥有 `zoujunyispace.cn` 的 Cloudflare 账户内，新建一个独立的 **Pages** 项目并使用 **Direct Upload**。项目名可用 `local-workbench-mobile`。如果名称已被占用，使用一个新名称。上传 `mobile/dist/` 的内容或以其内容为根目录的 ZIP。
 
-发布后先访问新项目的 `*.pages.dev` 地址，再在该项目的「自定义域」添加 `workbench.zoujunyispace.cn`。Cloudflare 托管同账户区域时会为该子域添加 CNAME。若界面提示同名记录已存在，先核对归属。等待自定义域状态和 HTTPS 证书显示为有效后再做实机验收。
+发布后先访问新项目的 `*.pages.dev` 地址，再在该项目的「自定义域」添加 `workbench.zoujunyispace.cn`。如果验证显示 `CNAME record not set`，在 `zoujunyispace.cn` 的 DNS 记录中新增 `workbench` 的 CNAME，指向 `local-workbench-mobile.pages.dev`，启用代理。若界面提示同名记录已存在，先核对归属。等待自定义域状态和 HTTPS 证书显示为有效后再做实机验收。
 
 也可以用 Wrangler 导入相同产物。先在浏览器完成 OAuth 授权，然后确认 `pages project list` 显示的是目标账户。下面的创建命令仅用于一个新的项目。
 
 ```powershell
 npx --yes wrangler@4 login --scopes account:read user:read pages:write zone:read
 npx --yes wrangler@4 pages project list
-npx --yes wrangler@4 pages project create local-workbench-mobile --production-branch main
+npx --yes wrangler@4 pages project create local-workbench-mobile --production-branch main --force
 npx --yes wrangler@4 pages deploy mobile/dist --project-name local-workbench-mobile --branch main
 ```
 
