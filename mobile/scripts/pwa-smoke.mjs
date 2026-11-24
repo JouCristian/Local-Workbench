@@ -18,9 +18,10 @@ try {
     timezoneId: 'Asia/Shanghai',
   });
   if (useWebKit)
-    await context.addInitScript(() =>
-      Object.defineProperty(navigator, 'standalone', { value: true }),
-    );
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { value: true });
+      Object.defineProperty(window, 'requestIdleCallback', { value: undefined });
+    });
   // WebKit does not route fetches issued by a service-worker-controlled page through Playwright.
   await context.addInitScript(() => {
     const fetchNetwork = window.fetch.bind(window);
@@ -44,6 +45,13 @@ try {
   const go = async (tabName, routeName) => {
     await tab(tabName).tap();
     await active(routeName).waitFor();
+  };
+  const openIndependent = async () => {
+    await active('dashboard').getByRole('button', { name: '任务与项目', exact: true }).tap();
+    await active('library')
+      .getByRole('button', { name: /^独立任务/ })
+      .tap();
+    await active('independent').waitFor();
   };
   const signIn = () => button('登录演示账户').tap();
   const signOut = async () => {
@@ -70,8 +78,10 @@ try {
   await signIn();
   await active('dashboard').waitFor();
   await page.locator('.account-handoff').waitFor({ state: 'hidden' });
-  await active('dashboard').getByText('时间地平线', { exact: true }).waitFor();
-  await active('dashboard').getByRole('button', { name: '移动端交互测试', exact: true }).waitFor();
+  await active('dashboard')
+    .getByRole('button', { name: /^今日安排/ })
+    .waitFor();
+  assert.equal(await active('dashboard').getByText('移动端交互测试', { exact: true }).count(), 0);
   for (const [width, height] of [
     [320, 568],
     [390, 844],
@@ -94,36 +104,79 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await go('日程', 'schedule');
   await active('schedule').getByText('当天安排', { exact: true }).waitFor();
-  await active('schedule').getByRole('checkbox', { name: '显示已完成' }).check();
+  assert.equal(await active('schedule').getByText('底栏第一轮体验', { exact: true }).count(), 0);
+  await active('schedule')
+    .getByRole('button', { name: /^已完成/ })
+    .tap();
+  await active('schedule').getByText('底栏第一轮体验', { exact: true }).waitFor();
   await active('schedule').getByText('复测主屏幕模式', { exact: true }).waitFor();
+  await active('schedule').getByRole('button', { name: '查看当天时间轴' }).tap();
+  await active('timeline').locator('.hour-timeline').waitFor();
+  await active('timeline').getByRole('button', { name: '返回日程' }).tap();
+  await active('schedule')
+    .getByRole('button', { name: /^当天截止/ })
+    .tap();
+  await active('day-deadlines').getByText('检查主屏幕底栏', { exact: true }).waitFor();
+  await active('day-deadlines').getByRole('button', { name: '返回日程' }).tap();
   await active('schedule').getByRole('button', { name: '查看月历', exact: true }).tap();
   await active('calendar').locator('.month-calendar').waitFor();
   await active('calendar').getByRole('button', { name: '查看年份' }).tap();
   await active('calendar').locator('.year-calendar').waitFor();
 
   await go('工作台', 'dashboard');
-  await button('任务与项目').tap();
-  await active('tasks').waitFor();
-  await active('tasks').getByRole('button', { name: '新建任务', exact: true }).tap();
+  await active('dashboard')
+    .getByRole('button', { name: /^进行中的项目/ })
+    .tap();
+  await active('projects')
+    .getByRole('button', { name: /^移动端交互测试/ })
+    .tap();
+  const stage = active('project').getByRole('button', { name: /第一轮体验/ });
+  assert.equal(await stage.getAttribute('aria-expanded'), 'false');
+  await stage.tap();
+  await active('project').getByText('检查主屏幕底栏', { exact: true }).waitFor();
+  await active('project').getByRole('button', { name: '返回项目' }).tap();
+  await active('projects').getByRole('button', { name: '返回工作台' }).tap();
+  await openIndependent();
+  await active('independent').getByRole('button', { name: '新建任务', exact: true }).tap();
   let editor = page.getByRole('dialog');
   await editor.getByLabel('任务标题', { exact: true }).fill('手机验收新增任务');
+  assert.equal(
+    await editor.getByRole('button', { name: '任务属性' }).getAttribute('aria-expanded'),
+    'false',
+  );
   await editor.getByRole('button', { name: '保存任务', exact: true }).tap();
   await editor.waitFor({ state: 'hidden' });
-  await active('tasks').getByText('手机验收新增任务', { exact: true }).waitFor();
+  await active('independent').getByText('手机验收新增任务', { exact: true }).waitFor();
 
   await go('我的', 'profile');
   await active('profile').getByRole('button', { name: '设置', exact: true }).tap();
-  await active('settings')
+  assert.equal(
+    await active('settings')
+      .getByText(/IndexedDB/)
+      .count(),
+    0,
+  );
+  await active('settings').getByRole('button', { name: '关于与离线' }).tap();
+  await active('about')
     .getByText(/IndexedDB/)
     .waitFor();
-  await active('settings').getByText('离线缓存：已就绪', { exact: true }).waitFor();
+  await active('about').getByText('离线缓存：已就绪', { exact: true }).waitFor();
   assert(
-    await active('settings')
+    await active('about')
       .getByText(useWebKit ? '启动方式：独立 WebApp' : '启动方式：浏览器', { exact: true })
       .isVisible(),
   );
 
   await go('AI 助手', 'assistant');
+  await active('assistant').getByRole('button', { name: '查看历史对话' }).tap();
+  await active('assistant')
+    .getByRole('button', { name: /^安排今天的复习/ })
+    .waitFor();
+  assert.equal(
+    await active('assistant').getByRole('textbox', { name: '给 AI 助手的消息' }).count(),
+    0,
+  );
+  await active('assistant').getByRole('button', { name: '返回当前对话' }).tap();
   await active('assistant')
     .getByRole('button', { name: /连接你的 DeepSeek/ })
     .tap();
@@ -185,6 +238,34 @@ try {
     return `data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`;
   });
   const composer = active('assistant').getByRole('textbox', { name: '给 AI 助手的消息' });
+  if (useWebKit) {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.waitForFunction(() => {
+      const field = document.querySelector('textarea[aria-label="给 AI 助手的消息"]');
+      const rect = field?.getBoundingClientRect();
+      return rect && rect.right <= visualViewport.width && rect.bottom <= visualViewport.height;
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await composer.focus();
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport, 'height', {
+        configurable: true,
+        get: () => innerHeight - 290,
+      });
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await nav.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => {
+      const field = document.querySelector('textarea[aria-label="给 AI 助手的消息"]');
+      return field?.getBoundingClientRect().bottom <= visualViewport.height + 1;
+    });
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      document.activeElement.blur();
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await nav.waitFor();
+  }
   await composer.fill('为我创建一个任务');
   await active('assistant').getByRole('button', { name: '发送消息', exact: true }).tap();
   const confirm = active('assistant').getByRole('button', { name: '确认并保存 1 项', exact: true });
@@ -212,8 +293,8 @@ try {
   await active('assistant').getByText('检查主屏幕底栏共有三次安排。', { exact: true }).waitFor();
   assert.equal(readCalls, 1);
   await go('工作台', 'dashboard');
-  await button('任务与项目').tap();
-  await active('tasks').getByText('助手确认后新增任务', { exact: true }).waitFor();
+  await openIndependent();
+  await active('independent').getByText('助手确认后新增任务', { exact: true }).waitFor();
 
   await signOut();
   await button('注册').tap();
@@ -230,9 +311,11 @@ try {
     await active('dashboard').getByRole('button', { name: '移动端交互测试', exact: true }).count(),
     0,
   );
-  await button('任务与项目').tap();
-  await active('tasks').waitFor();
-  assert.equal(await active('tasks').getByText('助手确认后新增任务', { exact: true }).count(), 0);
+  await openIndependent();
+  assert.equal(
+    await active('independent').getByText('助手确认后新增任务', { exact: true }).count(),
+    0,
+  );
   await signOut();
   await signIn();
   await active('dashboard').waitFor();
@@ -244,11 +327,11 @@ try {
   await signIn();
   await active('dashboard').waitFor();
   await page.locator('.account-handoff').waitFor({ state: 'hidden' });
-  await button('任务与项目').tap();
-  await active('tasks').getByText('手机验收新增任务', { exact: true }).waitFor();
+  await openIndependent();
+  await active('independent').getByText('手机验收新增任务', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${useWebKit ? 'WebKit / standalone' : 'Chromium / browser'}: viewport, demo login, account isolation, desktop pages, task persistence, AI query and confirmation, offline restart`,
+    `PASS ${useWebKit ? 'WebKit / standalone' : 'Chromium / browser'}: viewport, drill-downs, demo login, account isolation, task persistence, AI history/query/confirmation, offline restart`,
   );
 } finally {
   await browser?.close();

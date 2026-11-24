@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type CSSProperties,
+} from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import App from './App';
 import { Provider, errorMessage, useStore } from './state';
 import { Welcome } from './components/Welcome';
 import { Titlebar } from './components/Titlebar';
@@ -25,11 +31,18 @@ function WorkspaceReady({ ready }: { ready: () => void }) {
 }
 
 export function AccountGate({
-  renderMobileNavigation,
+  Workspace,
+  mobile = false,
   onDemoLogin,
-}: Pick<React.ComponentProps<typeof App>, 'renderMobileNavigation'> & {
+}: {
+  Workspace: ComponentType<{
+    profile: AccountProfile;
+    onProfileChange: (profile: AccountProfile) => void;
+    onLogout: () => Promise<void>;
+  }>;
+  mobile?: boolean;
   onDemoLogin?: () => Promise<Login>;
-} = {}) {
+}) {
   const [bootstrap, setBootstrap] = useState<AccountBootstrap>();
   const [profile, setProfile] = useState<AccountProfile>();
   const [error, setError] = useState('');
@@ -88,7 +101,7 @@ export function AccountGate({
   }
 
   useEffect(() => {
-    if (!renderMobileNavigation || (!leaving && !pendingLogin)) return;
+    if (!mobile || (!leaving && !pendingLogin)) return;
     const timer = window.setTimeout(() => {
       if (leaving) finishMobileLogout();
       else if (pendingLogin) {
@@ -97,7 +110,7 @@ export function AccountGate({
       }
     }, handoffSeconds * 1000);
     return () => window.clearTimeout(timer);
-  }, [renderMobileNavigation, leaving, pendingLogin, handoffSeconds]);
+  }, [mobile, leaving, pendingLogin, handoffSeconds]);
 
   async function onCovered() {
     if (leaving) {
@@ -137,12 +150,7 @@ export function AccountGate({
           inert={covered}
         >
           <Provider key={profile.uid}>
-            <App
-              profile={profile}
-              onProfileChange={setProfile}
-              onLogout={logout}
-              renderMobileNavigation={renderMobileNavigation}
-            />
+            <Workspace profile={profile} onProfileChange={setProfile} onLogout={logout} />
             <WorkspaceReady
               ready={() =>
                 setWorkspaceEntrance((current) => current ?? (mode === 'system' ? 'settled' : mode))
@@ -160,10 +168,12 @@ export function AccountGate({
           returning={returning}
           onDemoLogin={onDemoLogin}
           onLogin={setPendingLogin}
-          titlebar={<Titlebar welcome report={(error) => setError(errorMessage(error))} />}
+          titlebar={
+            mobile ? null : <Titlebar welcome report={(error) => setError(errorMessage(error))} />
+          }
         />
       )}
-      {renderMobileNavigation ? (
+      {mobile ? (
         <div
           className="account-handoff mobile-account-handoff"
           data-covered={covered}

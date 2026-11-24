@@ -65,14 +65,18 @@ function TaskList({
 export function Tasks({
   edit,
   initialProject = 'independent',
+  mobileScope,
 }: {
   edit: (spec: EditorSpec) => void;
   initialProject?: string;
+  mobileScope?: 'independent' | 'projects' | 'archive';
 }) {
   const entrance = useContentEntrance(),
     { data, save, busy, archive, batchTasks } = useStore(),
     active = activeData(data);
-  const [scope, setScope] = useState(initialProject === 'independent' ? 'independent' : 'projects'),
+  const [scope, setScope] = useState<string>(
+      mobileScope ?? (initialProject === 'independent' ? 'independent' : 'projects'),
+    ),
     [filter, setFilter] = useState('open'),
     [query, setQuery] = useState(''),
     [quick, setQuick] = useState(''),
@@ -191,9 +195,17 @@ export function Tasks({
     else void applyBatch(action).catch(() => {});
   }
   return (
-    <div className="tasks-page">
+    <div className={`tasks-page${mobileScope ? ' mobile-tasks' : ''}`}>
       <motion.div variants={entrance} className="page-heading">
-        <h1>{scope === 'independent' ? '独立任务' : scope === 'projects' ? '项目' : '归档'}</h1>
+        <h1>
+          {scope === 'independent'
+            ? '独立任务'
+            : scope === 'projects'
+              ? mobileScope
+                ? (active.projects.find((p) => p.id === projectFilter)?.title ?? '项目')
+                : '项目'
+              : '归档'}
+        </h1>
         <div className="button-group">
           <button
             disabled={busy || (!results.length && !selecting)}
@@ -207,7 +219,7 @@ export function Tasks({
             {selecting ? <X size={16} /> : <ListChecks size={16} />}{' '}
             {selecting ? '取消选择' : '批量选择'}
           </button>
-          {scope !== 'archive' && (
+          {!mobileScope && scope !== 'archive' && (
             <button onClick={() => edit({ table: 'projects' })}>
               <Folder size={16} />
               新建项目
@@ -221,25 +233,27 @@ export function Tasks({
           )}
         </div>
       </motion.div>
-      <div className="task-category-tabs" role="group" aria-label="任务分类">
-        {[
-          ['independent', '独立任务', Inbox],
-          ['projects', '项目', Folder],
-          ['archive', '归档', Archive],
-        ].map(([key, label, Icon]) => (
-          <button
-            key={key as string}
-            className={scope === key ? 'selected' : ''}
-            aria-pressed={scope === key}
-            onClick={() => {
-              setScope(key as string);
-              setQuickError('');
-            }}
-          >
-            {typeof Icon !== 'string' && <Icon size={16} />} {label as string}
-          </button>
-        ))}
-      </div>
+      {!mobileScope && (
+        <div className="task-category-tabs" role="group" aria-label="任务分类">
+          {[
+            ['independent', '独立任务', Inbox],
+            ['projects', '项目', Folder],
+            ['archive', '归档', Archive],
+          ].map(([key, label, Icon]) => (
+            <button
+              key={key as string}
+              className={scope === key ? 'selected' : ''}
+              aria-pressed={scope === key}
+              onClick={() => {
+                setScope(key as string);
+                setQuickError('');
+              }}
+            >
+              {typeof Icon !== 'string' && <Icon size={16} />} {label as string}
+            </button>
+          ))}
+        </div>
+      )}
       <motion.div variants={entrance} className="task-toolbar">
         {scope !== 'archive' && (
           <div className="segmented" role="group" aria-label="任务状态筛选">
@@ -268,7 +282,7 @@ export function Tasks({
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        {scope === 'projects' && (
+        {!mobileScope && scope === 'projects' && (
           <Select
             label="筛选项目"
             value={projectFilter}
@@ -352,7 +366,7 @@ export function Tasks({
           1
         }
       >
-        {canQuick && !selecting && (
+        {!mobileScope && canQuick && !selecting && (
           <motion.form
             variants={entrance}
             className="quick-add"
@@ -379,21 +393,23 @@ export function Tasks({
         <motion.div variants={entrance} className="task-groups">
           {scope === 'independent' && (
             <section className="panel task-group independent-group">
-              <div className="section-heading">
-                <h2>
-                  <Inbox size={18} />
-                  独立任务{' '}
-                  <span className="count">
-                    {active.tasks.filter((t) => !t.project_id && visible(t)).length}
-                  </span>
-                </h2>
-                <button className="icon-button" aria-label="添加独立任务" onClick={newTask}>
-                  <Plus size={17} />
-                </button>
-              </div>
+              {!mobileScope && (
+                <div className="section-heading">
+                  <h2>
+                    <Inbox size={18} />
+                    独立任务{' '}
+                    <span className="count">
+                      {active.tasks.filter((t) => !t.project_id && visible(t)).length}
+                    </span>
+                  </h2>
+                  <button className="icon-button" aria-label="添加独立任务" onClick={newTask}>
+                    <Plus size={17} />
+                  </button>
+                </div>
+              )}
               <TaskList
                 tasks={active.tasks.filter((t) => !t.project_id && visible(t))}
-                details
+                details={!mobileScope}
                 selection={rowSelection}
                 edit={edit}
               />
@@ -417,7 +433,7 @@ export function Tasks({
                     <div className="project-group-head">
                       <span className="project-dot" />
                       <div className="item-main">
-                        <h2>{project.title}</h2>
+                        {!mobileScope && <h2>{project.title}</h2>}
                         {project.notes && (
                           <p className="item-meta preserve-lines">{project.notes}</p>
                         )}
@@ -438,7 +454,8 @@ export function Tasks({
                     </div>
                     {stages.map((stage) => (
                       <Disclosure
-                        key={stage.id}
+                        key={mobileScope ? `${stage.id}:${selecting || !!query.trim()}` : stage.id}
+                        defaultOpen={!mobileScope || selecting || !!query.trim()}
                         title={
                           <>
                             <Layers3 size={16} />
