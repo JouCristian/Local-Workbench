@@ -2,13 +2,13 @@ const cachedPaths = new Set(PRECACHE);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) =>
-        cache.addAll(
-          PRECACHE.map((path) => new Request(path, { cache: 'reload', redirect: 'error' })),
-        ),
-      ),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await cache.addAll(
+        PRECACHE.map((path) => new Request(path, { cache: 'reload', redirect: 'error' })),
+      );
+      await self.skipWaiting();
+    })(),
   );
 });
 

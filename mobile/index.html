@@ -11,10 +11,24 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <script>
+      try {
+        if (localStorage.getItem('workbench:mobile-theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="theme-color"]').content = '#f3f5f7';
+        }
+      } catch {
+        // Private storage may be unavailable during startup.
+      }
+    </script>
     <style>
       html {
-        background: #10141a;
+        background: var(--mobile-background, #10141a);
         color-scheme: dark;
+      }
+      html[data-theme='light'] {
+        background: var(--mobile-background, #f3f5f7);
+        color-scheme: light;
       }
     </style>
     <title>Local Workbench</title>

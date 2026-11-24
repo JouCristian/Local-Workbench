@@ -8,6 +8,36 @@ interface InstallPrompt extends Event {
 let pendingInstall: InstallPrompt | null = null;
 const installChanged = 'workbench:install-changed';
 const standaloneMode = matchMedia('(display-mode: standalone)');
+const isStandalone = () =>
+  standaloneMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
+export function observeViewport() {
+  const root = document.documentElement;
+  const viewport = window.visualViewport;
+  let frame = 0;
+  const sync = () => {
+    frame = 0;
+    root.dataset.mobileMode = isStandalone() ? 'standalone' : 'browser';
+    root.toggleAttribute(
+      'data-ios-standalone',
+      (navigator as Navigator & { standalone?: boolean }).standalone === true,
+    );
+    if (!viewport || Math.abs(viewport.scale - 1) > 0.01) return;
+    root.style.setProperty('--visible-height', `${viewport.height}px`);
+    root.style.setProperty('--visible-top', `${viewport.offsetTop}px`);
+  };
+  const queue = () => {
+    if (!frame) frame = requestAnimationFrame(sync);
+  };
+
+  // Establish the shell height before the first render and follow iOS toolbar changes.
+  sync();
+  standaloneMode.addEventListener('change', queue);
+  viewport?.addEventListener('resize', queue);
+  viewport?.addEventListener('scroll', queue);
+  window.addEventListener('resize', queue);
+  window.addEventListener('pageshow', queue);
+}
 
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
@@ -47,13 +77,7 @@ export const useOnline = () => useSyncExternalStore(watchConnectivity, () => nav
 export const useOfflineReady = () =>
   useSyncExternalStore(watchWorker, () => Boolean(navigator.serviceWorker?.controller));
 export const useInstallPrompt = () => useSyncExternalStore(watchInstall, () => pendingInstall);
-export const useStandalone = () =>
-  useSyncExternalStore(
-    watchDisplayMode,
-    () =>
-      standaloneMode.matches ||
-      (navigator as Navigator & { standalone?: boolean }).standalone === true,
-  );
+export const useStandalone = () => useSyncExternalStore(watchDisplayMode, isStandalone);
 
 export async function openInstallPrompt() {
   const install = pendingInstall;

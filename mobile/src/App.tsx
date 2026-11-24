@@ -43,6 +43,11 @@ const screenTitle: Record<Screen, string> = {
   settings: '设置',
   install: '安装到主屏幕',
 };
+const appearances = [
+  { value: 'light', label: '浅色' },
+  { value: 'dark', label: '深色' },
+] as const;
+type Appearance = (typeof appearances)[number]['value'];
 
 function Week({ date, today }: { date: string; today: string }) {
   const offset = (calendarDate(date).getDay() + 6) % 7;
@@ -176,7 +181,15 @@ function MyPage() {
   );
 }
 
-function Settings({ standalone }: { standalone: boolean }) {
+function Settings({
+  standalone,
+  appearance,
+  onAppearanceChange,
+}: {
+  standalone: boolean;
+  appearance: Appearance;
+  onAppearanceChange: (appearance: Appearance) => void;
+}) {
   const offline = useOfflineReady();
   return (
     <>
@@ -184,7 +197,20 @@ function Settings({ standalone }: { standalone: boolean }) {
       <dl className="settings-list">
         <div>
           <dt>外观</dt>
-          <dd>深色</dd>
+          <dd>
+            <div className="appearance-picker" role="group" aria-label="外观">
+              {appearances.map(({ value, label }) => (
+                <button
+                  type="button"
+                  key={value}
+                  aria-pressed={appearance === value}
+                  onClick={() => onAppearanceChange(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </dd>
         </div>
         <div>
           <dt>离线缓存</dt>
@@ -249,6 +275,9 @@ export function App() {
   const { screen, date, installFromSettings } = readLocation(useHash(), today);
   const standalone = useStandalone();
   const online = useOnline();
+  const [appearance, setAppearance] = useState<Appearance>(() =>
+    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
+  );
   const tab: Tab =
     screen === 'settings' || (screen === 'install' && installFromSettings)
       ? 'me'
@@ -257,9 +286,21 @@ export function App() {
         : screen;
 
   useLayoutEffect(() => {
-    window.scrollTo(0, 0);
     document.title = `${screenTitle[screen]} · Local Workbench`;
   }, [screen]);
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = appearance;
+    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (themeColor)
+      themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
+    try {
+      localStorage.setItem('workbench:mobile-theme', appearance);
+    } catch {
+      // The active theme still works when the browser does not allow persistence.
+    }
+  }, [appearance]);
 
   const screens: Record<Screen, ReactNode> = {
     today: <Workbench today={today} />,
@@ -275,7 +316,13 @@ export function App() {
       </>
     ),
     me: <MyPage />,
-    settings: <Settings standalone={standalone} />,
+    settings: (
+      <Settings
+        standalone={standalone}
+        appearance={appearance}
+        onAppearanceChange={setAppearance}
+      />
+    ),
     install: (
       <Install
         back={installFromSettings ? '#/me/settings' : tabLinks.today}

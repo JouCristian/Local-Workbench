@@ -3,9 +3,24 @@ import { preview } from 'vite';
 import { chromium, devices, webkit } from 'playwright';
 
 const useWebKit = process.argv.includes('--webkit');
-const server = await preview({ preview: { host: '127.0.0.1', port: 4179 } });
-const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+const server = process.env.WORKBENCH_TEST_ORIGIN
+  ? undefined
+  : await preview({ preview: { host: '127.0.0.1', port: 4179 } });
+const origin =
+  process.env.WORKBENCH_TEST_ORIGIN ?? `http://127.0.0.1:${server.httpServer.address().port}`;
 let browser;
+
+const checkDock = (page) =>
+  page.waitForFunction(() => {
+    const bar = document.querySelector('.tab-bar');
+    const viewport = window.visualViewport;
+    return (
+      bar &&
+      viewport &&
+      Math.abs(bar.getBoundingClientRect().bottom - viewport.offsetTop - viewport.height) < 1 &&
+      window.scrollY === 0
+    );
+  });
 
 try {
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
@@ -22,6 +37,23 @@ try {
   const heading = (name) => page.getByRole('heading', { name, exact: true, level: 1 });
   await page.goto(origin);
   await heading('工作台').waitFor();
+  await checkDock(page);
+  assert.equal(await page.locator('html').getAttribute('data-mobile-mode'), 'browser');
+  await page.evaluate(() => {
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 100,
+    });
+    Object.defineProperty(visualViewport, 'offsetTop', { configurable: true, value: 12 });
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await checkDock(page);
+  await page.evaluate(() => {
+    delete visualViewport.height;
+    delete visualViewport.offsetTop;
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await checkDock(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   assert(await page.evaluate(async () => (await caches.match('/'))?.redirected === false));
 
@@ -65,6 +97,19 @@ try {
   await page.getByRole('link', { name: '设置', exact: true }).tap();
   await heading('设置').waitFor();
   assert(await page.getByText('已就绪', { exact: true }).isVisible());
+  const appearance = page.getByRole('group', { name: '外观' });
+  const setLight = appearance.getByRole('button', { name: '浅色' });
+  const setDark = appearance.getByRole('button', { name: '深色' });
+  assert.equal(await setDark.getAttribute('aria-pressed'), 'true');
+  await setLight.tap();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f3f5f7');
+  await setDark.tap();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await setLight.tap();
+  await page.reload();
+  await heading('设置').waitFor();
+  assert.equal(await setLight.getAttribute('aria-pressed'), 'true');
   await page.goBack();
   await heading('我的').waitFor();
 
@@ -74,6 +119,7 @@ try {
     [844, 390],
   ]) {
     await page.setViewportSize({ width, height });
+    await checkDock(page);
     for (const name of ['工作台', '日程', 'AI 助手', '我的']) {
       await tab(name).tap();
       await heading(name).waitFor();
@@ -102,12 +148,24 @@ try {
   );
   await newPage.goto(`${origin}/#/me/settings`);
   await newPage.getByRole('heading', { name: '设置', exact: true }).waitFor();
+  await checkDock(newPage);
+  assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
+  assert.equal(await newPage.locator('html').getAttribute('data-theme'), 'light');
+  await newPage.evaluate(() =>
+    document.documentElement.style.setProperty('--device-bottom', '90px'),
+  );
+  assert(
+    await newPage
+      .locator('.tab-bar')
+      .evaluate((bar) => parseFloat(getComputedStyle(bar).paddingBottom) <= 34),
+  );
+  await checkDock(newPage);
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: navigation, safe viewport, install assets, reduced motion, offline reload and offline launch`,
+    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
   );
 } finally {
   await browser?.close();
-  await new Promise((resolve) => server.httpServer.close(resolve));
+  if (server) await new Promise((resolve) => server.httpServer.close(resolve));
 }
