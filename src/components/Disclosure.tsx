@@ -2,17 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import { appleEase, useMotionPreference } from './motion';
-export function Disclosure({
-  title,
-  children,
-  defaultOpen = true,
-}: {
-  title: ReactNode;
-  children: ReactNode;
-  defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen),
-    [visited, setVisited] = useState(defaultOpen),
+export function Disclosure({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(true),
     reduced = useMotionPreference();
   return (
     <section className="tree-stage" data-open={open}>
@@ -20,10 +11,7 @@ export function Disclosure({
         type="button"
         className="stage-summary"
         aria-expanded={open}
-        onClick={() => {
-          setVisited(true);
-          setOpen(!open);
-        }}
+        onClick={() => setOpen(!open)}
       >
         <ChevronRight size={15} className="chevron" />
         {title}
@@ -37,7 +25,7 @@ export function Disclosure({
         aria-hidden={!open}
         style={{ overflow: 'hidden' }}
       >
-        {visited && <div className="tree-content">{children}</div>}
+        <div className="tree-content">{children}</div>
       </motion.div>
     </section>
   );

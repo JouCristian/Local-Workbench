@@ -1,13 +1,7 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ComponentType,
-  type CSSProperties,
-} from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import App from './App';
 import { Provider, errorMessage, useStore } from './state';
 import { Welcome } from './components/Welcome';
 import { Titlebar } from './components/Titlebar';
@@ -30,19 +24,7 @@ function WorkspaceReady({ ready }: { ready: () => void }) {
   return null;
 }
 
-export function AccountGate({
-  Workspace,
-  mobile = false,
-  onDemoLogin,
-}: {
-  Workspace: ComponentType<{
-    profile: AccountProfile;
-    onProfileChange: (profile: AccountProfile) => void;
-    onLogout: () => Promise<void>;
-  }>;
-  mobile?: boolean;
-  onDemoLogin?: () => Promise<Login>;
-}) {
+export function AccountGate() {
   const [bootstrap, setBootstrap] = useState<AccountBootstrap>();
   const [profile, setProfile] = useState<AccountProfile>();
   const [error, setError] = useState('');
@@ -50,7 +32,7 @@ export function AccountGate({
   const [pendingLogin, setPendingLogin] = useState<Login>();
   const [workspaceEntrance, setWorkspaceEntrance] = useState<'full' | 'fade' | 'settled'>();
   const [leaving, setLeaving] = useState(false);
-  const [returning, setReturning] = useState(() => sessionStorage.getItem(logoutHandoff) === '1');
+  const [returning] = useState(() => sessionStorage.getItem(logoutHandoff) === '1');
   const mode = useMotionMode();
   const handoffSeconds = mode === 'full' ? 0.28 : mode === 'fade' ? quickFadeMs / 1000 : 0;
   const reloading = useRef(false);
@@ -92,26 +74,6 @@ export function AccountGate({
     setLeaving(true);
   }
 
-  function finishMobileLogout() {
-    setProfile(undefined);
-    setWorkspaceEntrance(undefined);
-    setBootstrap((current) => current && { ...current, login: null });
-    setReturning(true);
-    setLeaving(false);
-  }
-
-  useEffect(() => {
-    if (!mobile || (!leaving && !pendingLogin)) return;
-    const timer = window.setTimeout(() => {
-      if (leaving) finishMobileLogout();
-      else if (pendingLogin) {
-        enter(pendingLogin);
-        setPendingLogin(undefined);
-      }
-    }, handoffSeconds * 1000);
-    return () => window.clearTimeout(timer);
-  }, [mobile, leaving, pendingLogin, handoffSeconds]);
-
   async function onCovered() {
     if (leaving) {
       if (reloading.current) return;
@@ -150,7 +112,7 @@ export function AccountGate({
           inert={covered}
         >
           <Provider key={profile.uid}>
-            <Workspace profile={profile} onProfileChange={setProfile} onLogout={logout} />
+            <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
             <WorkspaceReady
               ready={() =>
                 setWorkspaceEntrance((current) => current ?? (mode === 'system' ? 'settled' : mode))
@@ -166,53 +128,37 @@ export function AccountGate({
           retry={() => retry((value) => value + 1)}
           blocked={covered}
           returning={returning}
-          onDemoLogin={onDemoLogin}
           onLogin={setPendingLogin}
-          titlebar={
-            mobile ? null : <Titlebar welcome report={(error) => setError(errorMessage(error))} />
-          }
+          titlebar={<Titlebar welcome report={(error) => setError(errorMessage(error))} />}
         />
       )}
-      {mobile ? (
-        <div
-          className="account-handoff mobile-account-handoff"
-          data-covered={covered}
-          style={{ '--mobile-cover-time': `${handoffSeconds}s` } as CSSProperties}
-          role="status"
-          aria-hidden={!covered}
-          aria-label={leaving ? '正在返回登录页' : '正在准备工作台'}
-        >
-          <span className="account-handoff-spinner" aria-hidden="true" />
-        </div>
-      ) : (
-        <AnimatePresence initial={false}>
-          {covered && (
-            <motion.div
-              className="account-handoff"
-              role="status"
-              aria-label={leaving ? '正在返回登录页' : '正在准备工作台'}
-              initial={{ opacity: 0 }}
-              animate={{
-                opacity: 1,
-                backdropFilter: mode === 'full' && !leaving ? 'blur(8px)' : 'none',
-              }}
-              exit={{
-                opacity: 0,
-                backdropFilter: 'none',
-                transition: {
-                  duration: handoffSeconds,
-                  ease: appleEase,
-                  backdropFilter: { duration: 0 },
-                },
-              }}
-              transition={{ duration: handoffSeconds, ease: appleEase }}
-              onAnimationComplete={onCovered}
-            >
-              <span className="account-handoff-spinner" aria-hidden="true" />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      )}
+      <AnimatePresence initial={false}>
+        {covered && (
+          <motion.div
+            className="account-handoff"
+            role="status"
+            aria-label={leaving ? '正在返回登录页' : '正在准备工作台'}
+            initial={{ opacity: 0 }}
+            animate={{
+              opacity: 1,
+              backdropFilter: mode === 'full' && !leaving ? 'blur(8px)' : 'none',
+            }}
+            exit={{
+              opacity: 0,
+              backdropFilter: 'none',
+              transition: {
+                duration: handoffSeconds,
+                ease: appleEase,
+                backdropFilter: { duration: 0 },
+              },
+            }}
+            transition={{ duration: handoffSeconds, ease: appleEase }}
+            onAnimationComplete={onCovered}
+          >
+            <span className="account-handoff-spinner" aria-hidden="true" />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </>
   );
 }

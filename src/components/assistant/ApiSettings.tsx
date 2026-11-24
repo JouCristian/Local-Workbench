@@ -2,10 +2,8 @@ import { useEffect, useState } from 'react';
 import { KeyRound, Check, LoaderCircle } from 'lucide-react';
 import { assistantRepository as api } from '../../data/assistant';
 import { errorMessage } from '../../state';
-import { isTauri } from '@tauri-apps/api/core';
 
 export function ApiSettings({ onConfigured }: { onConfigured?: () => void }) {
-  const native = isTauri();
   const [configured, setConfigured] = useState<boolean | null>(null),
     [key, setKey] = useState(''),
     [busy, setBusy] = useState(false),
@@ -37,11 +35,7 @@ export function ApiSettings({ onConfigured }: { onConfigured?: () => void }) {
         <KeyRound size={19} />
         <h2>DeepSeek API</h2>
       </div>
-      <p>
-        {native
-          ? '使用你自己的 API Key。密钥由 Windows 凭据管理器保存，不包含在 JSON 导出中。'
-          : '使用你自己的 API Key。请求从本机直连 DeepSeek，密钥只留在当前页面内存中。刷新或退出后需重新输入。'}
-      </p>
+      <p>使用你自己的 API Key。密钥由 Windows 凭据管理器保存，不包含在 JSON 导出中。</p>
       <span className="assistant-key-status">
         {configured === null ? (
           '正在检查配置…'
@@ -116,8 +110,7 @@ export function ApiSettings({ onConfigured }: { onConfigured?: () => void }) {
         </p>
         <p>
           Flash 支持图片；Pro 仅支持文本。附件支持 UTF-8 文本、Markdown、CSV、JSON
-          及常用图片，每份最多 5 MB，文本最多 100 KB。
-          {!native && '语音识别由设备浏览器提供，使用时需授权麦克风。'}
+          及常用图片，每份最多 5 MB，文本最多 100 KB。语音将在后续版本开放。
         </p>
       </div>
     </section>

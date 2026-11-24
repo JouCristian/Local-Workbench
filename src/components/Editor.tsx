@@ -3,7 +3,7 @@ import { scheduleTime } from '../domain/dates';
 import { activeData, duplicateSchedules } from '../domain/records';
 import type { Schedule } from '../domain/model';
 import { AnimatePresence } from 'motion/react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Trash2, Archive, ArchiveRestore } from 'lucide-react';
 import { useStore, errorMessage } from '../state';
 import {
@@ -18,7 +18,6 @@ import { localDate } from '../domain/dates';
 import { Modal, Confirm } from './Modal';
 import { DatePicker, Select, TimePicker } from './Controls';
 import { TaskSchedules } from './TaskSchedules';
-import { Disclosure } from './Disclosure';
 
 export type EditorSpec = {
   mode?: 'task-schedules';
@@ -42,14 +41,13 @@ const deleteMessages: Record<Table, string> = {
   events: '删除此事件或休息日？此操作无法撤销。',
 };
 
-type EditorProps = { spec: EditorSpec; close: () => void; mobile?: boolean };
-export function Editor({ spec, close, mobile }: EditorProps) {
+export function Editor({ spec, close }: { spec: EditorSpec; close: () => void }) {
   if (spec.mode === 'task-schedules' && spec.defaults?.task_id)
     return <TaskSchedules taskId={spec.defaults.task_id} close={close} />;
-  return <RecordEditor spec={spec} close={close} mobile={mobile} />;
+  return <RecordEditor spec={spec} close={close} />;
 }
 
-function RecordEditor({ spec, close, mobile }: EditorProps) {
+function RecordEditor({ spec, close }: { spec: EditorSpec; close: () => void }) {
   const { data, save, remove, busy, archive } = useStore();
   const { table, record } = spec;
   const available = activeData(data);
@@ -207,34 +205,21 @@ function RecordEditor({ spec, close, mobile }: EditorProps) {
       setError(errorMessage(e));
     }
   }
-  const optionalFields = (label: string, fields: ReactNode) =>
-    mobile ? (
-      <Disclosure title={label} defaultOpen={false}>
-        {fields}
-      </Disclosure>
-    ) : (
-      fields
-    );
   return (
     <Modal title={`${record ? '编辑' : '新建'}${names[table]}`} close={close} busy={busy}>
       <form className="modal-form" noValidate onSubmit={(e) => void submit(e)}>
         <div className="editor-body modal-scroll">
           {table === 'schedules' &&
-            optionalFields(
-              '关联任务',
-              select('task_id', '关联任务', [
-                ['', '独立日程'],
-                ...data.tasks
-                  .filter(
-                    (t) =>
-                      available.tasks.some((active) => active.id === t.id) || t.id === v.task_id,
-                  )
-                  .map(
-                    (t) =>
-                      [t.id, `${t.status === 'done' ? '✓ ' : ''}${t.title}`] as [string, string],
-                  ),
-              ]),
-            )}
+            select('task_id', '关联任务', [
+              ['', '独立日程'],
+              ...data.tasks
+                .filter(
+                  (t) => available.tasks.some((active) => active.id === t.id) || t.id === v.task_id,
+                )
+                .map(
+                  (t) => [t.id, `${t.status === 'done' ? '✓ ' : ''}${t.title}`] as [string, string],
+                ),
+            ])}
           {duplicates.length > 0 && (
             <section className="duplicate-notice">
               <h3>发现 {duplicates.length} 条同时间的旧重复安排</h3>
@@ -256,35 +241,32 @@ function RecordEditor({ spec, close, mobile }: EditorProps) {
             </section>
           )}
           {input('title', `${names[table]}标题`, 'text', true)}
-          {table === 'tasks' && mobile && input('due_date', '截止日期', 'date')}
-          {table === 'tasks' &&
-            optionalFields(
-              '任务属性',
-              <>
-                <div className="form-grid">
-                  {select('status', '状态', Object.entries(statusLabels))}
-                  {select('priority', '优先级', Object.entries(priorityLabels))}
-                </div>
-                <div className="form-grid">
-                  {!mobile && input('due_date', '截止日期', 'date')}
-                  {input('due_time', '截止时间（可选）', 'time')}
-                </div>
-                <p className="field-hint">截止日期与执行日程独立；不填时间即为仅日期。</p>
-                {select('project_id', '所属项目', [
-                  ['', '独立任务'],
-                  ...data.projects
-                    .filter((p) => !p.archived_at || p.id === v.project_id)
-                    .map((p) => [p.id, p.title] as [string, string]),
+          {table === 'tasks' && (
+            <>
+              <div className="form-grid">
+                {select('status', '状态', Object.entries(statusLabels))}
+                {select('priority', '优先级', Object.entries(priorityLabels))}
+              </div>
+              <div className="form-grid">
+                {input('due_date', '截止日期', 'date')}
+                {input('due_time', '截止时间（可选）', 'time')}
+              </div>
+              <p className="field-hint">截止日期与执行日程独立；不填时间即为仅日期。</p>
+              {select('project_id', '所属项目', [
+                ['', '独立任务'],
+                ...data.projects
+                  .filter((p) => !p.archived_at || p.id === v.project_id)
+                  .map((p) => [p.id, p.title] as [string, string]),
+              ])}
+              {v.project_id &&
+                select('stage_id', '所属阶段', [
+                  ['', '暂不分配阶段'],
+                  ...data.stages
+                    .filter((s) => s.project_id === v.project_id)
+                    .map((s) => [s.id, s.title] as [string, string]),
                 ])}
-                {v.project_id &&
-                  select('stage_id', '所属阶段', [
-                    ['', '暂不分配阶段'],
-                    ...data.stages
-                      .filter((s) => s.project_id === v.project_id)
-                      .map((s) => [s.id, s.title] as [string, string]),
-                  ])}
-              </>,
-            )}
+            </>
+          )}
           {table === 'stages' && (
             <>
               {select(
@@ -331,21 +313,19 @@ function RecordEditor({ spec, close, mobile }: EditorProps) {
               ])}
             </div>
           )}
-          {table !== 'stages' &&
-            optionalFields(
-              v.notes ? '备注 · 已填写' : '备注',
-              <label className="field">
-                <span>备注</span>
-                <textarea
-                  aria-label="备注"
-                  name="notes"
-                  value={v.notes}
-                  maxLength={20000}
-                  onChange={(e) => change('notes', e.target.value)}
-                  rows={3}
-                />
-              </label>,
-            )}
+          {table !== 'stages' && (
+            <label className="field">
+              <span>备注</span>
+              <textarea
+                aria-label="备注"
+                name="notes"
+                value={v.notes}
+                maxLength={20000}
+                onChange={(e) => change('notes', e.target.value)}
+                rows={3}
+              />
+            </label>
+          )}
           {error && (
             <p role="alert" className="form-error">
               {error}

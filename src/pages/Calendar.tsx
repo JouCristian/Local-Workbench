@@ -26,13 +26,11 @@ export function CalendarPage({
   initialDate,
   onDateSelect,
   onBack,
-  compact = false,
 }: {
   today: string;
   initialDate: string;
   onDateSelect: (date: string) => void;
   onBack: () => void;
-  compact?: boolean;
 }) {
   const { data } = useStore();
   const index = useMemo(() => calendarIndex(data), [data]);
@@ -58,12 +56,10 @@ export function CalendarPage({
     <div className="calendar-page">
       <div className="page-heading calendar-heading">
         <div>
-          {!compact && (
-            <button className="text-button" onClick={onBack}>
-              <ArrowLeft size={14} />
-              返回总览
-            </button>
-          )}
+          <button className="text-button" onClick={onBack}>
+            <ArrowLeft size={14} />
+            返回总览
+          </button>
           <h1>{level === 'month' ? `${year}年${number}月` : `${year}年`}</h1>
         </div>
         <div className="button-group">
@@ -105,13 +101,11 @@ export function CalendarPage({
           </button>
         </div>
       </div>
-      {!compact && (
-        <p className="calendar-caption">
-          {level === 'month'
-            ? '查看整月的日程、截止与特殊日期，选择某天进入日程。'
-            : '选择月份展开查看。圆点标记截止与安排，休息日以“休”标注。'}
-        </p>
-      )}
+      <p className="calendar-caption">
+        {level === 'month'
+          ? '查看整月的日程、截止与特殊日期，选择某天进入日程。'
+          : '选择月份展开查看。圆点标记截止与安排，休息日以“休”标注。'}
+      </p>
       <ViewSwitch
         viewKey={`${level}:${level === 'year' ? year : month}`}
         axis={intent.axis}

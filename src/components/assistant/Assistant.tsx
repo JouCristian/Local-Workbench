@@ -24,7 +24,7 @@ import {
 import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import Strands from '../../vendor/strands/Strands';
 import { appleEase, quickFadeMs, useMotionMode, useMotionPreference } from '../motion';
-import { Popover, Select } from '../Controls';
+import { Select } from '../Controls';
 import { assistantRepository as api } from '../../data/assistant';
 import { acceptAgentDraft, partialMessage } from '../../data/assistantTurn';
 import {
@@ -65,11 +65,9 @@ import { useConversationReading, type ConversationReading } from './useConversat
 export function AssistantArtwork({
   controller,
   active,
-  mobile = false,
 }: {
   controller: ReturnType<typeof useAssistantController>;
   active: boolean;
-  mobile?: boolean;
 }) {
   const {
     artwork,
@@ -209,20 +207,13 @@ export function AssistantArtwork({
     return () => controls.forEach((control) => control.stop());
   }, [target, reduced, x, y, orbScale]);
   useEffect(() => {
-    if (typeof window.requestIdleCallback !== 'function') {
-      const timer = window.setTimeout(() => setWarm(true), 120);
-      return () => window.clearTimeout(timer);
-    }
     const idle = requestIdleCallback(() => setWarm(true), { timeout: 1000 });
     return () => cancelIdleCallback(idle);
   }, []);
   const busy = responsePhase !== 'idle';
   const routeAttached = !!artwork.layer.closest('[data-page="assistant"]');
   const visible =
-    (active || routeAttached) &&
-    !settings &&
-    !((mobile || window.innerWidth <= 760) && sidebar) &&
-    !!target;
+    (active || routeAttached) && !settings && !(window.innerWidth <= 760 && sidebar) && !!target;
   return (
     <>
       {createPortal(
@@ -249,7 +240,7 @@ export function AssistantArtwork({
           style={welcome ?? { left: -3000, top: 0, width: 700 }}
         >
           <h2>让想法，成为安排。</h2>
-          {!mobile && <p>聊聊要做的事，或一起为忙碌留一点空白。</p>}
+          <p>聊聊要做的事，或一起为忙碌留一点空白。</p>
         </motion.div>,
         artwork.layer,
       )}
@@ -284,7 +275,7 @@ export function AssistantArtwork({
     </>
   );
 }
-export function useAssistantController(active: boolean, mobile = false) {
+export function useAssistantController(active: boolean) {
   const readingPositions = useRef(new Map<string, ConversationReading>());
   const [artwork] = useState(() => {
     const elements = {
@@ -346,7 +337,7 @@ export function useAssistantController(active: boolean, mobile = false) {
     attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const [settings, setSettings] = useState(false),
-    [sidebar, setSidebar] = useState(() => !mobile),
+    [sidebar, setSidebar] = useState(true),
     [configured, setConfigured] = useState<boolean | null>(null);
   const [sending, setSending] = useState(false),
     [loading, setLoading] = useState(false),
@@ -413,10 +404,7 @@ export function useAssistantController(active: boolean, mobile = false) {
   );
   async function select(id: string | null) {
     if (sendingLock.current) return;
-    if (id === selected && !settings) {
-      if (mobile) setSidebar(false);
-      return;
-    }
+    if (id === selected && !settings) return;
     const version = ++loadId.current;
     activityEpoch.current++;
     setLoading(true);
@@ -443,7 +431,7 @@ export function useAssistantController(active: boolean, mobile = false) {
         setInput('');
         setAttachments([]);
         setPreviewAttachment(null);
-        if (mobile || window.innerWidth < 760) setSidebar(false);
+        if (window.innerWidth < 760) setSidebar(false);
       }
     } catch (e) {
       if (version === loadId.current) setError(errorMessage(e));
@@ -482,7 +470,7 @@ export function useAssistantController(active: boolean, mobile = false) {
       setInput('');
       setAttachments([]);
       setPreviewAttachment(null);
-      if (mobile || window.innerWidth < 760) setSidebar(false);
+      if (window.innerWidth < 760) setSidebar(false);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -888,10 +876,8 @@ export function useAssistantController(active: boolean, mobile = false) {
 }
 export function Assistant({
   controller,
-  mobile = false,
 }: {
   controller: ReturnType<typeof useAssistantController>;
-  mobile?: boolean;
 }) {
   const {
     history,
@@ -919,135 +905,102 @@ export function Assistant({
     };
   }, [controller.artwork]);
   const reduced = useMotionPreference();
-  const historyPanel = (
-    <aside
-      className={mobile ? 'mobile-chat-history' : 'assistant-sidebar'}
-      inert={!sidebar}
-      aria-label="助手历史对话"
+  return (
+    <div
+      ref={layout}
+      className={`assistant-layout ${sidebar ? '' : 'assistant-sidebar-collapsed'}`}
     >
-      {!mobile && (
+      <aside className="assistant-sidebar" inert={!sidebar} aria-label="助手历史对话">
         <div className="assistant-brand">
           <Sparkles size={20} />
           <strong>工作台助手</strong>
         </div>
-      )}
-      <button
-        className="assistant-new secondary-button"
-        disabled={sending || loading}
-        onClick={() => void newConversation()}
-      >
-        <Plus size={17} />
-        新的工作任务
-      </button>
-      {!mobile && <p className="assistant-history-label">最近对话</p>}
-      <div className="assistant-history">
-        {!history.length && (
-          <p className="assistant-sidebar-empty">
-            从一个想法开始。
-            <br />
-            对话会保留在这台电脑。
-          </p>
-        )}
-        <AnimatePresence initial={false}>
-          {history.map((c) => (
-            <motion.div
-              layout={reduced ? false : 'position'}
-              initial={reduced ? false : { height: 0, opacity: 0, y: -8 }}
-              animate={{ height: 'auto', opacity: 1, y: 0 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{
-                duration: reduced ? 0 : 0.65,
-                ease: appleEase,
-                layout: { duration: reduced ? 0 : 0.65, ease: appleEase },
-              }}
-              key={c.id}
-              data-conversation-id={c.id}
-              className={`assistant-history-item ${selected === c.id && !settings ? 'active' : ''}`}
-            >
-              <button
-                disabled={sending || loading}
-                onClick={() => void select(c.id)}
-                title={c.title}
+        <button
+          className="assistant-new secondary-button"
+          disabled={sending || loading}
+          onClick={() => void newConversation()}
+        >
+          <Plus size={17} />
+          新的工作任务
+        </button>
+        <p className="assistant-history-label">最近对话</p>
+        <div className="assistant-history">
+          {!history.length && (
+            <p className="assistant-sidebar-empty">
+              从一个想法开始。
+              <br />
+              对话会保留在这台电脑。
+            </p>
+          )}
+          <AnimatePresence initial={false}>
+            {history.map((c) => (
+              <motion.div
+                layout={reduced ? false : 'position'}
+                initial={reduced ? false : { height: 0, opacity: 0, y: -8 }}
+                animate={{ height: 'auto', opacity: 1, y: 0 }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={{
+                  duration: reduced ? 0 : 0.65,
+                  ease: appleEase,
+                  layout: { duration: reduced ? 0 : 0.65, ease: appleEase },
+                }}
+                key={c.id}
+                data-conversation-id={c.id}
+                className={`assistant-history-item ${selected === c.id && !settings ? 'active' : ''}`}
               >
-                <MessageSquare size={15} />
-                <span>{c.title}</span>
-                {c.pinned_at && (
-                  <Pin size={12} className="assistant-pin-mark" aria-label="已置顶" />
-                )}
-              </button>
-              <ConversationMenu
-                conversation={c}
-                busy={sending}
-                remove={() => removeConversation(c.id)}
-                rename={(title) => renameConversation(c.id, title)}
-                pin={(pinned) => pinConversation(c.id, pinned)}
-              />
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-      <button
-        className={`assistant-settings-link ${settings ? 'active' : ''}`}
-        disabled={sending}
-        onClick={() => {
-          setSettings(true);
-          if (mobile || window.innerWidth < 760) setSidebar(false);
-        }}
-      >
-        <Settings2 size={17} />
-        API 与隐私设置
-      </button>
-      {!mobile && (
+                <button
+                  disabled={sending || loading}
+                  onClick={() => void select(c.id)}
+                  title={c.title}
+                >
+                  <MessageSquare size={15} />
+                  <span>{c.title}</span>
+                  {c.pinned_at && (
+                    <Pin size={12} className="assistant-pin-mark" aria-label="已置顶" />
+                  )}
+                </button>
+                <ConversationMenu
+                  conversation={c}
+                  busy={sending}
+                  remove={() => removeConversation(c.id)}
+                  rename={(title) => renameConversation(c.id, title)}
+                  pin={(pinned) => pinConversation(c.id, pinned)}
+                />
+              </motion.div>
+            ))}
+          </AnimatePresence>
+        </div>
+        <button
+          className={`assistant-settings-link ${settings ? 'active' : ''}`}
+          disabled={sending}
+          onClick={() => {
+            setSettings(true);
+            if (window.innerWidth < 760) setSidebar(false);
+          }}
+        >
+          <Settings2 size={17} />
+          API 与隐私设置
+        </button>
         <span className="assistant-local-note">
           <ShieldCheck size={13} />
           历史保存在本机
         </span>
-      )}
-    </aside>
-  );
-  const view = mobile && sidebar ? 'history' : settings ? 'api' : 'chat';
-  return (
-    <div
-      ref={layout}
-      className={`assistant-layout ${mobile ? 'mobile-assistant' : sidebar ? '' : 'assistant-sidebar-collapsed'}`}
-    >
-      {!mobile && historyPanel}
+      </aside>
       <section className="assistant-main" aria-label="助手工作区">
         <header className="assistant-topbar">
           <button
             className="icon-button"
-            aria-label={
-              mobile
-                ? sidebar
-                  ? '返回当前对话'
-                  : '查看历史对话'
-                : sidebar
-                  ? '收起助手侧栏'
-                  : '展开助手侧栏'
-            }
-            onClick={() => {
-              if (mobile && settings) setSettings(false);
-              setSidebar((v) => !v);
-            }}
+            aria-label={sidebar ? '收起助手侧栏' : '展开助手侧栏'}
+            onClick={() => setSidebar((v) => !v)}
           >
-            {mobile ? (
-              sidebar ? (
-                <ArrowLeft size={18} />
-              ) : (
-                <MessageSquare size={19} />
-              )
-            ) : (
-              <PanelLeft size={18} />
-            )}
+            <PanelLeft size={18} />
           </button>
           <span>
-            {view === 'history'
-              ? '对话'
-              : settings
-                ? 'API 与隐私设置'
-                : selected
-                  ? (history.find((h) => h.id === selected)?.title ?? '当前对话')
-                  : '新的工作任务'}
+            {settings
+              ? 'API 与隐私设置'
+              : selected
+                ? (history.find((h) => h.id === selected)?.title ?? '当前对话')
+                : '新的工作任务'}
           </span>
           {settings && (
             <button className="text-button assistant-back" onClick={() => setSettings(false)}>
@@ -1055,34 +1008,21 @@ export function Assistant({
               回到对话
             </button>
           )}
-          {mobile && view === 'chat' && (
-            <button
-              type="button"
-              className="icon-button assistant-back"
-              aria-label="新建对话"
-              disabled={loading || sending}
-              onClick={() => void newConversation()}
-            >
-              <Plus size={22} />
-            </button>
-          )}
         </header>
         <ViewSwitch
           layout="viewport"
-          viewKey={`assistant-${view}`}
-          order={view === 'history' ? -1 : settings ? 1 : 0}
+          viewKey={settings ? 'assistant-api' : 'assistant-chat'}
+          order={settings ? 1 : 0}
           axis="x"
-          direction={mobile ? undefined : settings ? 1 : -1}
+          direction={settings ? 1 : -1}
           className="assistant-view-switch"
         >
-          {view === 'history' ? (
-            historyPanel
-          ) : settings ? (
+          {settings ? (
             <div className="assistant-settings-scroll">
               <ApiSettings onConfigured={refreshConfig} />
             </div>
           ) : (
-            <AssistantConversation controller={controller} mobile={mobile} />
+            <AssistantConversation controller={controller} />
           )}
         </ViewSwitch>
       </section>
@@ -1092,14 +1032,10 @@ export function Assistant({
 
 function AssistantConversation({
   controller,
-  mobile,
 }: {
   controller: ReturnType<typeof useAssistantController>;
-  mobile: boolean;
 }) {
   const composer = useRef<HTMLTextAreaElement>(null);
-  const jumpButton = useRef<HTMLButtonElement>(null);
-  const [jumpOpen, setJumpOpen] = useState(false);
   const pasteFallback = useRef<number | undefined>(undefined);
   const currentController = useRef(controller);
   currentController.current = controller;
@@ -1196,49 +1132,11 @@ function AssistantConversation({
       onPointerDown={() => navigationAnimation.current?.stop()}
     >
       <div className="assistant-middle">
-        {!mobile ? (
-          <LineSidebar
-            items={navigationItems}
-            activeId={activeMessage}
-            onItemClick={navigateMessage}
-          />
-        ) : (
-          navigationItems.length > 1 && (
-            <>
-              <button
-                ref={jumpButton}
-                type="button"
-                className="icon-button assistant-message-jump"
-                aria-label="跳到消息"
-                aria-expanded={jumpOpen}
-                onClick={() => setJumpOpen((open) => !open)}
-              >
-                <PanelLeft size={17} />
-              </button>
-              <Popover
-                label="跳到消息"
-                open={jumpOpen}
-                close={() => setJumpOpen(false)}
-                anchor={jumpButton}
-                className="mobile-message-menu"
-              >
-                {navigationItems.map(({ id, label }) => (
-                  <button
-                    type="button"
-                    key={id}
-                    aria-current={activeMessage === id ? 'location' : undefined}
-                    onClick={() => {
-                      setJumpOpen(false);
-                      navigateMessage(id);
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </Popover>
-            </>
-          )
-        )}
+        <LineSidebar
+          items={navigationItems}
+          activeId={activeMessage}
+          onItemClick={navigateMessage}
+        />
         <div className="assistant-hero">
           <div className="assistant-orb-anchor" aria-hidden="true" />
         </div>

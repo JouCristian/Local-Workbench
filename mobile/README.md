@@ -1,41 +1,58 @@
-# Local Workbench Mobile
+# Local Workbench Mobile · Sprint 01-A
 
-移动端按 iPhone 的浏览节奏组织信息。工作台概览显示今日安排、到期任务和项目入口。日程先列当天事项，已完成和时间轴按需查看。任务和归档从「任务与项目」进入，项目详情按阶段展开。AI 助手默认显示对话，历史记录和 API 设置分开打开。「我的」提供账户、安全和分组设置。页面切换使用同一套 Windows 动效参数。
+独立的 React、TypeScript 和 Vite 移动端。四个底部入口为工作台、日程、AI 助手和我的，设置从「我的」进入。日期浏览使用设备的本地时间，界面只加载本轮实现的功能。
 
-## iPhone 验收
+## 本地运行
 
-1. 用 Safari 打开 [移动工作台](https://workbench.zoujunyispace.cn)，从分享菜单选择「添加到主屏幕」。如果出现「作为 Web App 打开」，保持开启。
-2. 从主屏幕进入，点击「登录演示账户」。首次登录会生成项目、阶段、任务、日程、截止日期和历史对话等虚拟数据。可用 `demo` 和 `WorkbenchDemo24` 手动登录演示账户。演示数据可编辑，退出后保留。新注册的账户从空工作台开始。
-3. 在 Safari 和主屏幕 WebApp 各试一次底栏。进入日程，切换月历和年历。试试已有任务、关联日程、归档记录、主题和个人资料。
-4. 从「AI 助手 → API 与隐私设置」填写自己的 DeepSeek API Key。开启「读取本地工作台数据」，试问「检查主屏幕底栏这项任务安排了几次？」。也可以要求新建任务，检查待确认表单，确认后再到任务列表核对。
-5. 在「我的 → 设置 → 关于与离线」确认离线缓存已就绪。开飞行模式，再从主屏幕进入，检查本地数据和页面切换。联网打开页面会优先获取最新版。已安装的旧版首次更新时，可联网打开后从多任务界面关闭 WebApp，再点主屏幕图标启动。
-
-## 数据与平台
-
-- 演示内容全部为虚拟数据。移动端的账户和工作空间存于设备的 IndexedDB，按账户隔离。Windows 的业务 JSON 备份可手动导入，兼容现有项目、阶段、任务、日程和事件格式。浏览器清除站点数据后需要通过备份恢复。
-- DeepSeek 请求从设备直连。仅当前页面持有 API Key，刷新、关页或退出登录后需重新输入。打开工作台读取后，工具调用取得的相关内容会发送至 DeepSeek。业务写入仍由用户确认。
-- 语音输入取决于设备浏览器的 Web Speech 能力及麦克风授权。导入导出使用系统文件选择和下载。账户隔离由应用管理，数据在浏览器中以普通 IndexedDB 形式保存。
-
-## 本地运行与测试
-
-使用 Node.js 22.12 或更新版本，在仓库根目录执行。
+在仓库根目录使用 Node.js 22.12 或更新版本。
 
 ```powershell
 npm --prefix mobile ci
 npm --prefix mobile run dev
+```
+
+构建和查看 PWA 成品。Service Worker 在生产构建中注册，日常 Vite 开发预览直接使用源文件。
+
+```powershell
+npm --prefix mobile run build
+npm --prefix mobile run preview
+```
+
+脚本从桌面端的 `src/theme.css`、`src/domain/dates.ts` 和 `src-tauri/icons/source.svg` 复用设计、日期函数以及 Logo。移动端依赖由 `mobile/package-lock.json` 管理。`mobile/dist/` 含站点、预缓存清单、Manifest、Apple 图标和配套的竖屏启动图。
+
+## Cloudflare Pages
+
+目标地址为 `https://workbench.zoujunyispace.cn`。在拥有 `zoujunyispace.cn` 的 Cloudflare 账户内，新建一个独立的 **Pages** 项目并使用 **Direct Upload**。项目名可用 `local-workbench-mobile`。如果名称已被占用，使用一个新名称。上传 `mobile/dist/` 的内容或以其内容为根目录的 ZIP。
+
+发布后先访问新项目的 `*.pages.dev` 地址，再在该项目的「自定义域」添加 `workbench.zoujunyispace.cn`。如果验证显示 `CNAME record not set`，在 `zoujunyispace.cn` 的 DNS 记录中新增 `workbench` 的 CNAME，指向 `local-workbench-mobile.pages.dev`，启用代理。若界面提示同名记录已存在，先核对归属。等待自定义域状态和 HTTPS 证书显示为有效后再做实机验收。
+
+也可以用 Wrangler 导入相同产物。先在浏览器完成 OAuth 授权，然后确认 `pages project list` 显示的是目标账户。下面的创建命令仅用于一个新的项目。
+
+```powershell
+npx --yes wrangler@4 login --scopes account:read user:read pages:write zone:read
+npx --yes wrangler@4 pages project list
+npx --yes wrangler@4 pages project create local-workbench-mobile --production-branch main --force
+npx --yes wrangler@4 pages deploy mobile/dist --project-name local-workbench-mobile --branch main
+```
+
+[Cloudflare Pages Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/) · [自定义域](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+
+## iPhone 实机验收
+
+1. 联网用 Safari 打开目标 HTTPS 地址。通过 Safari 的「分享」菜单选择「添加到主屏幕」。如果出现「作为 Web App 打开」，保持开启，再点「添加」。
+2. 检查主屏幕图标为白底 Local Workbench Logo，点图标启动，确认页面没有 Safari 地址栏。
+3. 逐一点击四个底部入口，从「我的」进入「设置」。确认「启动方式」为「独立 WebApp」，并等「离线缓存」显示「已就绪」。
+4. 关闭 WebApp，开飞行模式并关闭 Wi‑Fi。从主屏幕图标重新启动，确认工作台能打开并可切换底部页面。
+
+[Apple 的 Safari 网页应用安装说明](https://support.apple.com/guide/iphone/iphea86e5236/ios)
+
+## 自动验收
+
+```powershell
 npm --prefix mobile run build
 npm --prefix mobile test
 npm exec --prefix mobile -- playwright install webkit
 npm --prefix mobile test -- --webkit
-npm --prefix mobile run test:update -- --webkit
 ```
 
-生产构建后也可用 `npm --prefix mobile run preview`。测试可用 `WORKBENCH_TEST_ORIGIN` 指向 HTTPS 部署地址。AI 测试使用模拟流式响应。
-
-## Cloudflare Pages
-
-现有项目为 `local-workbench-mobile`，生产分支为 `main`。Wrangler 授权后，直接上传 `mobile/dist`。
-
-```powershell
-npx --yes wrangler@4 pages deploy mobile/dist --project-name local-workbench-mobile --branch main
-```
+默认以本机 Microsoft Edge 模拟 Android，WebKit 模式模拟 iPhone。测试覆盖导航、320 px 小窗口、横屏、系统减少动态效果、图标尺寸、独立模式分支和 Service Worker 离线启动。主屏幕安装和系统启动图由 iOS 实机验收。
