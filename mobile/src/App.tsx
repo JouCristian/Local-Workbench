@@ -1,7 +1,6 @@
-import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
-  ArrowLeft,
   ArrowUpRight,
   CalendarDays,
   ChevronLeft,
@@ -15,7 +14,16 @@ import {
 } from 'lucide-react';
 import { addDays, calendarDate, formatDate } from '../../src/domain/dates';
 import logo from '../../src-tauri/icons/source.svg';
-import { readLocation, scheduleLink, tabLinks, tabs, type Screen, type Tab } from './navigation';
+import {
+  activeTabForScreen,
+  getScreenTransition,
+  readLocation,
+  scheduleLink,
+  tabLinks,
+  type Screen,
+  type ScreenTransition,
+  type Tab,
+} from './navigation';
 import {
   openInstallPrompt,
   useHash,
@@ -72,16 +80,11 @@ function Week({ date, today }: { date: string; today: string }) {
   );
 }
 
-function Header({ title, subtitle, back }: { title: string; subtitle?: string; back?: string }) {
+function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
     <header className="page-heading">
-      {back && (
-        <a href={back} className="back-link">
-          <ArrowLeft aria-hidden="true" /> 返回
-        </a>
-      )}
+      {subtitle && <p className="page-eyebrow">{subtitle}</p>}
       <h1>{title}</h1>
-      {subtitle && <p>{subtitle}</p>}
     </header>
   );
 }
@@ -165,18 +168,22 @@ function MyPage() {
   return (
     <>
       <Header title="我的" />
-      <div className="profile">
-        <CircleUserRound aria-hidden="true" />
-        <div>
-          <h2>本机使用</h2>
-          <p>移动工作台</p>
+      <div className="grouped-card">
+        <div className="profile">
+          <CircleUserRound aria-hidden="true" />
+          <div>
+            <h2>本机使用</h2>
+            <p>移动工作台</p>
+          </div>
         </div>
       </div>
-      <a href="#/me/settings" className="action-row">
-        <Settings2 aria-hidden="true" />
-        <span>设置</span>
-        <ChevronRight aria-hidden="true" />
-      </a>
+      <div className="grouped-card">
+        <a href="#/me/settings" className="action-row">
+          <Settings2 aria-hidden="true" />
+          <span>设置</span>
+          <ChevronRight aria-hidden="true" />
+        </a>
+      </div>
     </>
   );
 }
@@ -191,14 +198,21 @@ function Settings({
   onAppearanceChange: (appearance: Appearance) => void;
 }) {
   const offline = useOfflineReady();
+  const segmentIndex = appearances.findIndex((item) => item.value === appearance);
   return (
     <>
-      <Header title="设置" back={tabLinks.me} />
-      <dl className="settings-list">
+      <Header title="设置" />
+      <dl className="settings-list grouped-card">
         <div>
           <dt>外观</dt>
           <dd>
-            <div className="appearance-picker" role="group" aria-label="外观">
+            <div
+              className="appearance-picker"
+              role="group"
+              aria-label="外观"
+              style={{ '--segment-index': Math.max(0, segmentIndex) } as CSSProperties}
+            >
+              <span className="appearance-thumb" aria-hidden="true" />
               {appearances.map(({ value, label }) => (
                 <button
                   type="button"
@@ -222,27 +236,29 @@ function Settings({
         </div>
       </dl>
       {!standalone && (
-        <a href="#/install?from=settings" className="action-row">
-          <ArrowDownToLine aria-hidden="true" />
-          <span>安装到主屏幕</span>
-          <ChevronRight aria-hidden="true" />
-        </a>
+        <div className="grouped-card">
+          <a href="#/install?from=settings" className="action-row">
+            <ArrowDownToLine aria-hidden="true" />
+            <span>安装到主屏幕</span>
+            <ChevronRight aria-hidden="true" />
+          </a>
+        </div>
       )}
     </>
   );
 }
 
-function Install({ back, standalone }: { back: string; standalone: boolean }) {
+function Install({ standalone }: { standalone: boolean }) {
   const install = useInstallPrompt();
   const [installError, setInstallError] = useState(false);
   return (
     <>
-      <Header title="安装到主屏幕" back={back} />
+      <Header title="安装到主屏幕" />
       {standalone ? (
         <p className="install-copy">当前已在独立 WebApp 中打开。</p>
       ) : (
         <>
-          <div className="install-steps">
+          <div className="install-steps grouped-card">
             <h2>iPhone Safari</h2>
             <ol>
               <li>
@@ -275,18 +291,46 @@ export function App() {
   const { screen, date, installFromSettings } = readLocation(useHash(), today);
   const standalone = useStandalone();
   const online = useOnline();
+  const mainRef = useRef<HTMLElement>(null);
+  const [scrolled, setScrolled] = useState(false);
   const [appearance, setAppearance] = useState<Appearance>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   );
-  const tab: Tab =
-    screen === 'settings' || (screen === 'install' && installFromSettings)
-      ? 'me'
+  const [routeTransition, setRouteTransition] = useState<{
+    screen: Screen;
+    installFromSettings: boolean;
+    kind: ScreenTransition;
+  }>({
+    screen,
+    installFromSettings,
+    kind: 'fade',
+  });
+
+  if (
+    routeTransition.screen !== screen ||
+    routeTransition.installFromSettings !== installFromSettings
+  ) {
+    setRouteTransition({
+      screen,
+      installFromSettings,
+      kind: getScreenTransition(routeTransition, { screen, installFromSettings }),
+    });
+  }
+
+  const tab: Tab = activeTabForScreen(screen, installFromSettings);
+  const backHref =
+    screen === 'settings'
+      ? tabLinks.me
       : screen === 'install'
-        ? 'today'
-        : screen;
+        ? installFromSettings
+          ? '#/me/settings'
+          : tabLinks.today
+        : undefined;
 
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+    setScrolled(false);
   }, [screen]);
 
   useLayoutEffect(() => {
@@ -323,52 +367,74 @@ export function App() {
         onAppearanceChange={setAppearance}
       />
     ),
-    install: (
-      <Install
-        back={installFromSettings ? '#/me/settings' : tabLinks.today}
-        standalone={standalone}
-      />
-    ),
+    install: <Install standalone={standalone} />,
   };
 
   return (
     <div className="app-frame">
-      <header className="masthead">
-        <a href={tabLinks.today} className="brand" aria-label="Local Workbench 工作台">
-          <img src={logo} alt="" width="27" height="27" />
-          <span>Local Workbench</span>
-        </a>
-        <div className="masthead-actions">
+      <header className="top-nav" data-scrolled={scrolled || undefined}>
+        <div className="top-nav-left">
+          {backHref ? (
+            <a href={backHref} className="nav-back">
+              <ChevronLeft aria-hidden="true" />
+              <span>返回</span>
+            </a>
+          ) : (
+            <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
+              <img src={logo} alt="" width="20" height="20" />
+              <span>Workbench</span>
+            </a>
+          )}
+        </div>
+        <span className="top-nav-title" aria-hidden="true">
+          {screenTitle[screen]}
+        </span>
+        <div className="top-nav-right">
           {!online && (
-            <span className="offline" role="status">
+            <span className="offline-pill" role="status">
               <CloudOff aria-hidden="true" />
               离线
             </span>
           )}
           {!standalone && screen === 'today' && (
-            <a href="#/install" className="icon-link install-link" aria-label="安装到主屏幕">
+            <a href="#/install" className="nav-icon-btn" aria-label="安装到主屏幕">
               <ArrowDownToLine aria-hidden="true" />
             </a>
           )}
         </div>
       </header>
-      <main key={screen} className="screen" id="main">
+      <main
+        ref={mainRef}
+        key={screen}
+        className="screen"
+        id="main"
+        data-transition={routeTransition.kind}
+        data-scrolled={scrolled || undefined}
+        onScroll={(event) => {
+          const next = event.currentTarget.scrollTop > 14;
+          if (next !== scrolled) setScrolled(next);
+        }}
+      >
         {screens[screen]}
       </main>
       <nav className="tab-bar" aria-label="主要导航">
-        <div className="tab-inner" style={{ '--tab-index': tabs.indexOf(tab) } as CSSProperties}>
-          <span className="tab-indicator" aria-hidden="true" />
-          {navigation.map(({ id, label, Icon }) => (
-            <a
-              key={id}
-              href={tabLinks[id]}
-              className="tab-link"
-              aria-current={tab === id ? 'page' : undefined}
-            >
-              <Icon aria-hidden="true" />
-              <span>{label}</span>
-            </a>
-          ))}
+        <div className="tab-inner">
+          {navigation.map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <a
+                key={id}
+                href={tabLinks[id]}
+                className="tab-link"
+                aria-current={active ? 'page' : undefined}
+              >
+                <span className="tab-icon" aria-hidden="true">
+                  <Icon strokeWidth={active ? 2.15 : 1.7} />
+                </span>
+                <span className="tab-label">{label}</span>
+              </a>
+            );
+          })}
         </div>
       </nav>
     </div>

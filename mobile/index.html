@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#10141a" />
+    <meta name="theme-color" content="#000000" />
     <meta name="description" content="Local Workbench 移动工作台" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Workbench" />
@@ -15,7 +15,7 @@
       try {
         if (localStorage.getItem('workbench:mobile-theme') === 'light') {
           document.documentElement.dataset.theme = 'light';
-          document.querySelector('meta[name="theme-color"]').content = '#f3f5f7';
+          document.querySelector('meta[name="theme-color"]').content = '#f2f2f7';
         }
       } catch {
         // Private storage may be unavailable during startup.
@@ -23,11 +23,11 @@
     </script>
     <style>
       html {
-        background: var(--mobile-background, #10141a);
+        background: var(--mobile-background, #000000);
         color-scheme: dark;
       }
       html[data-theme='light'] {
-        background: var(--mobile-background, #f3f5f7);
+        background: var(--mobile-background, #f2f2f7);
         color-scheme: light;
       }
     </style>

@@ -26,7 +26,6 @@ export default defineConfig({
     fs: {
       allow: [
         fromConfig('./'),
-        fromConfig('../src/theme.css'),
         fromConfig('../src/domain/dates.ts'),
         fromConfig('../src-tauri/icons/source.svg'),
       ],

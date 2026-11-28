@@ -7,7 +7,7 @@ const logo = await readFile(new URL('../../src-tauri/icons/source.svg', import.m
 const source = logo.match(/viewBox="([^"]+)"[^>]*>([\s\S]+)<\/svg>/);
 if (!source) throw new Error('Could not read the Local Workbench SVG logo.');
 const [, viewBox, artwork] = source;
-const background = '#10141a';
+const background = '#000000';
 
 async function render(path, width, height, logoSize, fill) {
   const x = (width - logoSize) / 2;

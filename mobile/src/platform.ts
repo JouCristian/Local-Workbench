@@ -11,10 +11,37 @@ const standaloneMode = matchMedia('(display-mode: standalone)');
 const isStandalone = () =>
   standaloneMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  'button',
+  'checkbox',
+  'color',
+  'file',
+  'hidden',
+  'image',
+  'radio',
+  'range',
+  'reset',
+  'submit',
+]);
+
+function isEditableElement(el: Element | null): boolean {
+  if (!el) return false;
+  if (el instanceof HTMLElement && el.isContentEditable) return true;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUT_TYPES.has(el.type.toLowerCase());
+  }
+  return false;
+}
+
 export function observeViewport() {
   const root = document.documentElement;
   const viewport = window.visualViewport;
   let frame = 0;
+  let lastWidth = viewport?.width ?? window.innerWidth;
+  let restingHeight = viewport?.height ?? window.innerHeight;
+  let wasKeyboardOpen = false;
+
   const sync = () => {
     frame = 0;
     root.dataset.mobileMode = isStandalone() ? 'standalone' : 'browser';
@@ -23,6 +50,26 @@ export function observeViewport() {
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
     );
     if (!viewport || Math.abs(viewport.scale - 1) > 0.01) return;
+
+    if (Math.abs(viewport.width - lastWidth) > 2) {
+      lastWidth = viewport.width;
+      restingHeight = viewport.height;
+    }
+
+    const editing = isEditableElement(document.activeElement);
+    if (!editing) {
+      restingHeight = Math.max(restingHeight, viewport.height, window.innerHeight);
+    }
+
+    const baseline = Math.max(window.innerHeight, restingHeight);
+    const keyboardOpen = editing && baseline - viewport.height > 140;
+    root.toggleAttribute('data-mobile-keyboard', keyboardOpen);
+
+    if ((!keyboardOpen && wasKeyboardOpen) || (!editing && window.scrollY !== 0)) {
+      window.scrollTo(0, 0);
+    }
+    wasKeyboardOpen = keyboardOpen;
+
     root.style.setProperty('--visible-height', `${viewport.height}px`);
     root.style.setProperty('--visible-top', `${viewport.offsetTop}px`);
   };
@@ -30,13 +77,16 @@ export function observeViewport() {
     if (!frame) frame = requestAnimationFrame(sync);
   };
 
-  // Establish the shell height before the first render and follow iOS toolbar changes.
+  // Establish the shell height before the first render and follow iOS toolbar & keyboard changes.
   sync();
   standaloneMode.addEventListener('change', queue);
   viewport?.addEventListener('resize', queue);
   viewport?.addEventListener('scroll', queue);
   window.addEventListener('resize', queue);
+  window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);
+  document.addEventListener('focusin', queue);
+  document.addEventListener('focusout', queue);
 }
 
 window.addEventListener('beforeinstallprompt', (event) => {

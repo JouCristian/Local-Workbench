@@ -39,6 +39,12 @@ try {
   await heading('工作台').waitFor();
   await checkDock(page);
   assert.equal(await page.locator('html').getAttribute('data-mobile-mode'), 'browser');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#000000');
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+    'rgb(0, 0, 0)',
+  );
+  assert.equal(await page.locator('.tab-indicator').count(), 0);
   await page.evaluate(() => {
     Object.defineProperty(visualViewport, 'height', {
       configurable: true,
@@ -49,10 +55,30 @@ try {
   });
   await checkDock(page);
   await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.type = 'text';
+    document.body.append(input);
+    input.focus();
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 300,
+    });
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await page.waitForFunction(() => document.documentElement.hasAttribute('data-mobile-keyboard'));
+  assert.equal(
+    await page.locator('.tab-bar').evaluate((bar) => getComputedStyle(bar).display),
+    'none',
+  );
+  await page.evaluate(() => {
+    const input = document.querySelector('body > input');
+    input?.blur();
+    input?.remove();
     delete visualViewport.height;
     delete visualViewport.offsetTop;
     visualViewport.dispatchEvent(new Event('resize'));
   });
+  await page.waitForFunction(() => !document.documentElement.hasAttribute('data-mobile-keyboard'));
   await checkDock(page);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
   assert(await page.evaluate(async () => (await caches.match('/'))?.redirected === false));
@@ -103,9 +129,10 @@ try {
   assert.equal(await setDark.getAttribute('aria-pressed'), 'true');
   await setLight.tap();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f3f5f7');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f2f2f7');
   await setDark.tap();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#000000');
   await setLight.tap();
   await page.reload();
   await heading('设置').waitFor();
@@ -157,7 +184,11 @@ try {
   assert(
     await newPage
       .locator('.tab-bar')
-      .evaluate((bar) => parseFloat(getComputedStyle(bar).paddingBottom) <= 34),
+      .evaluate(
+        (bar) =>
+          parseFloat(getComputedStyle(bar).paddingBottom) <= 34 &&
+          bar.getBoundingClientRect().height <= 80,
+      ),
   );
   await checkDock(newPage);
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
