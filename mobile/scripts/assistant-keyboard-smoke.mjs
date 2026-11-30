@@ -101,6 +101,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
             composer: composer.getBoundingClientRect().bottom - visualTop,
             composerArea: rect('.assistant-composer-area').bottom - visualTop,
             readingHeight: reading.clientHeight,
+            chatBottom: rect('.assistant-chat').bottom - visualTop,
             anchor:
               reading.querySelectorAll('article')[12].getBoundingClientRect().top -
               reading.getBoundingClientRect().top,
@@ -190,7 +191,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       );
     }
 
-    const partial = await frame({ height: startHeight - (standalone ? 38 : 92) });
+    const partial = await frame({ height: startHeight - (standalone ? 54 : 92) });
     near(
       partial.composer,
       Math.min(rest.composer, partial.height - keyboardGap),
@@ -300,7 +301,69 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     near(closed.anchor, history.anchor, 'closing preserves historical anchor');
     assert.equal(closed.scrollCalls, 0, 'assistant must not reset document scroll');
 
+    const moving = page.locator('[data-assistant-keyboard-motion]');
+    async function sampleMotion(progress) {
+      await moving.evaluate((stage, progress) => {
+        const layers = stage.querySelectorAll('.assistant-composer-area, .assistant-reading');
+        for (const layer of layers) {
+          for (const motion of layer.getAnimations()) {
+            if (progress === 1) motion.finish();
+            else {
+              motion.pause();
+              motion.currentTime = motion.effect.getTiming().duration * progress;
+            }
+          }
+        }
+      }, progress);
+      if (progress === 1) await moving.waitFor({ state: 'detached' });
+      return frame();
+    }
+
+    await area.evaluate((reading) => {
+      reading.scrollTop = reading.scrollHeight;
+    });
+    await field.tap();
+    const beforeBatch = await frame();
+    const batchHeight = startHeight - 290;
+    await frame({ height: batchHeight, offsetTop: 8 });
+    const openingMidpoint = await sampleMotion(0.35);
+    assert(
+      openingMidpoint.composer < beforeBatch.composer &&
+        openingMidpoint.composer > batchHeight - keyboardGap,
+      'a single opening report must move through an intermediate position',
+    );
+    near(openingMidpoint.header, rest.header, 'header does not animate with the keyboard');
+    near(
+      openingMidpoint.chatBottom - beforeBatch.chatBottom,
+      openingMidpoint.composer - beforeBatch.composer,
+      'pinned chat and composer move together',
+    );
+    const openBatch = await sampleMotion(1);
+    checkKeyboard(openBatch);
+    near(openBatch.bottomGap, 0, 'batched opening retains the latest message');
+
+    await field.blur();
+    await frame({ height: startHeight, offsetTop: 0 });
+    const closingMidpoint = await sampleMotion(0.35);
+    assert(
+      closingMidpoint.composer < rest.composer && closingMidpoint.composer > openBatch.composer,
+      'a single closing report must move through an intermediate position',
+    );
+    near(
+      closingMidpoint.chatBottom - openBatch.chatBottom,
+      closingMidpoint.composer - openBatch.composer,
+      'pinned chat and composer move together during dismissal',
+    );
+    near((await sampleMotion(1)).composer, rest.composer, 'batched dismissal returns to rest');
+
+    await field.tap();
+    await frame({ height: batchHeight });
+    await sampleMotion(0.35);
+    checkKeyboard(await frame({ height: batchHeight - 24 }));
+    await moving.waitFor({ state: 'detached' });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    await field.blur();
+    await frame({ height: startHeight });
     await field.tap();
     const resized = await frame({
       height: startHeight - 240,

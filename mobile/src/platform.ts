@@ -126,6 +126,7 @@ export function observeViewport() {
   // Establish the shell height before the first render and follow iOS toolbar & keyboard changes.
   sync();
   standaloneMode.addEventListener('change', queue);
+  matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', queue);
   viewport?.addEventListener('resize', queue);
   viewport?.addEventListener('scroll', queue);
   window.addEventListener('scroll', queue, { passive: true });

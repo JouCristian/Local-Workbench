@@ -50,6 +50,7 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
       )
         return;
       following = contentHeight - viewportHeight - top < followDistance;
+      area.toggleAttribute('data-follow-latest', following);
       anchor = following ? undefined : findAnchor(area);
       lastTop = top;
     };
@@ -74,6 +75,7 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
       lastTop = area.scrollTop;
     };
 
+    area.setAttribute('data-follow-latest', '');
     restore();
     const observer = new ResizeObserver(restore);
     observer.observe(area);

@@ -455,6 +455,22 @@
   padding-bottom: calc(8px + var(--assistant-dock-clearance));
 }
 
+:where([data-assistant-keyboard-motion]) .assistant-composer-area {
+  position: relative;
+  z-index: 1;
+}
+
+:where([data-assistant-keyboard-motion])
+  .assistant-page:has(> .assistant-reading:not([data-follow-latest]))
+  .assistant-composer-area::after {
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--assistant-motion-distance);
+  background: inherit;
+  pointer-events: none;
+  content: '';
+}
+
 .assistant-model-status,
 .assistant-notice {
   margin: 0 0 8px;

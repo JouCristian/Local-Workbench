@@ -643,6 +643,10 @@ img {
   visibility: hidden;
 }
 
+.app-frame[data-screen='assistant'][data-assistant-keyboard-motion] > .tab-bar {
+  display: block;
+}
+
 .tab-inner {
   position: relative;
   display: grid;

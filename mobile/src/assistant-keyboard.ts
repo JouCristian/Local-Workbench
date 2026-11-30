@@ -20,15 +20,27 @@ export type KeyboardState =
 const viewportTop = (sample: ViewportSample) =>
   Math.max(0, sample.offsetTop, sample.pageTop - sample.scrollY);
 
+const batchedDistance = 96;
+const keyboardMotion = {
+  duration: 210,
+  easing: 'cubic-bezier(.25,.65,.35,1)',
+  fill: 'both',
+} as const;
+
 export class AssistantKeyboard {
   private keyboardOpen = false;
   private dockHeight = 0;
   private pendingSample?: { height: number; since: number; timer: number };
+  private motion?: { animations: Animation[]; finished: boolean };
+  private previous: ViewportSample;
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(
     private readonly frame: HTMLElement,
     private resting: ViewportSample,
-  ) {}
+  ) {
+    this.previous = resting;
+  }
 
   update(
     sample: ViewportSample,
@@ -39,6 +51,22 @@ export class AssistantKeyboard {
     if (Math.abs(sample.scale - 1) > 0.01) return 'zoomed';
     // WebKit can briefly report a sliver of the window on keyboard hand-off.
     if (sample.height < Math.min(96, sample.innerHeight * 0.22)) return 'invalid';
+
+    const previous = this.previous;
+    this.previous = sample;
+    const heightChange = sample.height - previous.height;
+    const interrupted = Boolean(this.motion);
+    if (
+      this.motion &&
+      !this.motion.finished &&
+      !this.reducedMotion.matches &&
+      Math.abs(heightChange) < 1 &&
+      Math.abs(sample.width - previous.width) <= 2
+    ) {
+      this.setLength('--assistant-viewport-top', viewportTop(sample));
+      return this.keyboardOpen ? 'keyboard' : focused ? 'focused' : 'idle';
+    }
+    this.stopMotion();
 
     const widthChanged = Math.abs(sample.width - this.resting.width) > 2;
     if (widthChanged) {
@@ -76,6 +104,18 @@ export class AssistantKeyboard {
       (focused || this.frame.hasAttribute('data-assistant-viewport')) &&
       Math.abs(viewportTop(sample) - viewportTop(this.resting)) > 2;
 
+    if (
+      !interrupted &&
+      !widthChanged &&
+      !this.reducedMotion.matches &&
+      Math.abs(heightChange) >= batchedDistance &&
+      this.keyboardOpen !== wasOpen
+    ) {
+      if (this.animateBatch(previous, sample, standalone, refresh)) {
+        return this.keyboardOpen ? 'keyboard' : focused ? 'focused' : 'idle';
+      }
+    }
+
     if (!this.keyboardOpen && !pending && !panning) {
       if (!focused || wasOpen || settled || sample.height > this.resting.height)
         this.resting = sample;
@@ -100,6 +140,86 @@ export class AssistantKeyboard {
     this.frame.toggleAttribute('data-assistant-resizing', resizing);
     this.frame.toggleAttribute('data-assistant-viewport', true);
     return this.keyboardOpen ? 'keyboard' : pending ? 'pending' : 'panning';
+  }
+
+  private animateBatch(
+    previous: ViewportSample,
+    sample: ViewportSample,
+    standalone: boolean,
+    refresh: () => void,
+  ) {
+    const composer = this.frame.querySelector<HTMLElement>('.assistant-composer-area');
+    const reading = this.frame.querySelector<HTMLElement>('.assistant-reading');
+    const dock = this.frame.querySelector<HTMLElement>('.tab-bar');
+    if (!composer || !reading || !dock) return false;
+
+    const opening = this.keyboardOpen;
+    const restingHeight = standalone ? this.resting.innerHeight : this.resting.height;
+    const dockHeight = dock.offsetHeight;
+    const keepPendingLayout = opening && this.frame.hasAttribute('data-assistant-resizing');
+    const fullSample = opening ? previous : sample;
+    const fullHeight =
+      standalone && !keepPendingLayout ? fullSample.innerHeight : fullSample.height;
+    const visibleHeight = opening ? sample.height : previous.height;
+    const clearance = (height: number) => Math.max(0, dockHeight + 12 - (restingHeight - height));
+    const fullPadding = keepPendingLayout ? 8 + clearance(fullHeight) : dockHeight + 20;
+    const travel = fullHeight - fullPadding - (visibleHeight - 8 - clearance(visibleHeight));
+    if (travel < 20) return false;
+    this.dockHeight = dockHeight;
+
+    // Use the larger scrollport during the short compositor animation. Its normal clipping
+    // still hides messages above the header and the final layout commits before the next paint.
+    this.frame.dataset.assistantKeyboardMotion = opening ? 'opening' : 'closing';
+    this.frame.toggleAttribute('data-assistant-keyboard', opening);
+    this.frame.toggleAttribute('data-assistant-resizing', keepPendingLayout);
+    this.frame.setAttribute('data-assistant-viewport', '');
+    this.setLength('--assistant-viewport-top', viewportTop(sample));
+    this.setLength('--assistant-viewport-height', fullHeight);
+    this.setLength('--assistant-motion-distance', travel);
+
+    const animate = (element: HTMLElement, distance: number) => {
+      const frames = [{ transform: 'translateY(0)' }, { transform: `translateY(${-distance}px)` }];
+      return element.animate(opening ? frames : frames.reverse(), keyboardMotion);
+    };
+    const animations = [animate(composer, travel)];
+    if (reading.hasAttribute('data-follow-latest')) {
+      const contentTravel = this.readingTravel(reading, travel);
+      if (contentTravel > 0) animations.push(animate(reading, contentTravel));
+    }
+    const motion = { animations, finished: false };
+    this.motion = motion;
+    animations[0].onfinish = () => {
+      motion.finished = true;
+      refresh();
+    };
+    return true;
+  }
+
+  private readingTravel(reading: HTMLElement, travel: number) {
+    const content = reading.querySelector<HTMLElement>(
+      '.content-fade-layer:not([inert]) > :is(.assistant-chat, .assistant-welcome)',
+    );
+    if (!content) return 0;
+    let height = content.offsetHeight;
+    const welcome = content.classList.contains('assistant-welcome');
+    if (welcome && content.firstElementChild && content.lastElementChild) {
+      const style = getComputedStyle(content);
+      height =
+        content.lastElementChild.getBoundingClientRect().bottom -
+        content.firstElementChild.getBoundingClientRect().top +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom);
+    }
+    const slack = Math.max(0, reading.clientHeight - height);
+    return Math.max(0, travel - slack) + (welcome ? Math.min(travel, slack) / 2 : 0);
+  }
+
+  private stopMotion() {
+    if (!this.motion) return;
+    for (const animation of this.motion.animations) animation.cancel();
+    this.motion = undefined;
+    this.frame.removeAttribute('data-assistant-keyboard-motion');
+    this.frame.style.removeProperty('--assistant-motion-distance');
   }
 
   private setLength(property: string, value: number) {
@@ -128,6 +248,7 @@ export class AssistantKeyboard {
   }
 
   resetLayout() {
+    this.stopMotion();
     this.clearPendingSample();
     if (!this.frame.hasAttribute('data-assistant-viewport')) return;
     this.frame.removeAttribute('data-assistant-keyboard');
