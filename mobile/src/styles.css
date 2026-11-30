@@ -4,7 +4,7 @@
   --bg-surface: #1c1c1e;
   --bg-surface-elevated: #2c2c2e;
   --bg-surface-subtle: #141416;
-  --bg-chrome: rgb(18 18 20 / 0.8);
+  --bg-chrome: #0e0e10;
   --bg-chrome-top: rgb(0 0 0 / 0.8);
   --bg-segment: rgb(118 118 128 / 0.24);
   --bg-segment-thumb: #3a3a3c;
@@ -19,6 +19,7 @@
   --fill-press: rgb(255 255 255 / 0.08);
 
   --mobile-background: var(--bg-canvas);
+  --system-background: var(--mobile-background);
   --content-width: 520px;
   --side-space: 16px;
   --safe-left: env(safe-area-inset-left, 0px);
@@ -47,7 +48,7 @@
   --bg-surface: #ffffff;
   --bg-surface-elevated: #e5e5ea;
   --bg-surface-subtle: #f9f9fb;
-  --bg-chrome: rgb(249 249 251 / 0.84);
+  --bg-chrome: #f8f8fa;
   --bg-chrome-top: rgb(242 242 247 / 0.84);
   --bg-segment: rgb(118 118 128 / 0.14);
   --bg-segment-thumb: #ffffff;
@@ -69,15 +70,12 @@ body,
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
-  background: var(--mobile-background);
+  background: var(--system-background);
 }
 
-/* iOS translucent status bar draws system indicators above the app canvas. */
-:root[data-ios-standalone] #root {
-  background: linear-gradient(
-    var(--mobile-background) 0 var(--safe-top),
-    transparent var(--safe-top)
-  );
+/* iOS may paint the native area outside the home-screen WebView with the page background. */
+:root[data-ios-standalone] {
+  --system-background: var(--bg-chrome);
 }
 
 *,
@@ -775,8 +773,6 @@ img {
   padding: 4px calc(10px + var(--safe-right)) var(--safe-bottom) calc(10px + var(--safe-left));
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-chrome);
-  -webkit-backdrop-filter: saturate(180%) blur(24px);
-  backdrop-filter: saturate(180%) blur(24px);
 }
 
 :root[data-mobile-keyboard] .tab-bar {

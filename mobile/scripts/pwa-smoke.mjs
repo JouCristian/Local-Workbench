@@ -97,6 +97,15 @@ try {
     await page.locator('meta[name="apple-mobile-web-app-capable"]').getAttribute('content'),
     'yes',
   );
+  assert.equal(
+    await page
+      .locator('meta[name="apple-mobile-web-app-status-bar-style"]')
+      .getAttribute('content'),
+    'default',
+  );
+  assert(
+    !/viewport-fit=cover/.test(await page.locator('meta[name="viewport"]').getAttribute('content')),
+  );
   const touchIcon = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
   const icons = [
     { src: touchIcon, width: 180 },
@@ -129,6 +138,9 @@ try {
   await page.getByRole('link', { name: '设置', exact: true }).tap();
   await heading('设置').waitFor();
   assert(await page.getByText('已就绪', { exact: true }).isVisible());
+  const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
+  assert.match(release, /^[0-9a-f]{16}$/);
+  assert(await page.getByText(release.slice(0, 8), { exact: true }).isVisible());
   const appearance = page.getByRole('group', { name: '外观' });
   const setLight = appearance.getByRole('button', { name: '浅色' });
   const setDark = appearance.getByRole('button', { name: '深色' });
@@ -205,6 +217,25 @@ try {
   await checkStandaloneDock(newPage);
   await newPage.setViewportSize({ width: 932, height: 430 });
   await checkStandaloneDock(newPage);
+  await newPage.setViewportSize({ width: 430, height: 932 });
+  await checkStandaloneDock(newPage);
+  // If the native container itself is shortened, the buttons must remain
+  // reachable and the page supplied to the native chrome must match the bar.
+  await newPage.setViewportSize({ width: 430, height: 873 });
+  await checkStandaloneDock(newPage);
+  assert(
+    await newPage.evaluate(() => {
+      const bar = document.querySelector('.tab-bar');
+      return (
+        getComputedStyle(document.documentElement).backgroundColor ===
+        getComputedStyle(bar).backgroundColor
+      );
+    }),
+  );
+  assert.equal(
+    await newPage.locator('meta[name="theme-color"]').getAttribute('content'),
+    '#f8f8fa',
+  );
   await newPage.setViewportSize({ width: 430, height: 932 });
   await checkStandaloneDock(newPage);
   await newPage.evaluate(() => {

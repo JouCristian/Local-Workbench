@@ -12,5 +12,29 @@ createRoot(document.getElementById('root')!).render(
 );
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => {});
+  const serviceWorker = navigator.serviceWorker;
+  let controller = serviceWorker.controller;
+  let reloading = false;
+  serviceWorker.addEventListener('controllerchange', () => {
+    const next = serviceWorker.controller;
+    if (controller && next && controller !== next && !reloading) {
+      reloading = true;
+      location.reload();
+    }
+    controller = next;
+  });
+
+  void serviceWorker
+    .register('/sw.js', { updateViaCache: 'none' })
+    .then((registration) => {
+      const checkForUpdate = () => {
+        if (document.visibilityState === 'visible' && navigator.onLine)
+          void registration.update().catch(() => {});
+      };
+      checkForUpdate();
+      document.addEventListener('visibilitychange', checkForUpdate);
+      window.addEventListener('pageshow', checkForUpdate);
+      window.addEventListener('online', checkForUpdate);
+    })
+    .catch(() => {});
 }

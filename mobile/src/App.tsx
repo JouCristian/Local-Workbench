@@ -199,6 +199,9 @@ function Settings({
 }) {
   const offline = useOfflineReady();
   const segmentIndex = appearances.findIndex((item) => item.value === appearance);
+  const release = document.querySelector<HTMLMetaElement>(
+    'meta[name="workbench-release"]',
+  )?.content;
   return (
     <>
       <Header title="设置" />
@@ -233,6 +236,10 @@ function Settings({
         <div>
           <dt>启动方式</dt>
           <dd>{standalone ? '独立 WebApp' : '浏览器'}</dd>
+        </div>
+        <div>
+          <dt>版本</dt>
+          <dd>{import.meta.env.PROD && release ? release.slice(0, 8) : '开发版'}</dd>
         </div>
       </dl>
       {!standalone && (
@@ -338,7 +345,7 @@ export function App() {
     root.dataset.theme = appearance;
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (themeColor)
-      themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
+      themeColor.content = getComputedStyle(root).getPropertyValue('--system-background').trim();
     try {
       localStorage.setItem('workbench:mobile-theme', appearance);
     } catch {

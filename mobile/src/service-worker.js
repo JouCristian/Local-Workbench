@@ -30,8 +30,26 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  // Pages redirects /index.html to /. Safari needs a direct response for offline navigation.
-  const path = request.mode === 'navigate' ? '/' : url.pathname;
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(4000),
+          });
+          if (response.status < 500) return response;
+        } catch {
+          // A cached release is available on slow or disconnected networks.
+        }
+        // Cloudflare redirects /index.html. Cache the direct root response for offline navigation.
+        const cache = await caches.open(CACHE);
+        return (await cache.match('/')) ?? Response.error();
+      })(),
+    );
+    return;
+  }
+  const path = url.pathname;
   if (!cachedPaths.has(path)) return;
 
   event.respondWith(

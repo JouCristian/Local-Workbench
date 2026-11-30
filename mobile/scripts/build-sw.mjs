@@ -10,9 +10,18 @@ const precache = [
   ...(await readdir(new URL('icons/', dist))).sort().map((name) => `icons/${name}`),
 ];
 const worker = await readFile(new URL('../src/service-worker.js', import.meta.url), 'utf8');
+const htmlPath = new URL('index.html', dist);
+const releaseTag = /(<meta name="workbench-release" content=")[^"]+/;
+const html = (await readFile(htmlPath, 'utf8')).replace(releaseTag, '$1development');
 const hash = createHash('sha256').update(worker);
-for (const path of precache) hash.update(path).update(await readFile(new URL(path, dist)));
+for (const path of precache) {
+  hash.update(path).update(path === 'index.html' ? html : await readFile(new URL(path, dist)));
+}
 const release = hash.digest('hex').slice(0, 16);
+await writeFile(
+  htmlPath,
+  html.replace(releaseTag, (_tag, prefix) => prefix + release),
+);
 await writeFile(
   new URL('sw.js', dist),
   `const CACHE = 'workbench-mobile-${release}';\nconst PRECACHE = ${JSON.stringify(precache.map((path) => (path === 'index.html' ? '/' : `/${path}`)))};\n${worker}`,
