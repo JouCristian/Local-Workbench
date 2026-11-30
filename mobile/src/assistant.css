@@ -93,6 +93,7 @@
   min-height: 0;
   flex: 1;
   overflow: hidden auto;
+  overflow-anchor: none;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
 }
@@ -438,12 +439,9 @@
 
 .assistant-composer-area {
   flex: none;
-  padding: 5px var(--inset-right) 20px var(--inset-left);
+  padding: 5px var(--inset-right) calc(20px - 12px * var(--assistant-keyboard-progress, 0))
+    var(--inset-left);
   background: var(--mobile-background);
-}
-
-:root[data-mobile-keyboard] .assistant-composer-area {
-  padding-bottom: 8px;
 }
 
 .assistant-model-status,

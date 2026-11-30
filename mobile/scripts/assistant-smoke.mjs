@@ -124,16 +124,52 @@ export async function checkAssistant(browser, origin, options) {
     await dialog.waitFor({ state: 'hidden' });
     await page.getByText('已保存至本机演示数据。', { exact: true }).waitFor();
 
-    await createConversation();
+    await page
+      .locator('.assistant-pane > .content-fade-layer[inert]')
+      .waitFor({ state: 'detached' });
+    async function keyboardFrame(lift, top) {
+      return page.evaluate(
+        async ({ lift, top }) => {
+          Object.defineProperties(visualViewport, {
+            height: { configurable: true, get: () => innerHeight - 59 - lift },
+            offsetTop: { configurable: true, value: top },
+          });
+          visualViewport.dispatchEvent(new Event('resize'));
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          const reading = document.querySelector('.assistant-reading');
+          return {
+            header: document.querySelector('.assistant-top-nav').getBoundingClientRect().top - top,
+            composer:
+              document.querySelector('.assistant-composer-area').getBoundingClientRect().bottom -
+              top,
+            bottomGap: reading.scrollHeight - reading.scrollTop - reading.clientHeight,
+            framePosition: getComputedStyle(document.querySelector('.app-frame')).position,
+          };
+        },
+        { lift, top },
+      );
+    }
+    const resting = await keyboardFrame(0, 0);
     await field.focus();
-    await page.evaluate(() => {
-      Object.defineProperties(visualViewport, {
-        height: { configurable: true, get: () => innerHeight - 240 },
-        offsetTop: { configurable: true, value: 8 },
-      });
-      visualViewport.dispatchEvent(new Event('resize'));
-    });
-    await page.locator('html[data-mobile-keyboard]').waitFor();
+    const panFirst = await keyboardFrame(0, 6);
+    assert(Math.abs(panFirst.header - resting.header) < 1);
+    assert(Math.abs(panFirst.composer - resting.composer) < 1);
+    let lastBottom = resting.composer;
+    for (const [lift, top] of [
+      [28, 0],
+      [74, 9],
+      [128, 17],
+      [240, 21],
+    ]) {
+      const frame = await keyboardFrame(lift, top);
+      assert.equal(frame.framePosition, 'fixed');
+      assert(Math.abs(frame.header - resting.header) < 1);
+      assert(frame.composer < lastBottom, 'composer must rise throughout keyboard opening');
+      assert(Math.abs(frame.bottomGap) < 2, 'chat must keep its bottom pinned during resize');
+      lastBottom = frame.composer;
+    }
     await page.locator('.tab-bar').waitFor({ state: 'hidden' });
     await page.waitForFunction(
       () =>
@@ -143,6 +179,27 @@ export async function checkAssistant(browser, origin, options) {
             visualViewport.offsetTop,
         ) < 1,
     );
+    await field.blur();
+    const beforeClose = await keyboardFrame(240, 21);
+    assert(
+      Math.abs(beforeClose.composer - lastBottom) < 1,
+      'blur must wait for the keyboard to move',
+    );
+    for (const [lift, top] of [
+      [128, 17],
+      [62, 8],
+      [21, 0],
+      [0, 0],
+    ]) {
+      const frame = await keyboardFrame(lift, top);
+      assert(Math.abs(frame.header - resting.header) < 1);
+      assert(frame.composer > lastBottom, 'composer must descend throughout keyboard closing');
+      assert(Math.abs(frame.bottomGap) < 2);
+      lastBottom = frame.composer;
+    }
+    assert(Math.abs(lastBottom - resting.composer) < 1);
+    await page.locator('.tab-bar').waitFor({ state: 'visible' });
+    await createConversation();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await send('请帮我修改桌面上的真实任务');
     await page.getByText(/模型未连接，目前只能运行内置演示/).waitFor();

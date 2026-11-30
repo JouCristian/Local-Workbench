@@ -199,6 +199,7 @@ export function AssistantPage({
   const [notice, setNotice] = useState('');
   const composer = useRef<HTMLTextAreaElement>(null);
   const readingArea = useRef<HTMLDivElement>(null);
+  const readingHeight = useRef(0);
   const pinned = useRef(true);
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
@@ -227,6 +228,7 @@ export function AssistantPage({
     const area = readingArea.current;
     if (!active || !area) return;
     const observer = new ResizeObserver(() => {
+      readingHeight.current = area.clientHeight;
       if (pinned.current) area.scrollTop = area.scrollHeight;
     });
     observer.observe(area);
@@ -340,6 +342,7 @@ export function AssistantPage({
         className="assistant-reading"
         ref={readingArea}
         onScroll={({ currentTarget }) => {
+          if (readingHeight.current !== currentTarget.clientHeight) return;
           pinned.current =
             currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64;
         }}

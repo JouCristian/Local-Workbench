@@ -123,8 +123,8 @@ img {
 }
 
 .app-frame {
-  position: relative;
-  top: var(--visible-top, 0px);
+  position: fixed;
+  inset: var(--visible-top, 0px) 0 auto;
   display: flex;
   flex-direction: column;
   max-width: var(--content-width);
@@ -138,7 +138,6 @@ img {
 }
 
 :root[data-mobile-mode='standalone']:not([data-mobile-keyboard]) .app-frame {
-  position: fixed;
   inset: 0;
   height: auto;
 }
@@ -625,6 +624,21 @@ img {
 
 :root[data-mobile-keyboard] .tab-bar {
   display: none;
+}
+
+:root[data-assistant-keyboard] .app-frame {
+  overflow: clip;
+}
+
+:root[data-assistant-keyboard][data-mobile-keyboard] .tab-bar {
+  display: block;
+  margin-bottom: calc(-1 * var(--assistant-dock-shift));
+  opacity: calc(1 - var(--assistant-keyboard-progress));
+  pointer-events: none;
+}
+
+:root[data-assistant-keyboard-covered] .tab-bar {
+  visibility: hidden;
 }
 
 .tab-inner {
