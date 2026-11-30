@@ -96,7 +96,8 @@
 }
 
 /* A raised composer also masks the unread rows below it when browsing earlier messages. */
-.assistant-page[data-keyboard-moving] .assistant-composer-area::after {
+.assistant-page[data-keyboard-moving]:has(> .assistant-reading:not([data-follow-latest]))
+  .assistant-composer-area::after {
   position: absolute;
   inset: 100% 0 auto;
   height: 100vh;

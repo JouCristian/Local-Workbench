@@ -51,13 +51,11 @@ export function observeViewport() {
   });
   let assistantRestingFrame = viewportFrame();
   let assistantKeyboard: AssistantKeyboard | undefined;
-  let lastFrameTime = 0;
+  let assistantFocusChangedAt = -Infinity;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   const sync = (time = performance.now()) => {
     frame = 0;
-    const elapsed = Math.max(1, Math.min(17, time - lastFrameTime));
-    lastFrameTime = time;
     const standalone = isStandalone();
     const mobileMode = standalone ? 'standalone' : 'browser';
     if (root.dataset.mobileMode !== mobileMode) root.dataset.mobileMode = mobileMode;
@@ -93,18 +91,18 @@ export function observeViewport() {
         if (assistantKeyboard) {
           const height = standalone ? resting.layoutHeight : resting.height;
           const gap = Math.max(0, height - resting.height);
-          const status = assistantKeyboard.update({
-            height,
-            top: standalone ? 0 : resting.top,
-            inset: lift + gap * Math.min(1, lift / 128),
-            pan: Math.abs(pan) > 0.5 ? pan : 0,
-            visibleHeight: viewport.height,
-            visibleTop,
-            time,
-            elapsed,
-            reducedMotion: reducedMotion.matches,
-          });
-          if (status === 'moving') queue();
+          const status = assistantKeyboard.update(
+            {
+              height,
+              top: standalone ? 0 : resting.top,
+              inset: lift + gap * Math.min(1, lift / 128),
+              pan: Math.abs(pan) > 0.5 ? pan : 0,
+              time,
+              focusChangedAt: assistantFocusChangedAt,
+              reducedMotion: reducedMotion.matches,
+            },
+            queue,
+          );
           if (status !== 'closed') return;
           assistantKeyboard.release();
           assistantKeyboard = undefined;
@@ -143,18 +141,25 @@ export function observeViewport() {
   const queue = () => {
     if (!frame) frame = requestAnimationFrame(sync);
   };
+  const onFocusChange = (event: FocusEvent) => {
+    if (event.target instanceof Element && event.target.closest('.assistant-composer')) {
+      assistantFocusChangedAt = performance.now();
+    }
+    queue();
+  };
 
   // Establish the shell height before the first render and follow iOS toolbar & keyboard changes.
   sync();
   standaloneMode.addEventListener('change', queue);
+  reducedMotion.addEventListener('change', queue);
   viewport?.addEventListener('resize', queue);
   viewport?.addEventListener('scroll', queue);
   window.addEventListener('scroll', queue, { passive: true });
   window.addEventListener('resize', queue);
   window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);
-  document.addEventListener('focusin', queue);
-  document.addEventListener('focusout', queue);
+  document.addEventListener('focusin', onFocusChange);
+  document.addEventListener('focusout', onFocusChange);
 }
 
 window.addEventListener('beforeinstallprompt', (event) => {

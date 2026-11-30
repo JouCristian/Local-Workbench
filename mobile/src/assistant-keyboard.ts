@@ -1,22 +1,26 @@
 export const assistantViewportChanged = 'workbench:assistant-viewport-changed';
 
+const layoutSettleMs = 100;
+const keyboardAnimationMs = 240;
+const batchedSampleWindowMs = 90;
+const batchedSampleDistance = 96;
+
 interface KeyboardFrame {
   top: number;
   height: number;
   pan: number;
   inset: number;
-  visibleHeight: number;
-  visibleTop: number;
   time: number;
-  elapsed: number;
+  focusChangedAt: number;
   reducedMotion: boolean;
 }
 
 export class AssistantKeyboard {
   private readonly dockHeight: number;
   private inset = 0;
-  private target = 0;
-  private targetSince = 0;
+  private settleAt = 0;
+  private settleTimer = 0;
+  private keyboardAnimations: Animation[] = [];
   private pan = 0;
   private moving = false;
   private layoutInset = 0;
@@ -63,21 +67,61 @@ export class AssistantKeyboard {
     window.dispatchEvent(new Event(assistantViewportChanged));
   }
 
-  private applyMotion() {
-    const ratio = this.dockRatio(this.inset);
-    const dockOffset = this.inset - this.dockHeight * ratio;
+  private motionAt(inset: number) {
+    const ratio = this.dockRatio(inset);
+    const dockOffset = inset - this.dockHeight * ratio;
     // Match the settled composer's smaller bottom padding without changing its box mid-motion.
     const travel = dockOffset - 12 * ratio;
     const contentTravel =
       Math.max(0, travel - this.spareReadingSpace) +
       (this.centeredWelcome ? Math.min(travel, this.spareReadingSpace) / 2 : 0);
-    this.composer.style.transform = `translate3d(0, ${-travel}px, 0)`;
-    this.reading.style.transform = this.reading.hasAttribute('data-follow-latest')
-      ? `translate3d(0, ${-contentTravel}px, 0)`
-      : '';
-    this.dock.style.transform = `translate3d(0, ${-dockOffset}px, 0)`;
-    this.dock.style.opacity = String(1 - ratio);
-    document.documentElement.toggleAttribute('data-assistant-keyboard-covered', ratio === 1);
+    return {
+      composer: `translate3d(0, ${-travel}px, 0)`,
+      reading: this.reading.hasAttribute('data-follow-latest')
+        ? `translate3d(0, ${-contentTravel}px, 0)`
+        : '',
+      dock: `translate3d(0, ${-dockOffset}px, 0)`,
+      dockOpacity: String(1 - ratio),
+    };
+  }
+
+  private applyMotion(inset: number, elapsedSinceFocus?: number) {
+    const next = this.motionAt(inset);
+    this.composer.style.transform = next.composer;
+    this.reading.style.transform = next.reading;
+    this.dock.style.transform = next.dock;
+    this.dock.style.opacity = next.dockOpacity;
+    if (elapsedSinceFocus !== undefined) {
+      const previous = this.motionAt(this.inset);
+      const options = { duration: keyboardAnimationMs, easing: 'cubic-bezier(.42, 0, .58, 1)' };
+      // Standalone WebKit can report the final viewport as the keyboard starts animating.
+      this.keyboardAnimations = [
+        this.composer.animate(
+          [{ transform: previous.composer }, { transform: next.composer }],
+          options,
+        ),
+        this.dock.animate(
+          [
+            { transform: previous.dock, opacity: previous.dockOpacity },
+            { transform: next.dock, opacity: next.dockOpacity },
+          ],
+          options,
+        ),
+      ];
+      if (next.reading) {
+        this.keyboardAnimations.push(
+          this.reading.animate(
+            [{ transform: previous.reading }, { transform: next.reading }],
+            options,
+          ),
+        );
+      }
+      for (const animation of this.keyboardAnimations) animation.currentTime = elapsedSinceFocus;
+    }
+    document.documentElement.toggleAttribute(
+      'data-assistant-keyboard-covered',
+      next.dockOpacity === '0' && elapsedSinceFocus === undefined,
+    );
   }
 
   private measureReadingSpace() {
@@ -92,10 +136,19 @@ export class AssistantKeyboard {
       contentHeight =
         last.bottom - first.top + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
     }
-    this.spareReadingSpace = Math.max(0, this.reading.clientHeight - contentHeight);
+    const ratio = this.dockRatio(this.layoutInset);
+    const layoutTravel = this.layoutInset - (this.dockHeight + 12) * ratio;
+    this.spareReadingSpace = Math.max(0, this.reading.clientHeight + layoutTravel - contentHeight);
+  }
+
+  private cancelKeyboardAnimations() {
+    for (const animation of this.keyboardAnimations) animation.cancel();
+    this.keyboardAnimations = [];
   }
 
   private clearMotion() {
+    clearTimeout(this.settleTimer);
+    this.cancelKeyboardAnimations();
     this.moving = false;
     this.page.removeAttribute('data-keyboard-moving');
     this.reading.style.removeProperty('transform');
@@ -104,7 +157,10 @@ export class AssistantKeyboard {
     this.dock.style.removeProperty('opacity');
   }
 
-  update(frame: KeyboardFrame): 'moving' | 'settled' | 'closed' {
+  update(frame: KeyboardFrame, queue: () => void): 'active' | 'closed' {
+    const insetChanged = frame.inset !== this.inset;
+    if (!frame.reducedMotion && insetChanged && !this.moving) this.measureReadingSpace();
+
     const root = document.documentElement;
     if (this.frameHeight !== frame.height || this.frameTop !== frame.top) {
       this.frameHeight = frame.height;
@@ -121,40 +177,38 @@ export class AssistantKeyboard {
       this.dock.style.translate = translation;
       this.pan = frame.pan;
     }
-    if (frame.inset !== this.target) {
-      this.target = frame.inset;
-      this.targetSince = frame.time;
-    }
-
-    if (this.target === 0 && this.inset === 0 && !frame.pan && !this.moving) return 'closed';
-    const distance = this.target - this.inset;
-    if (frame.reducedMotion || (distance === 0 && frame.time - this.targetSince >= 64)) {
-      if (this.moving || this.layoutInset !== this.target) {
-        this.inset = this.target;
-        root.style.setProperty('--visible-height', `${frame.visibleHeight}px`);
-        root.style.setProperty('--visible-top', `${frame.visibleTop}px`);
-        this.clearMotion();
-        this.applyLayout(this.target);
+    if (frame.reducedMotion) {
+      if (this.moving) this.clearMotion();
+      this.inset = frame.inset;
+    } else if (insetChanged) {
+      const elapsedSinceFocus = Math.max(0, frame.time - frame.focusChangedAt);
+      const batched =
+        !this.moving &&
+        elapsedSinceFocus < batchedSampleWindowMs &&
+        Math.abs(frame.inset - this.inset) >= batchedSampleDistance;
+      if (!this.moving) {
+        this.moving = true;
+        this.page.setAttribute('data-keyboard-moving', '');
+        // Keep the resting scrollport's content available while the keyboard retracts.
+        if (this.layoutInset !== 0) this.applyLayout(0);
       }
-      root.toggleAttribute('data-assistant-keyboard-covered', this.dockRatio(this.target) === 1);
-      return this.target === 0 && !frame.pan ? 'closed' : 'settled';
+      this.cancelKeyboardAnimations();
+      this.applyMotion(frame.inset, batched ? elapsedSinceFocus : undefined);
+      this.inset = frame.inset;
+      this.settleAt = frame.time + (batched ? keyboardAnimationMs : layoutSettleMs);
     }
 
-    if (distance !== 0 && !this.moving) {
-      this.moving = true;
-      this.page.setAttribute('data-keyboard-moving', '');
-      // Always animate against the resting layout, including when retracting from an open keyboard.
-      if (this.layoutInset !== 0) this.applyLayout(0);
-      this.measureReadingSpace();
+    if (this.moving && frame.time < this.settleAt) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = window.setTimeout(queue, Math.ceil(this.settleAt - frame.time));
+      return 'active';
     }
-    if (this.moving) {
-      const step = Math.min(frame.elapsed * 1.8, Math.max(3, Math.abs(distance) * 0.35));
-      this.inset =
-        Math.abs(distance) <= step ? this.target : this.inset + Math.sign(distance) * step;
-      this.applyMotion();
-      return 'moving';
-    }
-    return 'settled';
+
+    if (this.inset === 0 && !frame.pan) return 'closed';
+    if (this.moving) this.clearMotion();
+    if (this.layoutInset !== this.inset) this.applyLayout(this.inset);
+    root.toggleAttribute('data-assistant-keyboard-covered', this.dockRatio(this.inset) === 1);
+    return 'active';
   }
 
   release() {

@@ -130,9 +130,10 @@ export async function checkAssistant(browser, origin, options) {
     await page.locator('.assistant-reading').evaluate((area) => {
       area.scrollTop = area.scrollHeight;
     });
-    async function keyboardFrame(lift, top) {
+    async function keyboardFrame(lift, top, focus = false) {
       return page.evaluate(
-        async ({ lift, top }) => {
+        async ({ lift, top, focus }) => {
+          if (focus) document.querySelector('.assistant-composer textarea').focus();
           Object.defineProperties(visualViewport, {
             height: { configurable: true, get: () => innerHeight - 59 - lift },
             offsetTop: { configurable: true, value: top },
@@ -145,6 +146,7 @@ export async function checkAssistant(browser, origin, options) {
           const form = document.querySelector('.assistant-composer');
           const chat = document.querySelector('.assistant-chat');
           const shell = document.querySelector('.app-frame');
+          const composerArea = form.closest('.assistant-composer-area');
           return {
             header: document.querySelector('.assistant-top-nav').getBoundingClientRect().top - top,
             composer: form.getBoundingClientRect().bottom - top,
@@ -154,13 +156,38 @@ export async function checkAssistant(browser, origin, options) {
             framePosition: getComputedStyle(shell).position,
             frameHeight: shell.offsetHeight,
             frameTop: shell.offsetTop,
+            dockHeight: document.querySelector('.tab-bar').offsetHeight,
+            animatingComposer: composerArea
+              .getAnimations()
+              .some((motion) => motion.playState === 'running'),
           };
         },
-        { lift, top },
+        { lift, top, focus },
       );
     }
     const resting = await keyboardFrame(0, 0);
     assert(Math.abs(resting.bottomGap) < 2);
+    function expectedComposer(lift) {
+      const inset = lift + 59 * Math.min(1, lift / 128);
+      const dockProgress = Math.min(1, inset / Math.max(128, resting.dockHeight + 16));
+      return resting.composer - inset + (resting.dockHeight + 12) * dockProgress;
+    }
+
+    function assertTracksKeyboard(frame, lift) {
+      assert(Math.abs(frame.header - resting.header) < 1);
+      assert(
+        Math.abs(frame.composer - expectedComposer(lift)) < 1,
+        `composer must use the current viewport sample (${lift}px), got ${frame.composer}px`,
+      );
+      assert(
+        !frame.animatingComposer,
+        'continuous viewport reports must not start a separate animation',
+      );
+      assert(
+        Math.abs(resting.composer - frame.composer - (resting.chatBottom - frame.chatBottom)) < 2,
+        'latest message and composer must travel together',
+      );
+    }
     await field.evaluate((textarea) => {
       textarea.addEventListener(
         'focus',
@@ -182,12 +209,11 @@ export async function checkAssistant(browser, origin, options) {
     const incomplete = await keyboardFrame(await page.evaluate(() => innerHeight - 59 - 24), 6);
     assert(Math.abs(incomplete.header - resting.header) < 1);
     assert(Math.abs(incomplete.composer - resting.composer) < 1);
-    let lastBottom = resting.composer;
     for (const [lift, top] of [
       [28, 0],
       [74, 9],
       [128, 17],
-      [240, 21],
+      [240, 21], // A large sample after continuous movement must still apply immediately.
     ]) {
       const frame = await keyboardFrame(lift, top);
       assert.equal(frame.framePosition, 'fixed');
@@ -198,22 +224,13 @@ export async function checkAssistant(browser, origin, options) {
         resting.readingHeight,
         'the chat viewport must not reflow mid-animation',
       );
-      assert(Math.abs(frame.header - resting.header) < 1);
-      assert(frame.composer < lastBottom, 'composer must rise throughout keyboard opening');
-      assert(
-        lastBottom - frame.composer < 86,
-        'a large native report must not snap to its endpoint',
-      );
+      assertTracksKeyboard(frame, lift);
       assert(
         Math.abs(frame.bottomGap) < 2,
         `chat must keep its bottom pinned during resize (${lift}px, gap ${frame.bottomGap}px)`,
       );
-      assert(
-        Math.abs(resting.composer - frame.composer - (resting.chatBottom - frame.chatBottom)) < 2,
-        'latest message and composer must travel together',
-      );
-      lastBottom = frame.composer;
     }
+    await page.locator('.assistant-page[data-keyboard-moving]').waitFor({ state: 'detached' });
     await page.locator('.tab-bar').waitFor({ state: 'hidden' });
     await page.waitForFunction(
       () =>
@@ -223,30 +240,62 @@ export async function checkAssistant(browser, origin, options) {
             visualViewport.offsetTop,
         ) < 1,
     );
-    lastBottom = (await keyboardFrame(240, 21)).composer;
+    const opened = await keyboardFrame(240, 21);
+    assertTracksKeyboard(opened, 240);
     await field.blur();
     const beforeClose = await keyboardFrame(240, 21);
     assert(
-      Math.abs(beforeClose.composer - lastBottom) < 1,
+      Math.abs(beforeClose.composer - opened.composer) < 1,
       'blur must wait for the keyboard to move',
     );
     for (const [lift, top] of [
-      [128, 17],
+      [190, 17],
       [62, 8],
       [21, 0],
       [0, 0],
     ]) {
       const frame = await keyboardFrame(lift, top);
-      assert(Math.abs(frame.header - resting.header) < 1);
-      assert(frame.composer > lastBottom, 'composer must descend throughout keyboard closing');
+      assertTracksKeyboard(frame, lift);
       assert(Math.abs(frame.bottomGap) < 2);
-      lastBottom = frame.composer;
     }
     await page.locator('.tab-bar').waitFor({ state: 'visible' });
     await page.locator('html[data-assistant-keyboard]').waitFor({ state: 'detached' });
     assert(Math.abs((await keyboardFrame(0, 0)).composer - resting.composer) < 1);
-    await createConversation();
+
+    const batched = await keyboardFrame(240, 0, true);
+    assert(
+      batched.animatingComposer,
+      'a final sample reported at focus must start a compositor animation',
+    );
+    assert(
+      batched.composer > expectedComposer(240) + 20,
+      'batched sample must not jump to the end',
+    );
+    assert(Math.abs(batched.header - resting.header) < 1);
+    assert(
+      Math.abs(resting.composer - batched.composer - (resting.chatBottom - batched.chatBottom)) < 2,
+      'the batched animation must move the chat and composer together',
+    );
+    const resumed = await keyboardFrame(185, 13);
+    assertTracksKeyboard(resumed, 185);
+    await page.locator('.assistant-page[data-keyboard-moving]').waitFor({ state: 'detached' });
+    assertTracksKeyboard(await keyboardFrame(185, 13), 185);
+    await field.blur();
+    await keyboardFrame(0, 0);
+    await page.locator('html[data-assistant-keyboard]').waitFor({ state: 'detached' });
+
+    await keyboardFrame(240, 0, true);
+    await page.locator('.assistant-page[data-keyboard-moving]').waitFor({ state: 'detached' });
+    assertTracksKeyboard(await keyboardFrame(240, 0), 240);
+    await field.blur();
+    await keyboardFrame(0, 0);
+    await page.locator('html[data-assistant-keyboard]').waitFor({ state: 'detached' });
+
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    assertTracksKeyboard(await keyboardFrame(240, 0, true), 240);
+    await field.blur();
+    assertTracksKeyboard(await keyboardFrame(0, 0), 0);
+    await createConversation();
     await send('请帮我修改桌面上的真实任务');
     await page.getByText(/模型未连接，目前只能运行内置演示/).waitFor();
     assert.equal(await cards.count(), 0);
