@@ -626,26 +626,20 @@ img {
   display: none;
 }
 
-:root[data-assistant-keyboard] .app-frame {
-  inset: var(--assistant-frame-top) 0 auto;
-  height: var(--assistant-frame-height);
-  padding-bottom: var(--assistant-inset, 0px);
-  overflow: clip;
+:root .app-frame[data-screen='assistant'][data-assistant-viewport] {
+  inset: var(--assistant-viewport-top) 0 auto;
+  height: var(--assistant-viewport-height);
 }
 
-:root[data-assistant-keyboard] .assistant-top-nav {
-  position: relative;
-  flex: none;
-}
-
-:root[data-assistant-keyboard][data-mobile-keyboard] .tab-bar {
+/* Remove the dock from the flex layout while keeping its resting size measurable. */
+.app-frame[data-screen='assistant'][data-assistant-resizing] > .tab-bar {
+  position: absolute;
+  inset: auto 0 calc(-1 * var(--assistant-viewport-cut));
   display: block;
-  margin-bottom: calc(-1 * var(--assistant-dock-shift, 0px));
-  opacity: calc(1 - var(--assistant-keyboard-progress, 0));
   pointer-events: none;
 }
 
-:root[data-assistant-keyboard-covered] .tab-bar {
+.app-frame[data-screen='assistant'][data-assistant-keyboard] > .tab-bar {
   visibility: hidden;
 }
 

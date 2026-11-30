@@ -46,6 +46,16 @@ npx --yes wrangler@4 pages deploy mobile/dist --project-name local-workbench-mob
 
 [Apple 的 Safari 网页应用安装说明](https://support.apple.com/guide/iphone/iphea86e5236/ios)
 
+### 本地键盘调试
+
+电脑和 iPhone 连同一个 Wi‑Fi。在电脑上运行以下命令，再用 iPhone Safari 打开 `http://<电脑局域网 IP>:5173/#/assistant`。也可以把这个本地地址添加到主屏幕，从图标打开并进入「AI 助手」。
+
+```powershell
+npm --prefix mobile run dev -- --host 0.0.0.0
+```
+
+AI 助手右上方的开发面板会显示浏览器或独立模式、`visualViewport.height`、`visualViewport.offsetTop`、`innerHeight`、`scrollY`、键盘判定及输入框焦点。`focused` 表示输入框有焦点但尚未检测到键盘，`pending` 表示收到缩小的视口但尚未确认键盘，`panning` 表示正在补偿 iOS 的视口平移，`keyboard` 表示正在使用键盘上方的可视区域。生产构建移除该面板。
+
 ## 自动验收
 
 ```powershell
@@ -55,4 +65,4 @@ npm exec --prefix mobile -- playwright install webkit
 npm --prefix mobile test -- --webkit
 ```
 
-默认以本机 Microsoft Edge 模拟 Android，WebKit 模式模拟 iPhone。测试覆盖导航、320 px 小窗口、横屏、系统减少动态效果、图标尺寸、独立模式分支和 Service Worker 离线启动。主屏幕安装和系统启动图由 iOS 实机验收。
+默认以本机 Microsoft Edge 模拟 Android，WebKit 模式模拟 iPhone。测试覆盖导航、320 px 小窗口、横屏、系统减少动态效果、图标尺寸、独立模式分支和 Service Worker 离线启动。AI 助手测试在浏览器和独立模式中模拟键盘视口变化、输入法组合事件、历史锚点及回复和操作卡片的高度变化。系统键盘动画、中文候选栏、主屏幕安装和启动图由 iOS 实机验收。

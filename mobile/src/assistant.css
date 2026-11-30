@@ -81,31 +81,6 @@
   flex-direction: column;
 }
 
-.assistant-page[data-keyboard-moving] {
-  overflow: clip;
-}
-
-.assistant-page:is(:focus-within, [data-keyboard-moving])
-  > :is(.assistant-reading, .assistant-composer-area) {
-  will-change: transform;
-}
-
-.assistant-page[data-keyboard-moving] .assistant-composer-area {
-  position: relative;
-  z-index: 1;
-}
-
-/* A raised composer also masks the unread rows below it when browsing earlier messages. */
-.assistant-page[data-keyboard-moving]:has(> .assistant-reading:not([data-follow-latest]))
-  .assistant-composer-area::after {
-  position: absolute;
-  inset: 100% 0 auto;
-  height: 100vh;
-  background: inherit;
-  pointer-events: none;
-  content: '';
-}
-
 :root[data-theme='light'] .assistant-page {
   --assistant-muted: var(--text-secondary);
   --assistant-accent-text: #005fc3;
@@ -124,8 +99,11 @@
 }
 
 .assistant-pane {
-  min-height: 100%;
   padding-inline: var(--inset-left) var(--inset-right);
+}
+
+.assistant-pane:has(.assistant-welcome) {
+  min-height: 100%;
 }
 
 .assistant-welcome {
@@ -464,9 +442,17 @@
 
 .assistant-composer-area {
   flex: none;
-  padding: 5px var(--inset-right) calc(20px - 12px * var(--assistant-keyboard-progress, 0))
-    var(--inset-left);
+  padding: 5px var(--inset-right) 20px var(--inset-left);
   background: var(--mobile-background);
+}
+
+.app-frame[data-assistant-resizing] .assistant-composer-area {
+  --assistant-draft-height: clamp(
+    24px,
+    calc(var(--assistant-viewport-height) - var(--safe-top) - 145px),
+    110px
+  );
+  padding-bottom: calc(8px + var(--assistant-dock-clearance));
 }
 
 .assistant-model-status,
@@ -528,20 +514,42 @@
   content: '';
 }
 
-.assistant-composer textarea {
+.assistant-input {
+  display: grid;
   min-width: 0;
-  min-height: 24px;
   flex: 1;
   align-self: center;
+}
+
+.assistant-input::after,
+.assistant-input textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 24px;
+  max-height: var(--assistant-draft-height, 110px);
+  font: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+/* Mirrors line wrapping, including the empty line after a trailing newline. */
+.assistant-input::after {
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-draft) ' ';
+}
+
+.assistant-input textarea {
+  width: 100%;
+  height: 100%;
   margin: 0;
   padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text-primary);
-  font: inherit;
-  font-size: 16px;
-  line-height: 24px;
   resize: none;
   scrollbar-width: thin;
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { preview } from 'vite';
 import { chromium, devices, webkit } from 'playwright';
 import { checkAssistant } from './assistant-smoke.mjs';
+import { checkAssistantKeyboard } from './assistant-keyboard-smoke.mjs';
 
 const useWebKit = process.argv.includes('--webkit');
 const server = process.env.WORKBENCH_TEST_ORIGIN
@@ -634,6 +635,9 @@ try {
   await standaloneSheet.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   await checkAssistant(browser, origin, contextOptions);
+  for (const standalone of [false, true]) {
+    await checkAssistantKeyboard(browser, origin, contextOptions, standalone);
+  }
   console.log(
     `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: assistant history and confirmation, workbench details, demo task persistence, pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
   );

@@ -25,6 +25,7 @@ import {
 } from './navigation';
 import {
   openInstallPrompt,
+  refreshViewport,
   useHash,
   useInstallPrompt,
   useOfflineReady,
@@ -269,6 +270,7 @@ export function App() {
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
     setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
+    refreshViewport();
   }, [screen]);
 
   useLayoutEffect(() => {
@@ -312,7 +314,7 @@ export function App() {
   }
 
   return (
-    <div className="app-frame">
+    <div className="app-frame" data-screen={screen}>
       {screen === 'today' ? (
         <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
       ) : screen === 'schedule' ? (

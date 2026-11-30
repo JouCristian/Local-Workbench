@@ -18,7 +18,7 @@ import {
 import { formatDate } from '../../src/domain/dates';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
-import { assistantViewportChanged } from './assistant-keyboard';
+import { useAssistantScroll } from './assistant-scroll';
 import {
   appendDemoMessage,
   assistantKey,
@@ -199,51 +199,16 @@ export function AssistantPage({
   const [animateThread, setAnimateThread] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const composer = useRef<HTMLTextAreaElement>(null);
-  const readingArea = useRef<HTMLDivElement>(null);
-  const readingHeight = useRef(0);
-  const pinned = useRef(true);
+  const composing = useRef(false);
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
-  const lastMessageId = session?.messages.at(-1)?.id;
+  const readingArea = useAssistantScroll(active, session?.id);
   const hasPending = session?.messages.some(
     (message) => message.role === 'assistant' && message.action?.status === 'pending',
   );
 
-  function followLatest(follow: boolean) {
-    pinned.current = follow;
-    readingArea.current?.toggleAttribute('data-follow-latest', follow);
-  }
-
   useLayoutEffect(() => {
     if (!active) setPanel(null);
-  }, [active]);
-
-  useLayoutEffect(() => {
-    const field = composer.current;
-    if (!field) return;
-    field.style.height = '0px';
-    field.style.height = `${Math.min(field.scrollHeight, 110)}px`;
-  }, [draft]);
-
-  useLayoutEffect(() => {
-    if (active && pinned.current && readingArea.current)
-      readingArea.current.scrollTop = readingArea.current.scrollHeight;
-  }, [session?.id, lastMessageId, active]);
-
-  useEffect(() => {
-    const area = readingArea.current;
-    if (!active || !area) return;
-    const syncReadingPosition = () => {
-      readingHeight.current = area.clientHeight;
-      if (pinned.current) area.scrollTop = area.scrollHeight;
-    };
-    const observer = new ResizeObserver(syncReadingPosition);
-    observer.observe(area);
-    window.addEventListener(assistantViewportChanged, syncReadingPosition);
-    return () => {
-      window.removeEventListener(assistantViewportChanged, syncReadingPosition);
-      observer.disconnect();
-    };
   }, [active]);
 
   useEffect(() => {
@@ -299,7 +264,6 @@ export function AssistantPage({
     setDraft('');
     setAnimateThread(null);
     setPanel(null);
-    followLatest(true);
     update((current) => ({ ...current, activeId: id }));
   }
 
@@ -307,7 +271,6 @@ export function AssistantPage({
     const value = text.trim();
     if (!active || !value) return;
     const threadId = session?.id ?? crypto.randomUUID();
-    followLatest(true);
     setAnimateThread(threadId);
     setDraft('');
     setPanel(null);
@@ -316,7 +279,7 @@ export function AssistantPage({
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    send(draft);
+    if (!composing.current) send(draft);
   }
 
   const toolbar = (
@@ -349,17 +312,7 @@ export function AssistantPage({
   return (
     <div className="assistant-page">
       {active && header && createPortal(toolbar, header)}
-      <div
-        className="assistant-reading"
-        ref={readingArea}
-        data-follow-latest={pinned.current || undefined}
-        onScroll={({ currentTarget }) => {
-          if (readingHeight.current !== currentTarget.clientHeight) return;
-          followLatest(
-            currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64,
-          );
-        }}
-      >
+      <div className="assistant-reading" ref={readingArea}>
         <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
           {session ? (
             <div className="assistant-chat" aria-label="对话消息">
@@ -428,61 +381,64 @@ export function AssistantPage({
               </button>
             </div>
           )}
-          <textarea
-            aria-label="输入消息"
-            autoComplete="off"
-            enterKeyHint="send"
-            ref={composer}
-            rows={1}
-            maxLength={4000}
-            placeholder={
-              hasPending
-                ? '继续提问或调整这次修改…'
-                : session
-                  ? '继续提问…'
-                  : '询问任务、DDL 或日程…'
-            }
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onTouchEnd={(event) => {
-              const field = event.currentTarget;
-              if (
-                !('standalone' in navigator) ||
-                field === document.activeElement ||
-                event.touches.length
-              )
-                return;
-              event.preventDefault();
-              const reading = readingArea.current;
-              if (reading) {
-                followLatest(reading.scrollHeight - reading.scrollTop - reading.clientHeight < 64);
+          <div className="assistant-input" data-draft={draft}>
+            <textarea
+              aria-label="输入消息"
+              autoComplete="off"
+              enterKeyHint="send"
+              ref={composer}
+              rows={1}
+              maxLength={4000}
+              placeholder={
+                hasPending
+                  ? '继续提问或调整这次修改…'
+                  : session
+                    ? '继续提问…'
+                    : '询问任务、DDL 或日程…'
               }
-              // Give WebKit an out-of-view focus target for the native keyboard reveal.
-              const previous = field.style.transform;
-              field.style.transform = 'translateY(-200vh)';
-              field.focus({ preventScroll: true });
-              requestAnimationFrame(() => {
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onCompositionStart={() => {
+                composing.current = true;
+              }}
+              onCompositionEnd={() => {
+                composing.current = false;
+              }}
+              onTouchEnd={(event) => {
+                const field = event.currentTarget;
+                if (
+                  !('standalone' in navigator) ||
+                  field === document.activeElement ||
+                  event.touches.length
+                )
+                  return;
+                event.preventDefault();
+                // Suppress Safari's native focus scroll without moving the field for a painted frame.
+                const previous = field.style.transform;
+                field.style.transform = 'translateY(-200vh)';
+                field.focus({ preventScroll: true });
                 field.style.transform = previous;
-              });
-            }}
-            onKeyDown={(event) => {
-              if (
-                event.key !== 'Enter' ||
-                event.shiftKey ||
-                event.nativeEvent.isComposing ||
-                event.keyCode === 229
-              )
-                return;
-              event.preventDefault();
-              send(draft);
-            }}
-          />
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== 'Enter' ||
+                  event.shiftKey ||
+                  composing.current ||
+                  event.nativeEvent.isComposing ||
+                  event.keyCode === 229
+                )
+                  return;
+                event.preventDefault();
+                send(draft);
+              }}
+            />
+          </div>
           <button
             className="assistant-send"
             type="submit"
             aria-label="发送消息"
             disabled={!draft.trim()}
-            onMouseDown={(event) => {
+            onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}
           >

@@ -1,12 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { localDate } from '../../src/domain/dates';
-import { AssistantKeyboard, assistantViewportChanged } from './assistant-keyboard';
+import { AssistantKeyboard, type ViewportSample } from './assistant-keyboard';
+import { showKeyboardDebug } from './assistant-keyboard-debug';
 
 interface InstallPrompt extends Event {
   prompt: () => Promise<unknown>;
 }
 
 let pendingInstall: InstallPrompt | null = null;
+let queueViewportUpdate = () => {};
+export const refreshViewport = () => queueViewportUpdate();
 const installChanged = 'workbench:install-changed';
 const standaloneMode = matchMedia('(display-mode: standalone)');
 const isStandalone = () =>
@@ -41,20 +44,10 @@ export function observeViewport() {
   let frame = 0;
   let lastWidth = viewport?.width ?? window.innerWidth;
   let restingHeight = viewport?.height ?? window.innerHeight;
-  let wasKeyboardOpen = false;
-  const viewportTop = () =>
-    viewport ? Math.max(viewport.offsetTop, viewport.pageTop - window.scrollY) : 0;
-  const viewportFrame = () => ({
-    height: viewport?.height ?? window.innerHeight,
-    top: viewportTop(),
-    layoutHeight: window.innerHeight,
-  });
-  let assistantRestingFrame = viewportFrame();
-  let assistantKeyboard: AssistantKeyboard | undefined;
-  let assistantFocusChangedAt = -Infinity;
-  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let resting: ViewportSample | undefined;
+  let assistant: { frame: HTMLElement; keyboard: AssistantKeyboard } | undefined;
 
-  const sync = (time = performance.now()) => {
+  const sync = () => {
     frame = 0;
     const standalone = isStandalone();
     const mobileMode = standalone ? 'standalone' : 'browser';
@@ -63,103 +56,84 @@ export function observeViewport() {
       'data-ios-standalone',
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
     );
-    if (!viewport || Math.abs(viewport.scale - 1) > 0.01) return;
-
-    const changedWidth = Math.abs(viewport.width - lastWidth) > 2;
-    if (changedWidth) {
-      lastWidth = viewport.width;
-      restingHeight = viewport.height;
-      assistantRestingFrame = {
-        height: window.innerHeight,
-        top: 0,
-        layoutHeight: window.innerHeight,
-      };
+    const sample: ViewportSample = {
+      height: viewport?.height ?? window.innerHeight,
+      offsetTop: viewport?.offsetTop ?? 0,
+      pageTop: viewport?.pageTop ?? window.scrollY,
+      innerHeight: window.innerHeight,
+      width: window.innerWidth,
+      scrollY: window.scrollY,
+      scale: viewport?.scale ?? 1,
+    };
+    const appFrame = document.querySelector<HTMLElement>('.app-frame[data-screen="assistant"]');
+    if (assistant && assistant.frame !== appFrame) {
+      assistant.keyboard.resetLayout();
+      assistant = undefined;
     }
 
-    const editing = isEditableElement(document.activeElement);
-    const assistantEditing = editing && document.activeElement?.closest('.assistant-composer');
-    let finishedAssistantKeyboard = false;
-    if (assistantEditing || assistantKeyboard) {
-      const resting = assistantRestingFrame;
-      const visibleTop = viewportTop();
-      const lift = Math.max(0, resting.height - viewport.height);
-      const pan = visibleTop - resting.top;
-      if (assistantKeyboard || lift > 0.5 || Math.abs(pan) > 0.5) {
-        // Ignore incomplete iOS geometry during the hand-off to the software keyboard.
-        if (viewport.height < Math.min(120, resting.height * 0.3)) return;
-        if (assistantEditing) assistantKeyboard ??= AssistantKeyboard.forField(assistantEditing);
-        if (assistantKeyboard) {
-          const height = standalone ? resting.layoutHeight : resting.height;
-          const gap = Math.max(0, height - resting.height);
-          const status = assistantKeyboard.update(
-            {
-              height,
-              top: standalone ? 0 : resting.top,
-              inset: lift + gap * Math.min(1, lift / 128),
-              pan: Math.abs(pan) > 0.5 ? pan : 0,
-              time,
-              focusChangedAt: assistantFocusChangedAt,
-              reducedMotion: reducedMotion.matches,
-            },
-            queue,
-          );
-          if (status !== 'closed') return;
-          assistantKeyboard.release();
-          assistantKeyboard = undefined;
-          finishedAssistantKeyboard = true;
-        }
-      }
+    const activeElement = document.activeElement;
+    const editing = isEditableElement(activeElement);
+    const assistantFocused = Boolean(
+      appFrame && activeElement?.matches('.assistant-composer textarea'),
+    );
+    if (appFrame && !assistant) {
+      assistant = { frame: appFrame, keyboard: new AssistantKeyboard(appFrame, resting ?? sample) };
+    }
+    const keyboardState = assistant?.keyboard.update(
+      sample,
+      assistantFocused,
+      standalone,
+      refreshViewport,
+    );
+    if (import.meta.env.DEV)
+      showKeyboardDebug(appFrame, sample, keyboardState, assistantFocused, standalone);
+    if (keyboardState === 'invalid' || Math.abs(sample.scale - 1) > 0.01) return;
+
+    if (Math.abs(sample.width - lastWidth) > 2) {
+      lastWidth = sample.width;
+      restingHeight = sample.height;
+    }
+    if (!editing && (!keyboardState || keyboardState === 'idle')) {
+      resting = sample;
+      restingHeight = Math.max(restingHeight, sample.height, sample.innerHeight);
     }
 
-    if (!editing) {
-      restingHeight = Math.max(restingHeight, viewport.height, window.innerHeight);
-      if (!wasKeyboardOpen) assistantRestingFrame = viewportFrame();
-    }
-
-    const baseline = Math.max(window.innerHeight, restingHeight);
-    const keyboardOpen = editing && baseline - viewport.height > 140;
+    const keyboardOpen = assistant
+      ? keyboardState === 'keyboard'
+      : editing && Math.max(sample.innerHeight, restingHeight) - sample.height > 140;
     root.toggleAttribute('data-mobile-keyboard', keyboardOpen);
-
-    if ((!keyboardOpen && wasKeyboardOpen) || (!editing && window.scrollY !== 0)) {
-      window.scrollTo(0, 0);
-    }
-    wasKeyboardOpen = keyboardOpen;
 
     // WebKit can report a shorter visual viewport on standalone launch. Use the
     // full layout viewport until the soft keyboard requires visual viewport sizing.
     if (standalone && !keyboardOpen) {
       root.style.removeProperty('--visible-height');
       root.style.removeProperty('--visible-top');
-      if (finishedAssistantKeyboard) window.dispatchEvent(new Event(assistantViewportChanged));
       return;
     }
 
-    root.style.setProperty('--visible-height', `${viewport.height}px`);
-    root.style.setProperty('--visible-top', `${viewport.offsetTop}px`);
-    if (finishedAssistantKeyboard) window.dispatchEvent(new Event(assistantViewportChanged));
+    const height = `${sample.height}px`;
+    const top = `${sample.offsetTop}px`;
+    if (root.style.getPropertyValue('--visible-height') !== height)
+      root.style.setProperty('--visible-height', height);
+    if (root.style.getPropertyValue('--visible-top') !== top)
+      root.style.setProperty('--visible-top', top);
   };
   const queue = () => {
     if (!frame) frame = requestAnimationFrame(sync);
   };
-  const onFocusChange = (event: FocusEvent) => {
-    if (event.target instanceof Element && event.target.closest('.assistant-composer')) {
-      assistantFocusChangedAt = performance.now();
-    }
-    queue();
-  };
+  queueViewportUpdate = queue;
 
   // Establish the shell height before the first render and follow iOS toolbar & keyboard changes.
   sync();
   standaloneMode.addEventListener('change', queue);
-  reducedMotion.addEventListener('change', queue);
   viewport?.addEventListener('resize', queue);
   viewport?.addEventListener('scroll', queue);
   window.addEventListener('scroll', queue, { passive: true });
   window.addEventListener('resize', queue);
   window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);
-  document.addEventListener('focusin', onFocusChange);
-  document.addEventListener('focusout', onFocusChange);
+  document.addEventListener('focusin', queue);
+  document.addEventListener('focusout', queue);
 }
 
 window.addEventListener('beforeinstallprompt', (event) => {

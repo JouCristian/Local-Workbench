@@ -1,228 +1,141 @@
-export const assistantViewportChanged = 'workbench:assistant-viewport-changed';
-
-const layoutSettleMs = 100;
-const keyboardAnimationMs = 240;
-const batchedSampleWindowMs = 90;
-const batchedSampleDistance = 96;
-
-interface KeyboardFrame {
-  top: number;
+export interface ViewportSample {
   height: number;
-  pan: number;
-  inset: number;
-  time: number;
-  focusChangedAt: number;
-  reducedMotion: boolean;
+  offsetTop: number;
+  pageTop: number;
+  innerHeight: number;
+  width: number;
+  scrollY: number;
+  scale: number;
 }
 
+export type KeyboardState =
+  | 'idle'
+  | 'focused'
+  | 'panning'
+  | 'pending'
+  | 'keyboard'
+  | 'invalid'
+  | 'zoomed';
+
+const viewportTop = (sample: ViewportSample) =>
+  Math.max(0, sample.offsetTop, sample.pageTop - sample.scrollY);
+
 export class AssistantKeyboard {
-  private readonly dockHeight: number;
-  private inset = 0;
-  private settleAt = 0;
-  private settleTimer = 0;
-  private keyboardAnimations: Animation[] = [];
-  private pan = 0;
-  private moving = false;
-  private layoutInset = 0;
-  private frameHeight = 0;
-  private frameTop = 0;
-  private spareReadingSpace = 0;
-  private centeredWelcome = false;
+  private keyboardOpen = false;
+  private dockHeight = 0;
+  private pendingSample?: { height: number; since: number; timer: number };
 
-  static forField(field: Element) {
-    const page = field.closest<HTMLElement>('.assistant-page');
-    const frame = page?.closest<HTMLElement>('.app-frame');
-    const reading = page?.querySelector<HTMLElement>('.assistant-reading');
-    const composer = page?.querySelector<HTMLElement>('.assistant-composer-area');
-    const header = frame?.querySelector<HTMLElement>('.assistant-top-nav');
-    const screen = frame?.querySelector<HTMLElement>('.screen-stack');
-    const dock = frame?.querySelector<HTMLElement>('.tab-bar');
-    if (page && reading && composer && header && screen && dock) {
-      return new AssistantKeyboard(page, reading, composer, header, screen, dock);
+  constructor(
+    private readonly frame: HTMLElement,
+    private resting: ViewportSample,
+  ) {}
+
+  update(
+    sample: ViewportSample,
+    focused: boolean,
+    standalone: boolean,
+    refresh: () => void,
+  ): KeyboardState {
+    if (Math.abs(sample.scale - 1) > 0.01) return 'zoomed';
+    // WebKit can briefly report a sliver of the window on keyboard hand-off.
+    if (sample.height < Math.min(96, sample.innerHeight * 0.22)) return 'invalid';
+
+    const widthChanged = Math.abs(sample.width - this.resting.width) > 2;
+    if (widthChanged) {
+      // Rotation changes the reference height. The visual viewport may already be occluded.
+      const chrome = Math.max(0, this.resting.innerHeight - this.resting.height);
+      this.resting = {
+        ...sample,
+        offsetTop: 0,
+        pageTop: sample.scrollY,
+        height: Math.max(sample.height, sample.innerHeight - chrome),
+      };
     }
+
+    const heightLoss = this.resting.height - sample.height;
+    const layoutLoss = this.resting.innerHeight - sample.innerHeight;
+    const extraOcclusion = heightLoss - layoutLoss;
+    const openThreshold = standalone
+      ? Math.min(60, Math.max(24, this.resting.height * 0.09))
+      : Math.min(110, Math.max(54, this.resting.height * 0.17));
+    // Focus plus a growing visual/layout gap covers overlay keyboards. A large loss in both
+    // viewports covers resizes-content.
+    const wasOpen = this.keyboardOpen;
+    const overlay = extraOcclusion > openThreshold;
+    const resizedLayout = layoutLoss > openThreshold;
+    const detected = focused && heightLoss > openThreshold && (overlay || resizedLayout);
+    // Small reports can be the first or last frames of the keyboard, or Safari's toolbar.
+    const uncertain =
+      heightLoss > 4 && (wasOpen ? heightLoss <= (standalone ? 18 : 64) : focused && !detected);
+    const settled = uncertain && this.sampleHasSettled(sample.height, refresh);
+    if (!uncertain) this.clearPendingSample();
+    this.keyboardOpen = wasOpen ? heightLoss > 4 && !settled : detected;
+    const pending = !wasOpen && uncertain && !settled;
+
+    const panning =
+      (focused || this.frame.hasAttribute('data-assistant-viewport')) &&
+      Math.abs(viewportTop(sample) - viewportTop(this.resting)) > 2;
+
+    if (!this.keyboardOpen && !pending && !panning) {
+      if (!focused || wasOpen || settled || sample.height > this.resting.height)
+        this.resting = sample;
+      this.resetLayout();
+      return focused ? 'focused' : 'idle';
+    }
+
+    if (!this.frame.hasAttribute('data-assistant-viewport') || widthChanged)
+      this.dockHeight = this.frame.querySelector<HTMLElement>('.tab-bar')?.offsetHeight ?? 0;
+
+    const restingHeight = standalone ? this.resting.innerHeight : this.resting.height;
+    const resizing = this.keyboardOpen || pending;
+    const height = resizing || !standalone ? sample.height : restingHeight;
+    const cut = Math.max(0, restingHeight - height);
+    // As the keyboard retracts, the composer must stop at its resting dock position.
+    const dockClearance = Math.max(0, this.dockHeight + 12 - cut);
+    this.setLength('--assistant-viewport-top', viewportTop(sample));
+    this.setLength('--assistant-viewport-height', height);
+    this.setLength('--assistant-viewport-cut', cut);
+    this.setLength('--assistant-dock-clearance', dockClearance);
+    this.frame.toggleAttribute('data-assistant-keyboard', this.keyboardOpen);
+    this.frame.toggleAttribute('data-assistant-resizing', resizing);
+    this.frame.toggleAttribute('data-assistant-viewport', true);
+    return this.keyboardOpen ? 'keyboard' : pending ? 'pending' : 'panning';
   }
 
-  private constructor(
-    private readonly page: HTMLElement,
-    private readonly reading: HTMLElement,
-    private readonly composer: HTMLElement,
-    private readonly header: HTMLElement,
-    private readonly screen: HTMLElement,
-    private readonly dock: HTMLElement,
-  ) {
-    this.dockHeight = dock.offsetHeight;
+  private setLength(property: string, value: number) {
+    const length = `${value}px`;
+    if (this.frame.style.getPropertyValue(property) !== length)
+      this.frame.style.setProperty(property, length);
   }
 
-  private dockRatio(inset: number) {
-    return Math.min(1, inset / Math.max(128, this.dockHeight + 16));
-  }
-
-  private applyLayout(inset: number) {
-    const root = document.documentElement;
-    const ratio = this.dockRatio(inset);
-    root.style.setProperty('--assistant-inset', `${inset}px`);
-    root.style.setProperty('--assistant-dock-shift', `${this.dockHeight * ratio}px`);
-    root.style.setProperty('--assistant-keyboard-progress', String(ratio));
-    this.layoutInset = inset;
-    window.dispatchEvent(new Event(assistantViewportChanged));
-  }
-
-  private motionAt(inset: number) {
-    const ratio = this.dockRatio(inset);
-    const dockOffset = inset - this.dockHeight * ratio;
-    // Match the settled composer's smaller bottom padding without changing its box mid-motion.
-    const travel = dockOffset - 12 * ratio;
-    const contentTravel =
-      Math.max(0, travel - this.spareReadingSpace) +
-      (this.centeredWelcome ? Math.min(travel, this.spareReadingSpace) / 2 : 0);
-    return {
-      composer: `translate3d(0, ${-travel}px, 0)`,
-      reading: this.reading.hasAttribute('data-follow-latest')
-        ? `translate3d(0, ${-contentTravel}px, 0)`
-        : '',
-      dock: `translate3d(0, ${-dockOffset}px, 0)`,
-      dockOpacity: String(1 - ratio),
+  private sampleHasSettled(height: number, refresh: () => void) {
+    if (this.pendingSample && Math.abs(height - this.pendingSample.height) <= 1) {
+      return performance.now() - this.pendingSample.since >= 155;
+    }
+    this.clearPendingSample();
+    this.pendingSample = {
+      height,
+      since: performance.now(),
+      timer: window.setTimeout(refresh, 160),
     };
+    return false;
   }
 
-  private applyMotion(inset: number, elapsedSinceFocus?: number) {
-    const next = this.motionAt(inset);
-    this.composer.style.transform = next.composer;
-    this.reading.style.transform = next.reading;
-    this.dock.style.transform = next.dock;
-    this.dock.style.opacity = next.dockOpacity;
-    if (elapsedSinceFocus !== undefined) {
-      const previous = this.motionAt(this.inset);
-      const options = { duration: keyboardAnimationMs, easing: 'cubic-bezier(.42, 0, .58, 1)' };
-      // Standalone WebKit can report the final viewport as the keyboard starts animating.
-      this.keyboardAnimations = [
-        this.composer.animate(
-          [{ transform: previous.composer }, { transform: next.composer }],
-          options,
-        ),
-        this.dock.animate(
-          [
-            { transform: previous.dock, opacity: previous.dockOpacity },
-            { transform: next.dock, opacity: next.dockOpacity },
-          ],
-          options,
-        ),
-      ];
-      if (next.reading) {
-        this.keyboardAnimations.push(
-          this.reading.animate(
-            [{ transform: previous.reading }, { transform: next.reading }],
-            options,
-          ),
-        );
-      }
-      for (const animation of this.keyboardAnimations) animation.currentTime = elapsedSinceFocus;
-    }
-    document.documentElement.toggleAttribute(
-      'data-assistant-keyboard-covered',
-      next.dockOpacity === '0' && elapsedSinceFocus === undefined,
-    );
+  private clearPendingSample() {
+    if (!this.pendingSample) return;
+    window.clearTimeout(this.pendingSample.timer);
+    this.pendingSample = undefined;
   }
 
-  private measureReadingSpace() {
-    const chat = this.reading.querySelector<HTMLElement>('.assistant-chat');
-    const welcome = this.reading.querySelector<HTMLElement>('.assistant-welcome');
-    let contentHeight = chat?.offsetHeight ?? this.reading.clientHeight;
-    this.centeredWelcome = !chat && Boolean(welcome);
-    if (this.centeredWelcome && welcome?.firstElementChild && welcome.lastElementChild) {
-      const first = welcome.firstElementChild.getBoundingClientRect();
-      const last = welcome.lastElementChild.getBoundingClientRect();
-      const style = getComputedStyle(welcome);
-      contentHeight =
-        last.bottom - first.top + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-    }
-    const ratio = this.dockRatio(this.layoutInset);
-    const layoutTravel = this.layoutInset - (this.dockHeight + 12) * ratio;
-    this.spareReadingSpace = Math.max(0, this.reading.clientHeight + layoutTravel - contentHeight);
-  }
-
-  private cancelKeyboardAnimations() {
-    for (const animation of this.keyboardAnimations) animation.cancel();
-    this.keyboardAnimations = [];
-  }
-
-  private clearMotion() {
-    clearTimeout(this.settleTimer);
-    this.cancelKeyboardAnimations();
-    this.moving = false;
-    this.page.removeAttribute('data-keyboard-moving');
-    this.reading.style.removeProperty('transform');
-    this.composer.style.removeProperty('transform');
-    this.dock.style.removeProperty('transform');
-    this.dock.style.removeProperty('opacity');
-  }
-
-  update(frame: KeyboardFrame, queue: () => void): 'active' | 'closed' {
-    const insetChanged = frame.inset !== this.inset;
-    if (!frame.reducedMotion && insetChanged && !this.moving) this.measureReadingSpace();
-
-    const root = document.documentElement;
-    if (this.frameHeight !== frame.height || this.frameTop !== frame.top) {
-      this.frameHeight = frame.height;
-      this.frameTop = frame.top;
-      root.style.setProperty('--assistant-frame-height', `${frame.height}px`);
-      root.style.setProperty('--assistant-frame-top', `${frame.top}px`);
-      root.setAttribute('data-assistant-keyboard', '');
-      root.setAttribute('data-mobile-keyboard', '');
-    }
-    if (frame.pan !== this.pan) {
-      const translation = frame.pan ? `0 ${frame.pan}px` : '';
-      this.header.style.translate = translation;
-      this.screen.style.translate = translation;
-      this.dock.style.translate = translation;
-      this.pan = frame.pan;
-    }
-    if (frame.reducedMotion) {
-      if (this.moving) this.clearMotion();
-      this.inset = frame.inset;
-    } else if (insetChanged) {
-      const elapsedSinceFocus = Math.max(0, frame.time - frame.focusChangedAt);
-      const batched =
-        !this.moving &&
-        elapsedSinceFocus < batchedSampleWindowMs &&
-        Math.abs(frame.inset - this.inset) >= batchedSampleDistance;
-      if (!this.moving) {
-        this.moving = true;
-        this.page.setAttribute('data-keyboard-moving', '');
-        // Keep the resting scrollport's content available while the keyboard retracts.
-        if (this.layoutInset !== 0) this.applyLayout(0);
-      }
-      this.cancelKeyboardAnimations();
-      this.applyMotion(frame.inset, batched ? elapsedSinceFocus : undefined);
-      this.inset = frame.inset;
-      this.settleAt = frame.time + (batched ? keyboardAnimationMs : layoutSettleMs);
-    }
-
-    if (this.moving && frame.time < this.settleAt) {
-      clearTimeout(this.settleTimer);
-      this.settleTimer = window.setTimeout(queue, Math.ceil(this.settleAt - frame.time));
-      return 'active';
-    }
-
-    if (this.inset === 0 && !frame.pan) return 'closed';
-    if (this.moving) this.clearMotion();
-    if (this.layoutInset !== this.inset) this.applyLayout(this.inset);
-    root.toggleAttribute('data-assistant-keyboard-covered', this.dockRatio(this.inset) === 1);
-    return 'active';
-  }
-
-  release() {
-    const root = document.documentElement;
-    this.clearMotion();
-    this.header.style.removeProperty('translate');
-    this.screen.style.removeProperty('translate');
-    this.dock.style.removeProperty('translate');
-    root.removeAttribute('data-assistant-keyboard');
-    root.removeAttribute('data-assistant-keyboard-covered');
-    root.style.removeProperty('--assistant-keyboard-progress');
-    root.style.removeProperty('--assistant-dock-shift');
-    root.style.removeProperty('--assistant-frame-height');
-    root.style.removeProperty('--assistant-frame-top');
-    root.style.removeProperty('--assistant-inset');
+  resetLayout() {
+    this.clearPendingSample();
+    if (!this.frame.hasAttribute('data-assistant-viewport')) return;
+    this.frame.removeAttribute('data-assistant-keyboard');
+    this.frame.removeAttribute('data-assistant-resizing');
+    this.frame.removeAttribute('data-assistant-viewport');
+    this.frame.style.removeProperty('--assistant-viewport-top');
+    this.frame.style.removeProperty('--assistant-viewport-height');
+    this.frame.style.removeProperty('--assistant-viewport-cut');
+    this.frame.style.removeProperty('--assistant-dock-clearance');
   }
 }

@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+
+const storeKey = 'workbench:mobile-assistant-demo:v1';
+const keyboardGap = 8;
+const near = (actual, expected, label) =>
+  assert(Math.abs(actual - expected) < 1.5, `${label}: ${actual} instead of ${expected}`);
+
+export async function checkAssistantKeyboard(browser, origin, options, standalone) {
+  const context = await browser.newContext(options);
+  try {
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    await page.addInitScript(
+      ({ storeKey, standalone }) => {
+        Object.defineProperty(navigator, 'standalone', { value: standalone });
+        if (standalone) {
+          document.addEventListener(
+            'DOMContentLoaded',
+            () => {
+              document.documentElement.style.setProperty('--device-bottom', '34px');
+            },
+            { once: true },
+          );
+        }
+        const getNativeHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')?.get?.bind(
+          window,
+        );
+        const available = () => window.innerHeight - (standalone ? 59 : 24);
+        const metrics = {
+          height: null,
+          offsetTop: 0,
+          innerHeight: null,
+          scrollY: 0,
+          scale: 1,
+          scrollCalls: 0,
+        };
+        window.assistantKeyboardTest = metrics;
+        Object.defineProperties(window, {
+          innerHeight: {
+            get: () =>
+              metrics.innerHeight ?? getNativeHeight?.() ?? document.documentElement.clientHeight,
+          },
+          scrollY: { get: () => metrics.scrollY },
+        });
+        Object.defineProperties(visualViewport, {
+          height: { get: () => metrics.height ?? available() },
+          offsetTop: { get: () => metrics.offsetTop },
+          pageTop: { get: () => metrics.pageTop ?? metrics.offsetTop + metrics.scrollY },
+          scale: { get: () => metrics.scale },
+        });
+        const scrollTo = window.scrollTo.bind(window);
+        window.scrollTo = (...args) => {
+          metrics.scrollCalls += 1;
+          scrollTo(...args);
+        };
+        const at = '2026-11-30T09:52:00.000Z';
+        const messages = Array.from({ length: 24 }, (_, index) => ({
+          id: `message-${index}`,
+          at,
+          role: index % 2 ? 'assistant' : 'user',
+          text: `第 ${index + 1} 条消息。${'用于复现长对话中的阅读位置。'.repeat(11)}`,
+        }));
+        localStorage.setItem(
+          storeKey,
+          JSON.stringify({
+            exampleDate: '2026-11-30',
+            activeId: 'keyboard-test-thread',
+            deadlines: {},
+            threads: [{ id: 'keyboard-test-thread', messages }],
+          }),
+        );
+      },
+      { storeKey, standalone },
+    );
+    await page.goto(`${origin}/#/assistant`);
+    const field = page.getByRole('textbox', { name: '输入消息' });
+    const area = page.locator('.assistant-reading');
+    const dock = page.locator('.tab-bar');
+    await field.waitFor();
+
+    async function frame(changes = {}, event = 'resize') {
+      return page.evaluate(
+        async ({ changes, event }) => {
+          const metrics = Object.assign(window.assistantKeyboardTest, changes);
+          visualViewport.dispatchEvent(new Event(event));
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve)),
+          );
+          const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+          const reading = document.querySelector('.assistant-reading');
+          const composer = document.querySelector('.assistant-composer');
+          const field = composer.querySelector('textarea');
+          const visualTop = Math.max(metrics.offsetTop, visualViewport.pageTop - window.scrollY, 0);
+          return {
+            ...metrics,
+            height: visualViewport.height,
+            innerHeight: window.innerHeight,
+            keyboard: document.querySelector('.app-frame').hasAttribute('data-assistant-keyboard'),
+            header: rect('.assistant-top-nav').top - visualTop,
+            composer: composer.getBoundingClientRect().bottom - visualTop,
+            composerArea: rect('.assistant-composer-area').bottom - visualTop,
+            readingHeight: reading.clientHeight,
+            anchor:
+              reading.querySelectorAll('article')[12].getBoundingClientRect().top -
+              reading.getBoundingClientRect().top,
+            bottomGap: reading.scrollHeight - reading.scrollTop - reading.clientHeight,
+            fieldFocused: field === document.activeElement,
+            fieldHeight: field.offsetHeight,
+            fieldScrollHeight: field.scrollHeight,
+            composerAnimations: composer.closest('.assistant-composer-area').getAnimations().length,
+          };
+        },
+        { changes, event },
+      );
+    }
+
+    async function growReply(index, card = false) {
+      await page.evaluate(
+        ({ storeKey, index, card }) => {
+          const state = JSON.parse(localStorage.getItem(storeKey));
+          const reply = state.threads[0].messages[index];
+          if (card)
+            reply.action = {
+              status: 'pending',
+              changes: ['第一项', '第二项'].map((title, index) => ({
+                taskId: `keyboard-example-${index}`,
+                title,
+                before: '2026-12-01',
+                after: '2026-12-03',
+                time: '23:59',
+              })),
+            };
+          else reply.text += ' 模拟已有回复逐步增长。'.repeat(30);
+          const newValue = JSON.stringify(state);
+          localStorage.setItem(storeKey, newValue);
+          window.dispatchEvent(new StorageEvent('storage', { key: storeKey, newValue }));
+        },
+        { storeKey, index, card },
+      );
+      if (card) await page.getByText('第一项', { exact: true }).waitFor();
+      else
+        await page
+          .getByText(/模拟已有回复逐步增长/)
+          .last()
+          .waitFor();
+    }
+
+    const rest = await frame();
+    const startHeight = rest.height;
+    const startLayoutHeight = rest.innerHeight;
+    near(rest.bottomGap, 0, 'initial conversation is pinned');
+    assert(await dock.isVisible());
+    assert.equal(
+      await page.locator('[data-keyboard-debug]').count(),
+      0,
+      'diagnostics must be absent in production',
+    );
+
+    await field.evaluate((input) => {
+      input.addEventListener(
+        'focus',
+        () => {
+          input.dataset.protectedFocus = String(input.style.transform !== '');
+        },
+        { once: true },
+      );
+    });
+    await field.tap();
+    assert.equal(await field.getAttribute('data-protected-focus'), 'true');
+    const focused = await frame();
+    assert(
+      focused.fieldFocused && !focused.keyboard,
+      'hardware focus alone must leave the dock visible',
+    );
+    assert.equal(await field.evaluate((input) => input.style.transform), '');
+    const pan = await frame({ offsetTop: 11, scrollY: 23, pageTop: 34 }, 'scroll');
+    near(pan.header, rest.header, 'header stays in place under native pan');
+    near(pan.composer, rest.composer, 'pan alone leaves composer in place');
+    assert(!pan.keyboard);
+
+    const invalid = await frame({ height: 24 });
+    near(invalid.composer, pan.composer, 'ignore a transient invalid viewport');
+    await frame({ height: startHeight, offsetTop: 0, scrollY: 0, pageTop: null });
+    if (!standalone) {
+      const toolbar = await frame({ height: startHeight - 50 });
+      assert(
+        !toolbar.keyboard && (await dock.isVisible()),
+        'Safari toolbar resize is not a keyboard',
+      );
+    }
+
+    const partial = await frame({ height: startHeight - (standalone ? 38 : 92) });
+    near(
+      partial.composer,
+      Math.min(rest.composer, partial.height - keyboardGap),
+      'initial partial resize respects composer and keyboard edges',
+    );
+    assert(!partial.keyboard, 'a partial report is not enough to confirm a keyboard');
+
+    function checkKeyboard(actual) {
+      assert(actual.keyboard);
+      near(actual.header, rest.header, 'header remains fixed');
+      near(actual.composerArea, actual.height, 'composer layout ends at keyboard edge');
+      near(
+        actual.composer,
+        actual.height - keyboardGap,
+        'composer has only its regular keyboard padding',
+      );
+      assert.equal(actual.composerAnimations, 0);
+    }
+
+    const first = await frame({ height: startHeight - 144, offsetTop: 8 });
+    checkKeyboard(first);
+    assert(first.composer < partial.composer, 'the composer must not reverse when the dock hides');
+    assert(
+      first.readingHeight < rest.readingHeight,
+      'keyboard shrinks the independent reading viewport',
+    );
+    near(first.bottomGap, 0, 'keyboard opening retains latest message');
+    await dock.waitFor({ state: 'hidden' });
+
+    const open = await frame(
+      { height: startHeight - 290, offsetTop: 0, pageTop: 42, scrollY: 23 },
+      'scroll',
+    );
+    checkKeyboard(open);
+    near(open.bottomGap, 0, 'keyboard height changes retain latest message');
+    const zoomed = await frame({ height: 340, scale: 1.3 });
+    near(zoomed.composer, open.composer, 'pinch zoom must not change keyboard layout');
+    await frame({ height: open.height, scale: 1 });
+
+    await field.fill('第一行\n第二行\n');
+    const multiline = await frame();
+    checkKeyboard(multiline);
+    near(multiline.fieldHeight, 72, 'multiline grows, including final empty line');
+    near(multiline.bottomGap, 0, 'multiline preserves bottom pin');
+    await field.fill('多行可滚动文本\n'.repeat(12));
+    const capped = await frame();
+    near(capped.fieldHeight, 110, 'long drafts cap their height');
+    assert(capped.fieldScrollHeight > capped.fieldHeight, 'long drafts scroll inside the textarea');
+    checkKeyboard(capped);
+    await field.fill('中文输入法切换');
+    await field.dispatchEvent('compositionstart', { data: '' });
+    await field.dispatchEvent('keydown', { key: 'Enter', bubbles: true });
+    const candidates = await frame({ height: open.height - 36, offsetTop: 4, pageTop: null });
+    checkKeyboard(candidates);
+    near(candidates.fieldHeight, 24, 'composer shrinks back to one line');
+    assert.equal(await field.inputValue(), '中文输入法切换');
+    const userMessages = area.getByRole('article', { name: '你的消息' });
+    assert.equal(await userMessages.count(), 12, 'IME confirmation must not send');
+    await field.dispatchEvent('compositionend', { data: '中文输入法切换' });
+    await field.dispatchEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true });
+    assert.equal(await field.inputValue(), '中文输入法切换', 'Safari IME key code must not send');
+    await page.getByRole('button', { name: '发送消息' }).tap();
+    await userMessages.filter({ hasText: '中文输入法切换' }).waitFor();
+    const sent = await frame();
+    assert(sent.fieldFocused, 'send keeps textarea focus');
+    checkKeyboard(sent);
+    near(sent.bottomGap, 0, 'new reply stays pinned');
+
+    await growReply(23);
+    near((await frame()).bottomGap, 0, 'an existing reply can grow while pinned');
+    await area.evaluate((reading) => {
+      const older = reading.querySelectorAll('article')[12];
+      reading.scrollTop +=
+        older.getBoundingClientRect().top - reading.getBoundingClientRect().top + 9;
+    });
+    const history = await frame();
+    near(history.anchor, -9, 'history scroll fixture');
+    const switched = await frame({ height: open.height + 22, offsetTop: 0, scrollY: 19 });
+    checkKeyboard(switched);
+    near(switched.anchor, history.anchor, 'keyboard updates preserve historical anchor');
+    await growReply(3, true);
+    near(
+      (await frame()).anchor,
+      history.anchor,
+      'card expansion above reading position keeps the same message',
+    );
+    await growReply(23);
+    near(
+      (await frame()).anchor,
+      history.anchor,
+      'reply growth below history does not force latest',
+    );
+
+    await field.blur();
+    const blurred = await frame();
+    checkKeyboard(blurred);
+    near(blurred.anchor, history.anchor, 'blur waits for keyboard geometry');
+    const retracting = await frame({ height: startHeight - 16 });
+    near(
+      retracting.composer,
+      rest.composer,
+      'composer stops at the resting dock height during retraction',
+    );
+    const closed = await frame({ height: startHeight });
+    assert(!closed.keyboard && (await dock.isVisible()));
+    near(closed.composer, rest.composer, 'dock restoration does not jump');
+    near(closed.anchor, history.anchor, 'closing preserves historical anchor');
+    assert.equal(closed.scrollCalls, 0, 'assistant must not reset document scroll');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await field.tap();
+    const resized = await frame({
+      height: startHeight - 240,
+      innerHeight: startLayoutHeight - 240,
+    });
+    checkKeyboard(resized);
+    const dismissed = await frame({ height: startHeight, innerHeight: startLayoutHeight });
+    assert(
+      dismissed.fieldFocused && !dismissed.keyboard && (await dock.isVisible()),
+      'native dismissal can restore the dock while the textarea stays focused',
+    );
+    near(
+      dismissed.composer,
+      rest.composer,
+      'dismissal with retention of focus restores the composer',
+    );
+    checkKeyboard(await frame({ height: startHeight - 240 }));
+    await field.blur();
+    await frame({ height: startHeight - (standalone ? 12 : 45), innerHeight: startLayoutHeight });
+    await dock.waitFor({ state: 'visible' });
+    assert(!(await frame()).keyboard, 'recover from a slightly different resting viewport');
+    await page.getByRole('link', { name: '日程' }).tap();
+    await page.locator('.app-frame[data-screen="schedule"]').waitFor();
+    assert.equal(await page.locator('[data-assistant-viewport]').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
