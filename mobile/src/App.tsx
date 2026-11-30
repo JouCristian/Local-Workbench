@@ -343,9 +343,11 @@ export function App() {
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = appearance;
+    const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+    if (colorScheme) colorScheme.content = appearance;
     const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
     if (themeColor)
-      themeColor.content = getComputedStyle(root).getPropertyValue('--system-background').trim();
+      themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
     try {
       localStorage.setItem('workbench:mobile-theme', appearance);
     } catch {

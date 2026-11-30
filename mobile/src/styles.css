@@ -178,6 +178,15 @@ img {
   border-bottom-color: var(--border-hairline);
 }
 
+/* Safari can sample the solid header color for its top chrome. */
+:root[data-ios-standalone] .top-nav {
+  position: sticky;
+  top: 0;
+  background: var(--mobile-background);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .top-nav-left {
   display: flex;
   align-items: center;
@@ -770,7 +779,7 @@ img {
   position: relative;
   flex: none;
   z-index: 3;
-  padding: 4px calc(10px + var(--safe-right)) var(--safe-bottom) calc(10px + var(--safe-left));
+  padding: 5px calc(10px + var(--safe-right)) var(--safe-bottom) calc(10px + var(--safe-left));
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-chrome);
 }
@@ -791,7 +800,7 @@ img {
   align-items: center;
   justify-content: flex-start;
   gap: 2px;
-  min-height: 46px;
+  min-height: 52px;
   padding: 4px 4px 2px;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -804,14 +813,14 @@ img {
 .tab-icon {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   transition: transform 140ms var(--ease-ios-standard);
 }
 
 .tab-icon svg {
-  width: 21px;
-  height: 21px;
+  width: 25px;
+  height: 25px;
 }
 
 .tab-label {
@@ -865,15 +874,15 @@ img {
     padding-top: 2px;
   }
   .tab-link {
-    min-height: 44px;
+    min-height: 46px;
     flex-direction: row;
     justify-content: center;
     gap: 6px;
     padding: 0 4px;
   }
   .tab-icon svg {
-    width: 18px;
-    height: 18px;
+    width: 21px;
+    height: 21px;
   }
   .tab-label {
     font-size: 0.75rem;

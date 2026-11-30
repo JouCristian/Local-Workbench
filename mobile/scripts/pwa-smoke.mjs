@@ -93,16 +93,12 @@ try {
   assert.equal(manifest.display, 'standalone');
   assert.equal(manifest.start_url, '/');
   assert.equal(manifest.scope, '/');
+  assert.equal(manifest.theme_color, undefined);
   assert.equal(
     await page.locator('meta[name="apple-mobile-web-app-capable"]').getAttribute('content'),
     'yes',
   );
-  assert.equal(
-    await page
-      .locator('meta[name="apple-mobile-web-app-status-bar-style"]')
-      .getAttribute('content'),
-    'default',
-  );
+  assert.equal(await page.locator('meta[name="apple-mobile-web-app-status-bar-style"]').count(), 0);
   assert(
     !/viewport-fit=cover/.test(await page.locator('meta[name="viewport"]').getAttribute('content')),
   );
@@ -202,6 +198,30 @@ try {
   await checkStandaloneDock(newPage);
   assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
   assert.equal(await newPage.locator('html').getAttribute('data-theme'), 'light');
+  // Verify the web colors supplied to iOS. The native indicators require a real device.
+  const standaloneAppearance = newPage.getByRole('group', { name: '外观' });
+  for (const [label, scheme, themeColor, headerColor] of [
+    ['浅色', 'light', '#f2f2f7', 'rgb(242, 242, 247)'],
+    ['深色', 'dark', '#000000', 'rgb(0, 0, 0)'],
+    ['浅色', 'light', '#f2f2f7', 'rgb(242, 242, 247)'],
+  ]) {
+    await standaloneAppearance.getByRole('button', { name: label }).tap();
+    assert.equal(
+      await newPage.locator('meta[name="color-scheme"]').getAttribute('content'),
+      scheme,
+    );
+    assert.equal(
+      await newPage.locator('meta[name="theme-color"]').getAttribute('content'),
+      themeColor,
+    );
+    await newPage.waitForFunction(
+      (color) => getComputedStyle(document.querySelector('.top-nav')).backgroundColor === color,
+      headerColor,
+    );
+    await checkStandaloneDock(newPage);
+  }
+  const tabIcon = newPage.locator('.tab-icon svg').first();
+  assert.equal(await tabIcon.evaluate((icon) => getComputedStyle(icon).width), '25px');
   await newPage.evaluate(() =>
     document.documentElement.style.setProperty('--device-bottom', '90px'),
   );
@@ -211,12 +231,13 @@ try {
       .evaluate(
         (bar) =>
           parseFloat(getComputedStyle(bar).paddingBottom) <= 22 &&
-          bar.getBoundingClientRect().height <= 80,
+          bar.getBoundingClientRect().height === 80,
       ),
   );
   await checkStandaloneDock(newPage);
   await newPage.setViewportSize({ width: 932, height: 430 });
   await checkStandaloneDock(newPage);
+  assert.equal(await tabIcon.evaluate((icon) => getComputedStyle(icon).width), '21px');
   await newPage.setViewportSize({ width: 430, height: 932 });
   await checkStandaloneDock(newPage);
   // If the native container itself is shortened, the buttons must remain
@@ -231,10 +252,6 @@ try {
         getComputedStyle(bar).backgroundColor
       );
     }),
-  );
-  assert.equal(
-    await newPage.locator('meta[name="theme-color"]').getAttribute('content'),
-    '#f8f8fa',
   );
   await newPage.setViewportSize({ width: 430, height: 932 });
   await checkStandaloneDock(newPage);
