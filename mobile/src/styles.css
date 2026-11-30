@@ -627,8 +627,9 @@ img {
 }
 
 :root .app-frame[data-screen='assistant'][data-assistant-viewport] {
-  inset: var(--assistant-viewport-top) 0 auto;
+  inset: 0 0 auto;
   height: var(--assistant-viewport-height);
+  transform: translate3d(0, var(--assistant-viewport-top), 0);
 }
 
 /* Remove the dock from the flex layout while keeping its resting size measurable. */

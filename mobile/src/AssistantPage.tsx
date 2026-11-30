@@ -18,6 +18,7 @@ import {
 import { formatDate } from '../../src/domain/dates';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
+import { focusAssistantComposer } from './assistant-keyboard';
 import { useAssistantScroll } from './assistant-scroll';
 import {
   appendDemoMessage,
@@ -413,11 +414,7 @@ export function AssistantPage({
                 )
                   return;
                 event.preventDefault();
-                // Suppress Safari's native focus scroll without moving the field for a painted frame.
-                const previous = field.style.transform;
-                field.style.transform = 'translateY(-200vh)';
-                field.focus({ preventScroll: true });
-                field.style.transform = previous;
+                focusAssistantComposer(field);
               }}
               onKeyDown={(event) => {
                 if (

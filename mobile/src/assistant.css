@@ -98,6 +98,12 @@
   -webkit-overflow-scrolling: touch;
 }
 
+/* Prevent an upward drag on non-scrollable chat chrome from reaching the native viewport. */
+.app-frame:is([data-assistant-keyboard], [data-assistant-resizing])
+  :is(.assistant-top-nav, .assistant-reading:not([data-can-scroll])) {
+  touch-action: pinch-zoom;
+}
+
 .assistant-pane {
   padding-inline: var(--inset-left) var(--inset-right);
 }
@@ -567,6 +573,7 @@
   background: transparent;
   color: var(--text-primary);
   resize: none;
+  overscroll-behavior-y: contain;
   scrollbar-width: thin;
 }
 

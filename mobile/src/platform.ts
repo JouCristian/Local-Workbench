@@ -46,6 +46,17 @@ export function observeViewport() {
   let restingHeight = viewport?.height ?? window.innerHeight;
   let resting: ViewportSample | undefined;
   let assistant: { frame: HTMLElement; keyboard: AssistantKeyboard } | undefined;
+  const readViewport = (): ViewportSample => ({
+    height: viewport?.height ?? window.innerHeight,
+    offsetTop: viewport?.offsetTop ?? 0,
+    pageTop: viewport?.pageTop ?? window.scrollY,
+    innerHeight: window.innerHeight,
+    width: window.innerWidth,
+    scrollY: window.scrollY,
+    scale: viewport?.scale ?? 1,
+  });
+  const composerFocused = () =>
+    document.activeElement?.matches('.assistant-composer textarea') === true;
 
   const sync = () => {
     frame = 0;
@@ -56,26 +67,15 @@ export function observeViewport() {
       'data-ios-standalone',
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
     );
-    const sample: ViewportSample = {
-      height: viewport?.height ?? window.innerHeight,
-      offsetTop: viewport?.offsetTop ?? 0,
-      pageTop: viewport?.pageTop ?? window.scrollY,
-      innerHeight: window.innerHeight,
-      width: window.innerWidth,
-      scrollY: window.scrollY,
-      scale: viewport?.scale ?? 1,
-    };
+    const sample = readViewport();
     const appFrame = document.querySelector<HTMLElement>('.app-frame[data-screen="assistant"]');
     if (assistant && assistant.frame !== appFrame) {
       assistant.keyboard.resetLayout();
       assistant = undefined;
     }
 
-    const activeElement = document.activeElement;
-    const editing = isEditableElement(activeElement);
-    const assistantFocused = Boolean(
-      appFrame && activeElement?.matches('.assistant-composer textarea'),
-    );
+    const editing = isEditableElement(document.activeElement);
+    const assistantFocused = Boolean(appFrame && composerFocused());
     if (appFrame && !assistant) {
       assistant = { frame: appFrame, keyboard: new AssistantKeyboard(appFrame, resting ?? sample) };
     }
@@ -121,15 +121,21 @@ export function observeViewport() {
   const queue = () => {
     if (!frame) frame = requestAnimationFrame(sync);
   };
+  const onViewportChange = () => {
+    // Counter native focus pan as soon as WebKit reports it. Height still updates once per frame.
+    if (assistant?.frame.dataset.screen === 'assistant')
+      assistant.keyboard.syncPan(readViewport(), composerFocused(), isStandalone());
+    queue();
+  };
   queueViewportUpdate = queue;
 
   // Establish the shell height before the first render and follow iOS toolbar & keyboard changes.
   sync();
   standaloneMode.addEventListener('change', queue);
   matchMedia('(prefers-reduced-motion: reduce)').addEventListener('change', queue);
-  viewport?.addEventListener('resize', queue);
-  viewport?.addEventListener('scroll', queue);
-  window.addEventListener('scroll', queue, { passive: true });
+  viewport?.addEventListener('resize', onViewportChange);
+  viewport?.addEventListener('scroll', onViewportChange);
+  window.addEventListener('scroll', onViewportChange, { passive: true });
   window.addEventListener('resize', queue);
   window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);

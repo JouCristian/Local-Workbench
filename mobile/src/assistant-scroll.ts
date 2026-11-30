@@ -58,6 +58,7 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
     const restore = () => {
       viewportHeight = area.clientHeight;
       contentHeight = area.scrollHeight;
+      area.toggleAttribute('data-can-scroll', contentHeight - viewportHeight > 1);
       const currentTop = area.scrollTop;
       let nextTop = currentTop;
       if (following) {

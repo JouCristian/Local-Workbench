@@ -83,21 +83,25 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       return page.evaluate(
         async ({ changes, event }) => {
           const metrics = Object.assign(window.assistantKeyboardTest, changes);
+          const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+          const visualTop =
+            metrics.actualTop ??
+            (metrics.offsetTop || Math.max(0, visualViewport.pageTop - window.scrollY));
           visualViewport.dispatchEvent(new Event(event));
+          const headerAtEvent = rect('.assistant-top-nav').top - visualTop;
           await new Promise((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );
-          const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
           const reading = document.querySelector('.assistant-reading');
           const composer = document.querySelector('.assistant-composer');
           const field = composer.querySelector('textarea');
-          const visualTop = Math.max(metrics.offsetTop, visualViewport.pageTop - window.scrollY, 0);
           return {
             ...metrics,
             height: visualViewport.height,
             innerHeight: window.innerHeight,
             keyboard: document.querySelector('.app-frame').hasAttribute('data-assistant-keyboard'),
             header: rect('.assistant-top-nav').top - visualTop,
+            headerAtEvent,
             composer: composer.getBoundingClientRect().bottom - visualTop,
             composerArea: rect('.assistant-composer-area').bottom - visualTop,
             readingHeight: reading.clientHeight,
@@ -163,12 +167,18 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
         'focus',
         () => {
           input.dataset.protectedFocus = String(input.style.transform !== '');
+          input.dataset.focusTop = String(input.getBoundingClientRect().top);
         },
         { once: true },
       );
     });
     await field.tap();
     assert.equal(await field.getAttribute('data-protected-focus'), 'true');
+    near(
+      Number(await field.getAttribute('data-focus-top')),
+      80,
+      'initial native caret stays in the visible viewport',
+    );
     const focused = await frame();
     assert(
       focused.fieldFocused && !focused.keyboard,
@@ -176,11 +186,19 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     );
     assert.equal(await field.evaluate((input) => input.style.transform), '');
     const pan = await frame({ offsetTop: 11, scrollY: 23, pageTop: 34 }, 'scroll');
+    near(pan.headerAtEvent, rest.header, 'pan compensation runs before the next frame');
     near(pan.header, rest.header, 'header stays in place under native pan');
     near(pan.composer, rest.composer, 'pan alone leaves composer in place');
     assert(!pan.keyboard);
 
-    const invalid = await frame({ height: 24 });
+    const outOfOrder = await frame({ pageTop: 73 }, 'scroll');
+    near(outOfOrder.header, rest.header, 'a stale pageTop cannot override an explicit offset');
+    const returned = await frame({ offsetTop: 0, actualTop: 0 }, 'scroll');
+    near(returned.headerAtEvent, rest.header, 'returning to zero must not replay a stale pageTop');
+    near(returned.header, rest.header, 'the stale offset stays discarded on the next frame');
+
+    const invalid = await frame({ height: 24, offsetTop: -7, actualTop: null });
+    near(invalid.header, rest.header, 'signed pan is compensated even if the height is transient');
     near(invalid.composer, pan.composer, 'ignore a transient invalid viewport');
     await frame({ height: startHeight, offsetTop: 0, scrollY: 0, pageTop: null });
     if (!standalone) {
@@ -226,6 +244,14 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       'scroll',
     );
     checkKeyboard(open);
+    await frame({ offsetTop: 19 }, 'scroll');
+    const transientZero = await frame({ offsetTop: 0 }, 'scroll');
+    checkKeyboard(transientZero);
+    assert.equal(
+      await area.evaluate((chat) => getComputedStyle(chat).touchAction),
+      'auto',
+      'long chats retain native scrolling',
+    );
     near(open.bottomGap, 0, 'keyboard height changes retain latest message');
     const zoomed = await frame({ height: 340, scale: 1.3 });
     near(zoomed.composer, open.composer, 'pinch zoom must not change keyboard layout');
@@ -358,9 +384,20 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
 
     await field.tap();
     await frame({ height: batchHeight });
-    await sampleMotion(0.35);
-    checkKeyboard(await frame({ height: batchHeight - 24 }));
-    await moving.waitFor({ state: 'detached' });
+    const beforeCorrection = await sampleMotion(0.35);
+    const corrected = await frame({ height: batchHeight - 24 });
+    assert(corrected.composerAnimations > 0, 'a small keyboard correction continues the movement');
+    assert(
+      corrected.composer < beforeCorrection.composer + 1 &&
+        corrected.composer > batchHeight - 24 - keyboardGap + 10,
+      'a correction must not jump to the end',
+    );
+    near(
+      corrected.chatBottom - beforeCorrection.chatBottom,
+      corrected.composer - beforeCorrection.composer,
+      'chat and composer remain synchronized during retarget',
+    );
+    checkKeyboard(await sampleMotion(1));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await field.blur();
     await frame({ height: startHeight });
