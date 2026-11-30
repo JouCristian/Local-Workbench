@@ -13,7 +13,7 @@ export const tabLinks: Record<Tab, string> = {
 
 export const scheduleLink = (date: string) => `#/schedule?date=${date}`;
 
-export type ScreenTransition = 'fade' | 'tab-forward' | 'tab-backward' | 'push' | 'pop';
+export type ScreenTransition = 'fade' | 'tab' | 'push' | 'pop';
 
 export function activeTabForScreen(screen: Screen, installFromSettings: boolean): Tab {
   if (screen === 'settings' || (screen === 'install' && installFromSettings)) return 'me';
@@ -36,12 +36,7 @@ export function getScreenTransition(
   const nextDepth = screenDepth(next.screen, next.installFromSettings);
   if (nextDepth > prevDepth) return 'push';
   if (nextDepth < prevDepth) return 'pop';
-  if (prevDepth === 0 && nextDepth === 0) {
-    const prevIdx = tabs.indexOf(activeTabForScreen(prev.screen, prev.installFromSettings));
-    const nextIdx = tabs.indexOf(activeTabForScreen(next.screen, next.installFromSettings));
-    if (nextIdx > prevIdx) return 'tab-forward';
-    if (nextIdx < prevIdx) return 'tab-backward';
-  }
+  if (prevDepth === 0 && nextDepth === 0) return 'tab';
   return 'fade';
 }
 

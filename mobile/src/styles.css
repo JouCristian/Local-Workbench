@@ -30,7 +30,7 @@
 
   --ease-ios-standard: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-ios-decel: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-ios-spring: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --ease-ios-in-out: cubic-bezier(0.65, 0, 0.35, 1);
 
   background: var(--mobile-background);
   color: var(--text-primary);
@@ -319,12 +319,9 @@ img {
   will-change: transform, opacity;
 }
 
-.screen[data-transition='tab-forward'] {
-  animation: screen-tab-forward 220ms var(--ease-ios-standard);
-}
-
-.screen[data-transition='tab-backward'] {
-  animation: screen-tab-backward 220ms var(--ease-ios-standard);
+/* Motion Prompt #057 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#057 */
+.screen[data-transition='tab'] {
+  animation: screen-tab-reveal 200ms linear;
 }
 
 .screen[data-transition='push'] {
@@ -346,21 +343,10 @@ img {
   }
 }
 
-@keyframes screen-tab-forward {
+@keyframes screen-tab-reveal {
   from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes screen-tab-backward {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
+    opacity: 0.65;
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
@@ -776,10 +762,12 @@ img {
 
 /* iOS Native Tab Bar */
 .tab-bar {
+  --tab-top-padding: 5px;
   position: relative;
   flex: none;
   z-index: 3;
-  padding: 5px calc(10px + var(--safe-right)) var(--safe-bottom) calc(10px + var(--safe-left));
+  padding: var(--tab-top-padding) calc(10px + var(--safe-right)) var(--safe-bottom)
+    calc(10px + var(--safe-left));
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-chrome);
 }
@@ -789,9 +777,30 @@ img {
 }
 
 .tab-inner {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
+}
+
+/* Motion Prompt #057 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#057 */
+.tab-indicator {
+  position: absolute;
+  inset: calc(-1 * (var(--tab-top-padding) + 1px)) auto auto 0;
+  width: 25%;
+  pointer-events: none;
+  transform: translateX(calc(var(--selected-tab) * 100%));
+  transition: transform 250ms var(--ease-ios-in-out);
+}
+
+.tab-indicator::before {
+  display: block;
+  width: 20px;
+  height: 2px;
+  margin-inline: auto;
+  border-radius: 2px;
+  background: var(--accent);
+  content: '';
 }
 
 .tab-link {
@@ -838,28 +847,14 @@ img {
   font-weight: 600;
 }
 
-.tab-link[aria-current] .tab-icon {
-  animation: ios-tab-bounce 320ms var(--ease-ios-spring);
-}
-
 .tab-link:active {
-  opacity: 0.72;
+  opacity: 0.82;
+  transition-duration: 60ms;
 }
 
 .tab-link:active .tab-icon {
-  transform: scale(0.88);
-}
-
-@keyframes ios-tab-bounce {
-  0% {
-    transform: scale(0.88);
-  }
-  55% {
-    transform: scale(1.08);
-  }
-  100% {
-    transform: scale(1);
-  }
+  transform: scale(0.93);
+  transition-duration: 60ms;
 }
 
 /* Landscape / compact height */
@@ -871,7 +866,7 @@ img {
     font-size: 1.6rem;
   }
   .tab-bar {
-    padding-top: 2px;
+    --tab-top-padding: 2px;
   }
   .tab-link {
     min-height: 46px;
@@ -918,8 +913,7 @@ img {
 
 @media (prefers-reduced-motion: reduce) {
   .screen,
-  .screen[data-transition],
-  .tab-link[aria-current] .tab-icon {
+  .screen[data-transition] {
     animation: none;
   }
   .top-nav,
@@ -928,6 +922,7 @@ img {
   .nav-back,
   .nav-icon-btn,
   .page-heading,
+  .tab-indicator,
   .tab-link,
   .tab-icon,
   .week-day,

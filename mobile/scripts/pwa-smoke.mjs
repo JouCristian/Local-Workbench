@@ -28,12 +28,28 @@ const checkStandaloneDock = (page) =>
     return bar && Math.abs(bar.getBoundingClientRect().bottom - innerHeight) < 1 && scrollY === 0;
   });
 
+const checkTabSelection = (page, label) =>
+  page.waitForFunction((label) => {
+    const active = document.querySelector('.tab-link[aria-current="page"]');
+    const indicator = document.querySelector('.tab-indicator');
+    const center = (element) => {
+      const { x, width } = element.getBoundingClientRect();
+      return x + width / 2;
+    };
+    return (
+      active?.textContent.trim() === label &&
+      indicator &&
+      Math.abs(center(active) - center(indicator)) < 1
+    );
+  }, label);
+
 try {
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
   const context = await browser.newContext({
     ...devices[useWebKit ? 'iPhone 14' : 'Pixel 7'],
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
+    reducedMotion: 'no-preference',
   });
   const page = await context.newPage();
   const errors = [];
@@ -50,7 +66,8 @@ try {
     await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
     'rgb(0, 0, 0)',
   );
-  assert.equal(await page.locator('.tab-indicator').count(), 0);
+  assert.equal(await page.locator('.tab-indicator').getAttribute('aria-hidden'), 'true');
+  await checkTabSelection(page, '工作台');
   await page.evaluate(() => {
     Object.defineProperty(visualViewport, 'height', {
       configurable: true,
@@ -185,6 +202,19 @@ try {
   assert.equal(new URL(page.url()).hash, today);
   await tab('AI 助手').tap();
   await heading('AI 助手').waitFor();
+  assert.equal(
+    await page.locator('main').evaluate((screen) => getComputedStyle(screen).animationName),
+    'screen-tab-reveal',
+  );
+  // Change direction before the indicator settles and let it reach the last selection.
+  await tab('日程').tap();
+  await heading('日程').waitFor();
+  await tab('AI 助手').tap();
+  await heading('AI 助手').waitFor();
+  await checkTabSelection(page, 'AI 助手');
+  const activeScreen = await page.locator('main').elementHandle();
+  await tab('AI 助手').tap();
+  assert(await activeScreen.evaluate((screen) => screen === document.querySelector('main')));
   await tab('我的').tap();
   await heading('我的').waitFor();
   await page.getByRole('link', { name: '设置', exact: true }).tap();
@@ -232,6 +262,13 @@ try {
   assert.equal(
     await page.locator('main').evaluate((el) => getComputedStyle(el).animationName),
     'none',
+  );
+  await checkTabSelection(page, '工作台');
+  assert.equal(
+    await page
+      .locator('.tab-indicator')
+      .evaluate((indicator) => getComputedStyle(indicator).transitionDuration),
+    '0s',
   );
   await page.getByRole('button', { name: '查看全部' }).tap();
   assert.equal(
@@ -385,6 +422,10 @@ try {
     if (index) assert(y <= travel.frames[index - 1].y + 1, 'Sheet must not reverse on entry');
   });
   assert(Math.abs(travel.frames.at(-1).y - travel.landing) < 1);
+  assert(
+    travel.frames[0].y - travel.frames[5].y < (travel.frames[0].y - travel.landing) * 0.36,
+    'The sheet should accelerate gently during its first quarter',
+  );
 
   const listTitle = await standaloneSheet.getByRole('heading', { name: '今日待办' }).boundingBox();
   await standaloneSheet.getByRole('button', { name: /整理签到记录 学生活动/ }).tap();
@@ -415,17 +456,21 @@ try {
     return y;
   });
   await newPage.locator('.workbench-sheet[data-closing]').waitFor();
-  const exitY = await standalonePanel.evaluate((panel) => {
+  const exit = await standalonePanel.evaluate((panel) => {
     const slide = panel
       .getAnimations()
       .find((motion) => motion.animationName === 'workbench-sheet-exit');
     slide.pause();
     slide.currentTime = 0;
-    const { y } = panel.getBoundingClientRect();
+    const start = panel.getBoundingClientRect().y;
+    slide.currentTime = slide.effect.getComputedTiming().duration * 0.2;
+    const early = panel.getBoundingClientRect().y;
+    const end = panel.closest('dialog').getBoundingClientRect().bottom;
     slide.finish();
-    return y;
+    return { start, early, end };
   });
-  assert(Math.abs(interruptedY - exitY) < 1);
+  assert(Math.abs(interruptedY - exit.start) < 1);
+  assert(exit.early - exit.start < (exit.end - exit.start) * 0.12, 'Exit should also ease in');
   await standaloneSheet.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log(

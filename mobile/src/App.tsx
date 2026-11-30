@@ -400,7 +400,13 @@ export function App() {
         {screens[screen]}
       </main>
       <nav className="tab-bar" aria-label="主要导航">
-        <div className="tab-inner">
+        <div
+          className="tab-inner"
+          style={
+            { '--selected-tab': navigation.findIndex(({ id }) => id === tab) } as CSSProperties
+          }
+        >
+          <span className="tab-indicator" aria-hidden="true" />
           {navigation.map(({ id, label, Icon }) => {
             const active = tab === id;
             return (
