@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useState, type CSSProperties } from 'react';
 import {
   ArrowDownToLine,
   CalendarDays,
@@ -35,6 +35,7 @@ import {
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
+import { AssistantPage } from './AssistantPage';
 
 const navigation = [
   { id: 'today', label: '工作台', Icon: House },
@@ -67,20 +68,6 @@ function Header({ title, subtitle }: { title: string; subtitle?: string }) {
       {subtitle && <p className="page-eyebrow">{subtitle}</p>}
       <h1>{title}</h1>
     </header>
-  );
-}
-
-function Empty({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return (
-    <div className="empty-state">
-      <div className="empty-icon" aria-hidden="true">
-        {icon}
-      </div>
-      <div>
-        <h3>{title}</h3>
-        <p>{children}</p>
-      </div>
-    </div>
   );
 }
 
@@ -219,6 +206,7 @@ export function App() {
   const { screen, installFromSettings } = route;
   const standalone = useStandalone();
   const online = useOnline();
+  const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [appearance, setAppearance] = useState<Appearance>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
@@ -307,16 +295,7 @@ export function App() {
       case 'month':
         return <ScheduleMonth date={route.date} today={today} />;
       case 'assistant':
-        return (
-          <>
-            <Header title="AI 助手" />
-            <section className="agenda">
-              <Empty icon={<Sparkles />} title="助手暂未接入">
-                移动端将在后续开放对话功能。
-              </Empty>
-            </section>
-          </>
-        );
+        return <AssistantPage today={today} active={active} header={assistantHeader} />;
       case 'me':
         return <MyPage />;
       case 'settings':
@@ -338,6 +317,8 @@ export function App() {
         <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
       ) : screen === 'schedule' ? (
         <ScheduleHeader date={route.date} today={today} online={online} />
+      ) : screen === 'assistant' ? (
+        <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
       ) : (
         <header className="top-nav" data-scrolled={scrolled || undefined}>
           <div className="top-nav-left">

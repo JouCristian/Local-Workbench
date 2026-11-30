@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { preview } from 'vite';
 import { chromium, devices, webkit } from 'playwright';
+import { checkAssistant } from './assistant-smoke.mjs';
 
 const useWebKit = process.argv.includes('--webkit');
 const server = process.env.WORKBENCH_TEST_ORIGIN
@@ -45,12 +46,13 @@ const checkTabSelection = (page, label) =>
 
 try {
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
-  const context = await browser.newContext({
+  const contextOptions = {
     ...devices[useWebKit ? 'iPhone 14' : 'Pixel 7'],
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'no-preference',
-  });
+  };
+  const context = await browser.newContext(contextOptions);
   const page = await context.newPage();
   const sampleTime = new Date('2026-11-30T07:46:00Z');
   await page.clock.setFixedTime(sampleTime);
@@ -631,8 +633,9 @@ try {
   assert(exit.early - exit.start < (exit.end - exit.start) * 0.12, 'Exit should also ease in');
   await standaloneSheet.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
+  await checkAssistant(browser, origin, contextOptions);
   console.log(
-    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: workbench details, demo task persistence, pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
+    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: assistant history and confirmation, workbench details, demo task persistence, pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
   );
 } finally {
   await browser?.close();

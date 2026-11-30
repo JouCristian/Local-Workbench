@@ -5,6 +5,7 @@ import { Crossfade } from './Crossfade';
 
 export function MobileSheet({
   title,
+  subtitle = '演示数据',
   children,
   withinTodos = false,
   swipeToClose = false,
@@ -12,7 +13,8 @@ export function MobileSheet({
   onDismiss,
 }: {
   title: string;
-  children: ReactNode;
+  subtitle?: string | null;
+  children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
   withinTodos?: boolean;
   swipeToClose?: boolean;
   onBack?: () => void;
@@ -23,6 +25,7 @@ export function MobileSheet({
   const scrim = useRef<HTMLDivElement>(null);
   const titleHeading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
+  const afterClose = useRef<(() => void) | undefined>(undefined);
   const drag = useRef<{ id: number; startY: number; startTime: number; reduced: boolean } | null>(
     null,
   );
@@ -39,8 +42,9 @@ export function MobileSheet({
     heading.focus({ preventScroll: true });
   }, [title]);
 
-  function dismiss() {
+  function dismiss(after?: () => void) {
     if (closing || !panel.current) return;
+    afterClose.current = after;
     const { transform, opacity } = getComputedStyle(panel.current);
     panel.current.style.setProperty('--workbench-exit-transform', transform);
     panel.current.style.setProperty('--workbench-exit-opacity', opacity);
@@ -99,6 +103,7 @@ export function MobileSheet({
     }
   }
 
+  const content = typeof children === 'function' ? children(dismiss) : children;
   return createPortal(
     <dialog
       ref={dialog}
@@ -123,6 +128,7 @@ export function MobileSheet({
           if (!closing || event.currentTarget !== event.target) return;
           dialog.current?.close();
           onDismiss();
+          afterClose.current?.();
         }}
       >
         {swipeToClose && (
@@ -140,7 +146,7 @@ export function MobileSheet({
         )}
         <header className="workbench-sheet-heading">
           <div className="workbench-sheet-title">
-            <p>演示数据</p>
+            {subtitle && <p>{subtitle}</p>}
             <h2 id={titleId} ref={titleHeading} tabIndex={-1}>
               {withinTodos ? (
                 <Crossfade view={title} inline>
@@ -168,7 +174,7 @@ export function MobileSheet({
               type="button"
               className="workbench-sheet-action workbench-sheet-close"
               aria-label="关闭详情"
-              onClick={dismiss}
+              onClick={() => dismiss()}
             >
               <span>
                 <X aria-hidden="true" />
@@ -178,10 +184,10 @@ export function MobileSheet({
         </header>
         {withinTodos ? (
           <Crossfade view={title} className="workbench-sheet-fade">
-            <div className="workbench-sheet-content">{children}</div>
+            <div className="workbench-sheet-content">{content}</div>
           </Crossfade>
         ) : (
-          <div className="workbench-sheet-content">{children}</div>
+          <div className="workbench-sheet-content">{content}</div>
         )}
       </div>
     </dialog>,
