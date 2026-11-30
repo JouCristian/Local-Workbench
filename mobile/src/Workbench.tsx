@@ -212,11 +212,14 @@ function WorkbenchSheet({
   );
 }
 
-export function Workbench({ today }: { today: string }) {
+export function Workbench({ today, active }: { today: string; active: boolean }) {
   // Keep the sample separate from any desktop or account data.
   const storageKey = `workbench:mobile-demo-tasks:${today}`;
   const [taskChanges, setTaskChanges] = useState(() => savedTaskChanges(storageKey));
   const [detail, setDetail] = useState<Detail | null>(null);
+  useLayoutEffect(() => {
+    if (!active) setDetail(null);
+  }, [active]);
   const { data, upcoming, deadline, project } = useMemo(() => workbenchDemo(today), [today]);
   const tasks = todayTasks(data.tasks, data.schedules, today).map(
     (task): Task =>
@@ -429,7 +432,7 @@ export function Workbench({ today }: { today: string }) {
         </div>
       </section>
 
-      {sheet && (
+      {active && sheet && (
         <WorkbenchSheet
           title={sheet.title}
           withinTodos={detail?.kind === 'todos' || (detail?.kind === 'task' && detail.fromTodos)}

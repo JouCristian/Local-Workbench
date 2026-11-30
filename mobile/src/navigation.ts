@@ -32,11 +32,15 @@ export function getScreenTransition(
   next: { screen: Screen; installFromSettings: boolean },
 ): ScreenTransition {
   if (!prev || prev.screen === next.screen) return 'fade';
+  if (
+    activeTabForScreen(prev.screen, prev.installFromSettings) !==
+    activeTabForScreen(next.screen, next.installFromSettings)
+  )
+    return 'tab';
   const prevDepth = screenDepth(prev.screen, prev.installFromSettings);
   const nextDepth = screenDepth(next.screen, next.installFromSettings);
   if (nextDepth > prevDepth) return 'push';
   if (nextDepth < prevDepth) return 'pop';
-  if (prevDepth === 0 && nextDepth === 0) return 'tab';
   return 'fade';
 }
 

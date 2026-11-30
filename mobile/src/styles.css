@@ -161,7 +161,7 @@ img {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  min-height: 44px;
+  min-height: 49px;
   padding: 2px calc(10px + var(--safe-right)) 2px calc(10px + var(--safe-left));
   border-bottom: 1px solid transparent;
   background: transparent;
@@ -227,13 +227,16 @@ img {
   gap: 8px;
   min-height: 44px;
   padding-inline: 6px;
+  border-radius: 10px;
   font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--text-secondary);
   white-space: nowrap;
   touch-action: manipulation;
-  transition: opacity 160ms var(--ease-ios-decel);
+  transition:
+    background-color 140ms var(--ease-ios-decel),
+    opacity 160ms var(--ease-ios-decel);
 }
 
 .top-nav[data-scrolled] .nav-brand {
@@ -250,12 +253,13 @@ img {
   gap: 2px;
   min-height: 44px;
   padding: 0 8px 0 2px;
+  border-radius: 10px;
   color: var(--accent);
   font-size: 1rem;
   font-weight: 450;
   letter-spacing: -0.01em;
   touch-action: manipulation;
-  transition: opacity 120ms var(--ease-ios-decel);
+  transition: background-color 140ms var(--ease-ios-decel);
 }
 
 .nav-back svg {
@@ -264,11 +268,12 @@ img {
   stroke-width: 2.1;
 }
 
+.nav-brand:active,
 .nav-back:active,
 .nav-icon-btn:active,
 .quiet-link:active,
 .icon-link:active {
-  opacity: 0.48;
+  background-color: var(--fill-press);
 }
 
 .nav-icon-btn {
@@ -280,7 +285,7 @@ img {
   border-radius: 10px;
   color: var(--accent);
   touch-action: manipulation;
-  transition: opacity 120ms var(--ease-ios-decel);
+  transition: background-color 140ms var(--ease-ios-decel);
 }
 
 .nav-icon-btn svg {
@@ -307,73 +312,35 @@ img {
   height: 13px;
 }
 
-/* Scrollable Screen Container & iOS Transitions */
-.screen {
+/* The viewport stays in place while its two scrollable panels transition. */
+.screen-stack {
+  position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  overflow: clip;
+  isolation: isolate;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
   overflow: hidden auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   padding: 4px var(--inset-right) 28px var(--inset-left);
-  animation: screen-fade 200ms var(--ease-ios-decel);
-  will-change: transform, opacity;
 }
 
-/* Motion Prompt #057 · MIT License (c) 2026 Shohei Ohtaki · https://showheyohtaki.github.io/motion-prompt/#057 */
-.screen[data-transition='tab'] {
-  animation: screen-tab-reveal 200ms linear;
+.screen-stack[data-transition] > .screen {
+  background: var(--mobile-background);
 }
 
-.screen[data-transition='push'] {
-  animation: screen-push 260ms var(--ease-ios-standard);
+.screen[data-foreground] {
+  z-index: 1;
 }
 
-.screen[data-transition='pop'] {
-  animation: screen-pop 240ms var(--ease-ios-standard);
-}
-
-@keyframes screen-fade {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes screen-tab-reveal {
-  from {
-    opacity: 0.65;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes screen-push {
-  from {
-    opacity: 0.15;
-    transform: translateX(22px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes screen-pop {
-  from {
-    opacity: 0.35;
-    transform: translateX(-16px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.screen[inert] {
+  pointer-events: none;
 }
 
 /* Large Title Heading */
@@ -457,9 +424,7 @@ img {
   font-weight: 500;
   white-space: nowrap;
   touch-action: manipulation;
-  transition:
-    opacity 120ms var(--ease-ios-decel),
-    background-color 160ms var(--ease-ios-decel);
+  transition: background-color 140ms var(--ease-ios-decel);
 }
 
 .quiet-link {
@@ -500,8 +465,7 @@ img {
   touch-action: manipulation;
   transition:
     background-color 160ms var(--ease-ios-decel),
-    color 160ms var(--ease-ios-decel),
-    transform 120ms var(--ease-ios-standard);
+    color 160ms var(--ease-ios-decel);
 }
 
 .week-day span {
@@ -543,8 +507,7 @@ img {
 }
 
 .week-day:active {
-  transform: scale(0.94);
-  background: var(--fill-press);
+  background-color: var(--fill-press);
 }
 
 .agenda {
@@ -704,7 +667,13 @@ img {
   font-weight: 500;
   cursor: pointer;
   touch-action: manipulation;
-  transition: color 180ms var(--ease-ios-decel);
+  transition:
+    background-color 140ms var(--ease-ios-decel),
+    color 180ms var(--ease-ios-decel);
+}
+
+.appearance-picker button:active {
+  background-color: var(--fill-press);
 }
 
 .appearance-picker button[aria-pressed='true'] {
@@ -750,14 +719,11 @@ img {
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition:
-    opacity 120ms var(--ease-ios-decel),
-    transform 120ms var(--ease-ios-standard);
+  transition: background-color 140ms var(--ease-ios-decel);
 }
 
 .install-button:active {
-  opacity: 0.85;
-  transform: scale(0.985);
+  background-color: color-mix(in srgb, var(--accent) 78%, black);
 }
 
 /* iOS Native Tab Bar */
@@ -807,16 +773,17 @@ img {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   gap: 2px;
-  min-height: 52px;
+  min-height: 56px;
   padding: 4px 4px 2px;
+  border-radius: 10px;
   color: var(--text-secondary);
   white-space: nowrap;
   touch-action: manipulation;
   transition:
     color 160ms var(--ease-ios-decel),
-    opacity 120ms var(--ease-ios-decel);
+    background-color 140ms var(--ease-ios-decel);
 }
 
 .tab-icon {
@@ -824,7 +791,6 @@ img {
   place-items: center;
   width: 28px;
   height: 28px;
-  transition: transform 140ms var(--ease-ios-standard);
 }
 
 .tab-icon svg {
@@ -848,13 +814,32 @@ img {
 }
 
 .tab-link:active {
-  opacity: 0.82;
+  background-color: var(--fill-press);
   transition-duration: 60ms;
 }
 
-.tab-link:active .tab-icon {
-  transform: scale(0.93);
-  transition-duration: 60ms;
+.tab-bar[data-animate-tab] .tab-link[aria-current] svg {
+  animation: tab-icon-select 360ms var(--ease-ios-in-out);
+}
+
+.tab-link[data-tab='schedule'] {
+  --tab-icon-turn: -9deg;
+}
+
+.tab-link[data-tab='assistant'] {
+  --tab-icon-turn: 16deg;
+}
+
+@keyframes tab-icon-select {
+  42% {
+    transform: translateY(-2px) rotate(var(--tab-icon-turn, 0deg)) scale(1.16);
+  }
+  74% {
+    transform: translateY(0) scale(0.97);
+  }
+  100% {
+    transform: none;
+  }
 }
 
 /* Landscape / compact height */
@@ -869,7 +854,7 @@ img {
     --tab-top-padding: 2px;
   }
   .tab-link {
-    min-height: 46px;
+    min-height: 48px;
     flex-direction: row;
     justify-content: center;
     gap: 6px;
@@ -892,7 +877,7 @@ img {
     background: var(--fill-press);
   }
   .tab-link:hover:not([aria-current]) {
-    color: var(--text-primary);
+    background-color: var(--fill-press);
   }
 }
 
@@ -912,8 +897,7 @@ img {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen,
-  .screen[data-transition] {
+  .tab-bar[data-animate-tab] .tab-link[aria-current] svg {
     animation: none;
   }
   .top-nav,
@@ -924,7 +908,6 @@ img {
   .page-heading,
   .tab-indicator,
   .tab-link,
-  .tab-icon,
   .week-day,
   .week-day strong,
   .action-row,
@@ -934,10 +917,5 @@ img {
   .appearance-picker button,
   .install-button {
     transition: none;
-  }
-  .week-day:active,
-  .tab-link:active .tab-icon,
-  .install-button:active {
-    transform: none;
   }
 }

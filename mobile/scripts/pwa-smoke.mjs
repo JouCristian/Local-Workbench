@@ -54,6 +54,8 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
+  const currentScreen = page.locator('.screen[data-current]');
+  const screenStack = page.locator('.screen-stack');
   const tab = (name) =>
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
   const heading = (name) => page.getByRole('heading', { name, exact: true, level: 1 });
@@ -146,6 +148,22 @@ try {
 
   const sheet = page.getByRole('dialog');
   const openSchedule = page.getByRole('button', { name: /整理活动素材/ });
+  await page.locator('main:not([data-transition])').waitFor();
+  const scheduleColor = await openSchedule.evaluate(
+    (button) => getComputedStyle(button).backgroundColor,
+  );
+  const pressBounds = await openSchedule.boundingBox();
+  await page.mouse.move(
+    pressBounds.x + pressBounds.width / 2,
+    pressBounds.y + pressBounds.height / 2,
+  );
+  await page.mouse.down();
+  await page.waitForFunction((original) => {
+    const style = getComputedStyle(document.querySelector('.workbench-next'));
+    return style.backgroundColor !== original && style.opacity === '1';
+  }, scheduleColor);
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
   await openSchedule.tap();
   await sheet.getByRole('heading', { name: '整理活动素材' }).waitFor();
   assert.match(await sheet.textContent(), /15:00.*16:00/);
@@ -188,8 +206,10 @@ try {
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
   await sheet.waitFor({ state: 'hidden' });
 
+  const workbenchTop = (await screenStack.boundingBox()).y;
   await page.getByRole('banner').getByRole('link', { name: '我的' }).tap();
   await heading('我的').waitFor();
+  assert.equal((await screenStack.boundingBox()).y, workbenchTop);
   await tab('日程').tap();
   await heading('日程').waitFor();
   const todayLink = page.locator('.week-day[aria-current="date"]');
@@ -200,11 +220,42 @@ try {
   assert.notEqual(new URL(page.url()).hash, today);
   await page.getByRole('link', { name: '今天', exact: true }).tap();
   assert.equal(new URL(page.url()).hash, today);
+  await page.locator('main:not([data-transition])').waitFor();
   await tab('AI 助手').tap();
   await heading('AI 助手').waitFor();
+  assert.equal(await screenStack.getAttribute('data-transition'), 'tab');
+  const fadeFrames = await screenStack.evaluate((stack) =>
+    Array.from(stack.children).map((screen) => {
+      const animation = screen.getAnimations()[0];
+      return {
+        active: screen.hasAttribute('data-current'),
+        keyframes: animation.effect
+          .getKeyframes()
+          .map(({ opacity, transform }) => [Number(opacity), transform]),
+      };
+    }),
+  );
+  assert.deepEqual(fadeFrames, [
+    {
+      active: false,
+      keyframes: [
+        [1, 'none'],
+        [0, 'none'],
+      ],
+    },
+    {
+      active: true,
+      keyframes: [
+        [0, 'none'],
+        [1, 'none'],
+      ],
+    },
+  ]);
   assert.equal(
-    await page.locator('main').evaluate((screen) => getComputedStyle(screen).animationName),
-    'screen-tab-reveal',
+    await tab('AI 助手')
+      .locator('svg')
+      .evaluate((svg) => getComputedStyle(svg).animationName),
+    'tab-icon-select',
   );
   // Change direction before the indicator settles and let it reach the last selection.
   await tab('日程').tap();
@@ -212,13 +263,24 @@ try {
   await tab('AI 助手').tap();
   await heading('AI 助手').waitFor();
   await checkTabSelection(page, 'AI 助手');
-  const activeScreen = await page.locator('main').elementHandle();
+  const activeScreen = await currentScreen.elementHandle();
   await tab('AI 助手').tap();
-  assert(await activeScreen.evaluate((screen) => screen === document.querySelector('main')));
+  assert(
+    await activeScreen.evaluate(
+      (screen) => screen === document.querySelector('.screen[data-current]'),
+    ),
+  );
   await tab('我的').tap();
   await heading('我的').waitFor();
   await page.getByRole('link', { name: '设置', exact: true }).tap();
   await heading('设置').waitFor();
+  assert.equal(await screenStack.getAttribute('data-transition'), 'push');
+  assert.equal(
+    await currentScreen.evaluate(
+      (screen) => screen.getAnimations()[0].effect.getKeyframes()[0].transform,
+    ),
+    'translateX(100%)',
+  );
   assert(await page.getByText('已就绪', { exact: true }).isVisible());
   const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
   assert.match(release, /^[0-9a-f]{16}$/);
@@ -239,6 +301,13 @@ try {
   assert.equal(await setLight.getAttribute('aria-pressed'), 'true');
   await page.goBack();
   await heading('我的').waitFor();
+  assert.equal(await screenStack.getAttribute('data-transition'), 'pop');
+  assert.equal(
+    await screenStack
+      .locator('.screen[inert]')
+      .evaluate((screen) => screen.getAnimations()[0].effect.getKeyframes().at(-1).transform),
+    'translateX(100%)',
+  );
 
   for (const [width, height] of [
     [320, 568],
@@ -259,8 +328,11 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await tab('工作台').tap();
   await heading('今天').waitFor();
+  assert.equal(await currentScreen.evaluate((screen) => screen.getAnimations().length), 0);
   assert.equal(
-    await page.locator('main').evaluate((el) => getComputedStyle(el).animationName),
+    await tab('工作台')
+      .locator('svg')
+      .evaluate((svg) => getComputedStyle(svg).animationName),
     'none',
   );
   await checkTabSelection(page, '工作台');
@@ -337,7 +409,7 @@ try {
       .evaluate(
         (bar) =>
           parseFloat(getComputedStyle(bar).paddingBottom) <= 22 &&
-          bar.getBoundingClientRect().height === 80,
+          bar.getBoundingClientRect().height === 84,
       ),
   );
   await checkStandaloneDock(newPage);
@@ -388,7 +460,7 @@ try {
   await newPage.setViewportSize({ width: 320, height: 540 });
   await newPage.getByRole('link', { name: '工作台', exact: true }).tap();
   await newPage.getByRole('heading', { name: '今天', level: 1 }).waitFor();
-  const home = newPage.locator('main');
+  const home = newPage.locator('.screen[data-current]');
   const homeScroll = await home.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
     element.scrollTop = 54;

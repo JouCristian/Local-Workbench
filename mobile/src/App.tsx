@@ -33,6 +33,7 @@ import {
   useToday,
 } from './platform';
 import { Workbench, WorkbenchHeader } from './Workbench';
+import { animateScreens } from './screen-motion';
 
 const navigation = [
   { id: 'today', label: '工作台', Icon: House },
@@ -56,6 +57,7 @@ const appearances = [
   { value: 'dark', label: '深色' },
 ] as const;
 type Appearance = (typeof appearances)[number]['value'];
+type Route = ReturnType<typeof readLocation>;
 
 function Week({ date, today }: { date: string; today: string }) {
   const offset = (calendarDate(date).getDay() + 6) % 7;
@@ -269,36 +271,56 @@ function Install({ standalone }: { standalone: boolean }) {
 
 export function App() {
   const today = useToday();
-  const { screen, date, installFromSettings } = readLocation(useHash(), today);
+  const route = readLocation(useHash(), today);
+  const { screen, installFromSettings } = route;
   const standalone = useStandalone();
   const online = useOnline();
-  const mainRef = useRef<HTMLElement>(null);
+  const currentScreenRef = useRef<HTMLDivElement>(null);
+  const previousScreenRef = useRef<HTMLDivElement>(null);
+  const screenAnimations = useRef<Animation[]>([]);
   const [scrolled, setScrolled] = useState(false);
   const [appearance, setAppearance] = useState<Appearance>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
   );
   const [routeTransition, setRouteTransition] = useState<{
-    screen: Screen;
-    installFromSettings: boolean;
+    current: Route;
+    previous: Route | null;
+    previousScrolled: boolean;
     kind: ScreenTransition;
+    foreground: Screen;
+    animateTab: boolean;
   }>({
-    screen,
-    installFromSettings,
+    current: route,
+    previous: null,
+    previousScrolled: false,
     kind: 'fade',
+    foreground: screen,
+    animateTab: false,
   });
 
-  if (
-    routeTransition.screen !== screen ||
-    routeTransition.installFromSettings !== installFromSettings
-  ) {
+  const { current, previous, kind } = routeTransition;
+  const tab: Tab = activeTabForScreen(screen, installFromSettings);
+  if (current.screen !== screen) {
+    const nextKind = getScreenTransition(current, route);
     setRouteTransition({
-      screen,
-      installFromSettings,
-      kind: getScreenTransition(routeTransition, { screen, installFromSettings }),
+      current: route,
+      previous: current,
+      previousScrolled: scrolled,
+      kind: nextKind,
+      foreground:
+        nextKind === 'pop'
+          ? current.screen
+          : nextKind === 'tab' && kind === 'tab' && previous?.screen === screen
+            ? routeTransition.foreground
+            : screen,
+      animateTab:
+        routeTransition.animateTab ||
+        activeTabForScreen(current.screen, current.installFromSettings) !== tab,
     });
+  } else if (current.date !== route.date || current.installFromSettings !== installFromSettings) {
+    setRouteTransition({ ...routeTransition, current: route });
   }
 
-  const tab: Tab = activeTabForScreen(screen, installFromSettings);
   const backHref =
     screen === 'settings'
       ? tabLinks.me
@@ -310,9 +332,37 @@ export function App() {
 
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
-    if (mainRef.current) mainRef.current.scrollTop = 0;
-    setScrolled(false);
+    setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
   }, [screen]);
+
+  useLayoutEffect(() => {
+    const incoming = currentScreenRef.current;
+    const outgoing = previousScreenRef.current;
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    let latest = true;
+    function complete() {
+      if (latest) setRouteTransition((state) => ({ ...state, previous: null }));
+    }
+
+    if (!incoming || !outgoing || !previous || reducedMotion.matches) {
+      screenAnimations.current.forEach((animation) => animation.cancel());
+      screenAnimations.current = [];
+      if (previous) complete();
+      return;
+    }
+
+    const animations = animateScreens(incoming, outgoing, kind, screenAnimations.current);
+    screenAnimations.current = animations;
+    void Promise.all(animations.map((animation) => animation.finished)).then(complete, () => {});
+    function onMotionPreference() {
+      if (reducedMotion.matches) complete();
+    }
+    reducedMotion.addEventListener('change', onMotionPreference);
+    return () => {
+      latest = false;
+      reducedMotion.removeEventListener('change', onMotionPreference);
+    };
+  }, [previous, kind]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -329,29 +379,37 @@ export function App() {
     }
   }, [appearance]);
 
-  const screens: Record<Screen, ReactNode> = {
-    today: <Workbench key={today} today={today} />,
-    schedule: <Schedule date={date} today={today} />,
-    assistant: (
-      <>
-        <Header title="AI 助手" />
-        <section className="agenda">
-          <Empty icon={<Sparkles />} title="助手暂未接入">
-            移动端将在后续开放对话功能。
-          </Empty>
-        </section>
-      </>
-    ),
-    me: <MyPage />,
-    settings: (
-      <Settings
-        standalone={standalone}
-        appearance={appearance}
-        onAppearanceChange={setAppearance}
-      />
-    ),
-    install: <Install standalone={standalone} />,
-  };
+  function renderScreen(route: Route, active: boolean) {
+    switch (route.screen) {
+      case 'today':
+        return <Workbench key={today} today={today} active={active} />;
+      case 'schedule':
+        return <Schedule date={route.date} today={today} />;
+      case 'assistant':
+        return (
+          <>
+            <Header title="AI 助手" />
+            <section className="agenda">
+              <Empty icon={<Sparkles />} title="助手暂未接入">
+                移动端将在后续开放对话功能。
+              </Empty>
+            </section>
+          </>
+        );
+      case 'me':
+        return <MyPage />;
+      case 'settings':
+        return (
+          <Settings
+            standalone={standalone}
+            appearance={appearance}
+            onAppearanceChange={setAppearance}
+          />
+        );
+      case 'install':
+        return <Install standalone={standalone} />;
+    }
+  }
 
   return (
     <div className="app-frame">
@@ -385,21 +443,38 @@ export function App() {
           </div>
         </header>
       )}
-      <main
-        ref={mainRef}
-        key={screen}
-        className="screen"
-        id="main"
-        data-transition={routeTransition.kind}
-        data-scrolled={scrolled || undefined}
-        onScroll={(event) => {
-          const next = event.currentTarget.scrollTop > 14;
-          if (next !== scrolled) setScrolled(next);
-        }}
-      >
-        {screens[screen]}
+      <main className="screen-stack" id="main" data-transition={previous ? kind : undefined}>
+        {(previous ? [previous, current] : [current]).map((page) => {
+          const active = page === current;
+          return (
+            <div
+              key={page.screen}
+              ref={active ? currentScreenRef : previousScreenRef}
+              className="screen"
+              data-current={active || undefined}
+              data-foreground={page.screen === routeTransition.foreground || undefined}
+              data-scrolled={(active ? scrolled : routeTransition.previousScrolled) || undefined}
+              aria-hidden={active ? undefined : true}
+              inert={!active}
+              onScroll={
+                active
+                  ? (event) => {
+                      const next = event.currentTarget.scrollTop > 14;
+                      if (next !== scrolled) setScrolled(next);
+                    }
+                  : undefined
+              }
+            >
+              {renderScreen(page, active)}
+            </div>
+          );
+        })}
       </main>
-      <nav className="tab-bar" aria-label="主要导航">
+      <nav
+        className="tab-bar"
+        aria-label="主要导航"
+        data-animate-tab={routeTransition.animateTab || undefined}
+      >
         <div
           className="tab-inner"
           style={
@@ -414,6 +489,7 @@ export function App() {
                 key={id}
                 href={tabLinks[id]}
                 className="tab-link"
+                data-tab={id}
                 aria-current={active ? 'page' : undefined}
               >
                 <span className="tab-icon" aria-hidden="true">
