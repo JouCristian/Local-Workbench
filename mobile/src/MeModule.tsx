@@ -1,0 +1,924 @@
+import { useState, type ReactNode } from 'react';
+import {
+  Activity,
+  AppWindow,
+  AtSign,
+  Box,
+  Camera,
+  Check,
+  ChevronRight,
+  CircleDashed,
+  Cloud,
+  CreditCard,
+  Database,
+  EyeOff,
+  FileCode2,
+  FileInput,
+  FileOutput,
+  Github,
+  HardDrive,
+  Info,
+  Layers,
+  LayoutGrid,
+  Link2,
+  Lock,
+  Monitor,
+  Pipette,
+  Share,
+  Smartphone,
+  Sparkles,
+  SquarePlus,
+  User,
+} from 'lucide-react';
+import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
+import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
+import { MobileSheet } from './MobileSheet';
+import { meLinks } from './navigation';
+import { openInstallPrompt, useInstallPrompt, useOfflineReady } from './platform';
+import {
+  accentOptions,
+  themeLabels,
+  transitionLabels,
+  type MobilePreferences,
+  type ResolvedTheme,
+  type ThemeMode,
+  type TransitionStyle,
+} from './preferences';
+import './me.css';
+
+const GITHUB_URL = 'https://github.com/JouCristian/Local-Workbench';
+
+export function BrandMark({
+  resolvedTheme,
+  size = 26,
+  className,
+}: {
+  resolvedTheme: ResolvedTheme;
+  size?: number;
+  className?: string;
+}) {
+  return (
+    <img
+      src={resolvedTheme === 'light' ? welcomeMarkLight : welcomeMarkDark}
+      alt=""
+      width={size}
+      height={size}
+      className={className ? `me-brand-mark ${className}` : 'me-brand-mark'}
+      decoding="async"
+    />
+  );
+}
+
+function DefaultAvatar({ size }: { size: 'sm' | 'md' | 'lg' }) {
+  return (
+    <span className={`me-avatar me-avatar-${size}`} aria-hidden="true">
+      <svg viewBox="0 0 64 64" fill="none">
+        <circle cx="32" cy="24" r="11" fill="currentColor" />
+        <path
+          d="M12.5 55.5C15.2 44.8 22.8 39 32 39C41.2 39 48.8 44.8 51.5 55.5"
+          fill="currentColor"
+        />
+      </svg>
+    </span>
+  );
+}
+
+function SettingsGroup({
+  title,
+  footer,
+  children,
+}: {
+  title?: string;
+  footer?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="me-section">
+      {title && <h2 className="me-section-title">{title}</h2>}
+      <div className="me-card">{children}</div>
+      {footer && <p className="me-section-footer">{footer}</p>}
+    </section>
+  );
+}
+
+type IconTone = 'neutral' | 'blue' | 'purple' | 'mint' | 'muted';
+
+interface SettingsRowProps {
+  icon: ReactNode;
+  iconTone?: IconTone;
+  label: string;
+  value?: ReactNode;
+  valueTone?: 'secondary' | 'accent' | 'muted';
+  href?: string;
+  external?: boolean;
+  onClick?: () => void;
+  disabled?: boolean;
+  chevron?: boolean;
+  trailing?: ReactNode;
+}
+
+function SettingsRow({
+  icon,
+  iconTone = 'neutral',
+  label,
+  value,
+  valueTone = 'secondary',
+  href,
+  external = false,
+  onClick,
+  disabled = false,
+  chevron = false,
+  trailing,
+}: SettingsRowProps) {
+  const inner = (
+    <>
+      <span className={`me-row-icon me-tone-${iconTone}`} aria-hidden="true">
+        {icon}
+      </span>
+      <span className="me-row-label">{label}</span>
+      <span className="me-row-trailing">
+        {value !== undefined && <span className={`me-row-value me-value-${valueTone}`}>{value}</span>}
+        {trailing}
+        {chevron && <ChevronRight className="me-row-chevron" aria-hidden="true" />}
+      </span>
+    </>
+  );
+
+  if (href && !disabled) {
+    return (
+      <a
+        href={href}
+        className="me-row me-row-interactive"
+        target={external ? '_blank' : undefined}
+        rel={external ? 'noopener noreferrer' : undefined}
+      >
+        {inner}
+      </a>
+    );
+  }
+  if (onClick && !disabled) {
+    return (
+      <button type="button" className="me-row me-row-interactive" onClick={onClick}>
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div className="me-row" data-disabled={disabled || undefined} aria-disabled={disabled || undefined}>
+      {inner}
+    </div>
+  );
+}
+
+function IosSwitch({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className="me-switch"
+      onClick={() => onChange(!checked)}
+    >
+      <span className="me-switch-thumb" aria-hidden="true" />
+    </button>
+  );
+}
+
+function detectDeviceType(): string {
+  const ua = navigator.userAgent;
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+    return 'iPad';
+  }
+  if (/Android/i.test(ua)) return 'Android';
+  return '桌面浏览器';
+}
+
+function readReleaseLabel(): string {
+  const release = document.querySelector<HTMLMetaElement>(
+    'meta[name="workbench-release"]',
+  )?.content;
+  return import.meta.env.PROD && release && release !== 'development' ? release.slice(0, 8) : '开发版';
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 1：我的（主页面）                                                        */
+/* -------------------------------------------------------------------------- */
+export function MeHomePage({
+  preferences,
+  resolvedTheme,
+  standalone,
+}: {
+  preferences: MobilePreferences;
+  resolvedTheme: ResolvedTheme;
+  standalone: boolean;
+}) {
+  return (
+    <div className="me-page me-home">
+      <header className="me-home-heading">
+        <BrandMark resolvedTheme={resolvedTheme} size={28} className="me-home-logo" />
+        <div className="me-home-title">
+          <h1>我的</h1>
+          <span aria-hidden="true">· Workbench</span>
+        </div>
+      </header>
+
+      <a href={meLinks['me-profile']} className="me-profile-card">
+        <DefaultAvatar size="md" />
+        <div className="me-profile-meta">
+          <div className="me-profile-name-row">
+            <strong>JouJou</strong>
+            <span className="me-pill">本机体验</span>
+          </div>
+          <p>演示空间 · 暂未同步</p>
+        </div>
+        <ChevronRight className="me-row-chevron" aria-hidden="true" />
+      </a>
+
+      <SettingsGroup title="偏好">
+        <SettingsRow
+          icon={<Pipette />}
+          iconTone="blue"
+          label="外观与动效"
+          value={themeLabels[preferences.themeMode]}
+          href={meLinks['me-appearance']}
+          chevron
+        />
+        <SettingsRow
+          icon={<Sparkles />}
+          iconTone="purple"
+          label="AI 模型与 API"
+          value="未连接"
+          href={meLinks['me-ai']}
+          chevron
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="数据">
+        <SettingsRow
+          icon={<Database />}
+          iconTone="mint"
+          label="数据与同步"
+          value="未启用"
+          href={meLinks['me-data']}
+          chevron
+        />
+        <SettingsRow
+          icon={<Smartphone />}
+          iconTone="blue"
+          label="安装与设备"
+          value={standalone ? '已安装' : '未安装'}
+          href={meLinks['me-device']}
+          chevron
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="更多">
+        <SettingsRow
+          icon={<Info />}
+          iconTone="neutral"
+          label="关于 Local Workbench"
+          href={meLinks['me-about']}
+          chevron
+        />
+      </SettingsGroup>
+
+      <p className="me-bottom-caption">Local Workbench · 开源项目</p>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 2：个人资料                                                              */
+/* -------------------------------------------------------------------------- */
+export function ProfilePage() {
+  const [noticeSheet, setNoticeSheet] = useState<'avatar' | 'name' | null>(null);
+
+  return (
+    <div className="me-page me-subpage">
+      <div className="me-profile-hero">
+        <div className="me-profile-avatar-wrap">
+          <DefaultAvatar size="lg" />
+          <button
+            type="button"
+            className="me-avatar-camera"
+            aria-label="头像说明"
+            onClick={() => setNoticeSheet('avatar')}
+          >
+            <Camera aria-hidden="true" />
+          </button>
+        </div>
+        <h2>JouJou</h2>
+        <p>本机体验 · 演示空间</p>
+      </div>
+
+      <SettingsGroup title="基本信息">
+        <SettingsRow
+          icon={<User />}
+          label="头像"
+          trailing={<DefaultAvatar size="sm" />}
+          onClick={() => setNoticeSheet('avatar')}
+          chevron
+        />
+        <SettingsRow
+          icon={<CreditCard />}
+          label="显示名称"
+          value="JouJou"
+          onClick={() => setNoticeSheet('name')}
+          chevron
+        />
+        <SettingsRow icon={<AtSign />} label="账户名称" value="暂未关联" valueTone="muted" />
+      </SettingsGroup>
+
+      <SettingsGroup title="当前状态">
+        <SettingsRow icon={<Layers />} label="账户类型" value="本机体验" />
+        <SettingsRow icon={<Cloud />} label="云端同步" value="未启用" valueTone="muted" />
+      </SettingsGroup>
+
+      <p className="me-page-footnote">
+        当前使用演示身份，资料仅用于预览。
+        <br />
+        尚未连接 Windows 桌面端数据。
+      </p>
+
+      {noticeSheet && (
+        <MobileSheet
+          title={noticeSheet === 'avatar' ? '头像设置' : '显示名称'}
+          subtitle="暂未开放"
+          swipeToClose
+          onDismiss={() => setNoticeSheet(null)}
+        >
+          <p className="me-sheet-text">
+            {noticeSheet === 'avatar'
+              ? '当前移动端处于本机体验演示模式，暂未开放上传或更换头像。后续接入个人工作空间后将支持自定义头像。'
+              : '当前使用默认测试名称「JouJou」用于界面预览，暂不支持修改显示名称。'}
+          </p>
+        </MobileSheet>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 3：外观与动效                                                            */
+/* -------------------------------------------------------------------------- */
+function PhoneMockup({ variant }: { variant: 'light' | 'dark' }) {
+  return (
+    <div className={`me-phone me-phone-${variant}`} aria-hidden="true">
+      <div className="me-phone-status">
+        <span>09:41</span>
+        <i />
+      </div>
+      <div className="me-phone-title">本地工作台</div>
+      <div className="me-phone-list">
+        <span />
+        <span />
+        <span />
+        <span />
+      </div>
+      <div className="me-phone-tabbar">
+        <i className="active" />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
+
+export function AppearancePage({
+  preferences,
+  resolvedTheme,
+  onChange,
+}: {
+  preferences: MobilePreferences;
+  resolvedTheme: ResolvedTheme;
+  onChange: (patch: Partial<MobilePreferences>) => void;
+}) {
+  const [transitionSheet, setTransitionSheet] = useState(false);
+
+  const themeOptions: ReadonlyArray<{ mode: ThemeMode; label: string }> = [
+    { mode: 'system', label: '跟随系统' },
+    { mode: 'light', label: '浅色' },
+    { mode: 'dark', label: 'OLED 纯黑' },
+  ];
+
+  const themeCaption =
+    preferences.themeMode === 'system'
+      ? `当前跟随系统外观（${resolvedTheme === 'light' ? '浅色' : 'OLED 纯黑'}）`
+      : `当前使用 ${themeLabels[preferences.themeMode]}主题`;
+
+  return (
+    <div className="me-page me-subpage">
+      <section className="me-section">
+        <h2 className="me-section-title">主题</h2>
+        <div className="me-theme-grid" role="radiogroup" aria-label="主题">
+          {themeOptions.map(({ mode, label }) => {
+            const selected = preferences.themeMode === mode;
+            return (
+              <button
+                type="button"
+                key={mode}
+                role="radio"
+                aria-checked={selected}
+                className="me-theme-card"
+                data-selected={selected || undefined}
+                onClick={() => onChange({ themeMode: mode })}
+              >
+                {selected && (
+                  <span className="me-theme-check" aria-hidden="true">
+                    <Check />
+                  </span>
+                )}
+                <div className="me-phone-stage">
+                  {mode === 'system' ? (
+                    <div className="me-phone-split">
+                      <PhoneMockup variant="light" />
+                      <div className="me-phone-split-dark">
+                        <PhoneMockup variant="dark" />
+                      </div>
+                    </div>
+                  ) : (
+                    <PhoneMockup variant={mode === 'light' ? 'light' : 'dark'} />
+                  )}
+                </div>
+                <span className="me-theme-label">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="me-section-footer">{themeCaption}</p>
+      </section>
+
+      <section className="me-section">
+        <h2 className="me-section-title">强调色</h2>
+        <div className="me-card me-accent-card">
+          <span className="me-accent-title">界面强调色</span>
+          <span className="me-accent-divider" aria-hidden="true" />
+          <div className="me-accent-swatches" role="radiogroup" aria-label="界面强调色">
+            {accentOptions.map((option) => {
+              const selected = preferences.accent === option.id;
+              return (
+                <button
+                  type="button"
+                  key={option.id}
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={option.label}
+                  className="me-swatch"
+                  data-selected={selected || undefined}
+                  style={{ '--swatch-color': option.swatch } as React.CSSProperties}
+                  onClick={() => onChange({ accent: option.id })}
+                />
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      <SettingsGroup title="动效" footer="减少动态效果将降低页面切换与交互动画强度。">
+        <SettingsRow
+          icon={<Layers />}
+          label="页面过渡"
+          value={transitionLabels[preferences.pageTransition]}
+          onClick={() => setTransitionSheet(true)}
+          chevron
+        />
+        <SettingsRow
+          icon={<Activity />}
+          label="弹性反馈"
+          trailing={
+            <IosSwitch
+              checked={preferences.springFeedback}
+              label="弹性反馈"
+              onChange={(springFeedback) => onChange({ springFeedback })}
+            />
+          }
+        />
+        <SettingsRow
+          icon={<CircleDashed />}
+          label="减少动态效果"
+          trailing={
+            <IosSwitch
+              checked={preferences.reducedMotion}
+              label="减少动态效果"
+              onChange={(reducedMotion) => onChange({ reducedMotion })}
+            />
+          }
+        />
+      </SettingsGroup>
+
+      {transitionSheet && (
+        <MobileSheet
+          title="页面过渡"
+          subtitle="外观与动效"
+          swipeToClose
+          onDismiss={() => setTransitionSheet(false)}
+        >
+          {(close) => (
+            <div className="me-sheet-options" role="radiogroup" aria-label="页面过渡方式">
+              {(
+                [
+                  ['smooth', '柔和', '贴近 iOS 原生推入与返回节奏'],
+                  ['snappy', '轻快', '缩短页面转场时间，更利落'],
+                  ['off', '无过渡', '立即切换页面，不播放推入动画'],
+                ] as Array<[TransitionStyle, string, string]>
+              ).map(([value, title, desc]) => {
+                const selected = preferences.pageTransition === value;
+                return (
+                  <button
+                    type="button"
+                    key={value}
+                    role="radio"
+                    aria-checked={selected}
+                    className="me-sheet-option"
+                    onClick={() => close(() => onChange({ pageTransition: value }))}
+                  >
+                    <span>
+                      <strong>{title}</strong>
+                      <small>{desc}</small>
+                    </span>
+                    {selected && <Check aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </MobileSheet>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 4：AI 模型与 API                                                         */
+/* -------------------------------------------------------------------------- */
+export function AiSettingsPage() {
+  const [infoSheet, setInfoSheet] = useState<'provider' | 'model' | 'endpoint' | null>(null);
+  const [actionNotice, setActionNotice] = useState('');
+
+  const sheetCopy = {
+    provider: {
+      title: '服务提供商',
+      body: '桌面端当前支持 DeepSeek 服务。移动端模型接入将在后续版本中开发，暂不发起外部模型请求。',
+    },
+    model: {
+      title: '模型名称',
+      body: '默认预设为 deepseek-chat（预览占位）。移动端开放 API 接入后可自由选择对话模型。',
+    },
+    endpoint: {
+      title: 'API 地址',
+      body: '默认使用服务商官方接口地址。移动端暂未开放自定义端点与在线连接。',
+    },
+  } as const;
+
+  return (
+    <div className="me-page me-subpage">
+      <div className="me-status-banner">
+        <span className="me-banner-icon me-tone-blue" aria-hidden="true">
+          <Sparkles />
+        </span>
+        <div className="me-banner-copy">
+          <strong>尚未连接 AI 服务</strong>
+          <p>添加自己的 API Key，启用工作台助手</p>
+        </div>
+        <span className="me-banner-tag">未开放</span>
+      </div>
+
+      <SettingsGroup title="模型配置">
+        <SettingsRow
+          icon={<Layers />}
+          label="服务提供商"
+          value="DeepSeek"
+          onClick={() => setInfoSheet('provider')}
+          chevron
+        />
+        <SettingsRow
+          icon={<Box />}
+          label="模型名称"
+          value="deepseek-chat"
+          onClick={() => setInfoSheet('model')}
+          chevron
+        />
+        <SettingsRow
+          icon={<Link2 />}
+          label="API 地址"
+          value="默认地址"
+          onClick={() => setInfoSheet('endpoint')}
+          chevron
+        />
+      </SettingsGroup>
+
+      <section className="me-section">
+        <h2 className="me-section-title">访问密钥</h2>
+        <div className="me-card me-key-card">
+          <div className="me-key-field" aria-disabled="true">
+            <Lock className="me-key-icon" aria-hidden="true" />
+            <input
+              type="password"
+              value=""
+              disabled
+              readOnly
+              aria-label="API Key（暂未开放）"
+              placeholder="移动端暂未开放 API Key 配置"
+            />
+            <span className="me-key-eye" aria-hidden="true">
+              <EyeOff />
+            </span>
+          </div>
+        </div>
+        <p className="me-section-footer">请妥善保管密钥，避免在共享设备上保存。</p>
+      </section>
+
+      <div className="me-action-pair">
+        <button
+          type="button"
+          className="me-btn me-btn-secondary"
+          onClick={() =>
+            setActionNotice('移动端暂未开放真实 AI 服务连接，当前请在「AI 助手」体验本机演示。')
+          }
+        >
+          测试连接
+        </button>
+        <button
+          type="button"
+          className="me-btn me-btn-primary"
+          onClick={() =>
+            setActionNotice('移动端暂未开放保存 API Key，后续接入安全存储后将开启此功能。')
+          }
+        >
+          保存配置
+        </button>
+      </div>
+      <p className="me-section-footer">模型调用费用由所选服务商收取。</p>
+
+      {actionNotice && (
+        <p className="me-inline-notice" role="status">
+          {actionNotice}
+        </p>
+      )}
+
+      {infoSheet && (
+        <MobileSheet
+          title={sheetCopy[infoSheet].title}
+          subtitle="暂未开放"
+          swipeToClose
+          onDismiss={() => setInfoSheet(null)}
+        >
+          <p className="me-sheet-text">{sheetCopy[infoSheet].body}</p>
+        </MobileSheet>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 5：数据与同步                                                            */
+/* -------------------------------------------------------------------------- */
+export function DataSyncPage() {
+  return (
+    <div className="me-page me-subpage">
+      <div className="me-status-banner">
+        <span className="me-banner-icon me-tone-blue" aria-hidden="true">
+          <Database />
+        </span>
+        <div className="me-banner-copy">
+          <strong>演示数据空间</strong>
+          <p>移动端目前使用独立测试数据</p>
+        </div>
+        <span className="me-pill">未同步</span>
+      </div>
+
+      <SettingsGroup title="数据状态">
+        <SettingsRow icon={<Database />} label="数据来源" value="演示数据" />
+        <SettingsRow icon={<Monitor />} label="Windows 工作台" value="未连接" valueTone="muted" />
+        <SettingsRow icon={<Cloud />} label="云端同步" value="未启用" valueTone="muted" />
+      </SettingsGroup>
+
+      <SettingsGroup title="备份与迁移">
+        <SettingsRow
+          icon={<FileOutput />}
+          iconTone="muted"
+          label="导出 JSON"
+          value="暂不可用"
+          valueTone="muted"
+          disabled
+        />
+        <SettingsRow
+          icon={<FileInput />}
+          iconTone="muted"
+          label="导入 JSON"
+          value="暂不可用"
+          valueTone="muted"
+          disabled
+        />
+      </SettingsGroup>
+
+      <div className="me-info-card">
+        <div className="me-sync-diagram" aria-hidden="true">
+          <Smartphone />
+          <span className="me-sync-dashes" />
+          <Monitor />
+        </div>
+        <div className="me-info-copy">
+          <strong>跨设备同步</strong>
+          <p>
+            未来可由你主动启用同步。
+            <br />
+            当前不会上传或覆盖桌面数据。
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 6：安装与设备                                                            */
+/* -------------------------------------------------------------------------- */
+export function DeviceInstallPage({
+  standalone,
+  resolvedTheme,
+}: {
+  standalone: boolean;
+  resolvedTheme: ResolvedTheme;
+}) {
+  const offline = useOfflineReady();
+  const installPrompt = useInstallPrompt();
+  const [installNotice, setInstallNotice] = useState('');
+  const deviceType = detectDeviceType();
+
+  return (
+    <div className="me-page me-subpage">
+      <div className="me-device-hero">
+        <div className="me-app-badge me-app-badge-md">
+          <BrandMark resolvedTheme={resolvedTheme} size={34} />
+        </div>
+        <div className="me-device-hero-copy">
+          <strong>Local Workbench</strong>
+          <div className="me-device-status-line">
+            <span
+              className={standalone ? 'me-verified-dot' : 'me-pending-dot'}
+              aria-hidden="true"
+            >
+              {standalone && <Check />}
+            </span>
+            <span>{standalone ? '已添加到主屏幕' : '在浏览器中运行'}</span>
+          </div>
+          <p>
+            {standalone ? '可像普通 App 一样从桌面打开' : '添加到主屏幕后可像普通 App 一样打开'}
+          </p>
+        </div>
+      </div>
+
+      <SettingsGroup title="当前设备">
+        <SettingsRow icon={<Smartphone />} label="设备类型" value={deviceType} />
+        <SettingsRow
+          icon={<AppWindow />}
+          label="运行方式"
+          value={standalone ? '独立 WebApp' : '浏览器'}
+        />
+        <SettingsRow
+          icon={<LayoutGrid />}
+          label="应用状态"
+          value={standalone ? '已安装' : '未安装'}
+        />
+        <SettingsRow
+          icon={<HardDrive />}
+          label="离线缓存"
+          value={offline ? '已就绪' : '尚未就绪'}
+        />
+      </SettingsGroup>
+
+      <SettingsGroup title="安装与使用">
+        {standalone ? (
+          <SettingsRow icon={<SquarePlus />} label="添加到主屏幕" value="已完成" />
+        ) : installPrompt ? (
+          <SettingsRow
+            icon={<SquarePlus />}
+            label="添加到主屏幕"
+            value="立即安装"
+            valueTone="accent"
+            chevron
+            onClick={() => {
+              setInstallNotice('');
+              void openInstallPrompt().catch(() => setInstallNotice('请通过浏览器菜单安装。'));
+            }}
+          />
+        ) : (
+          <SettingsRow
+            icon={<SquarePlus />}
+            label="添加到主屏幕"
+            value="未安装"
+            href="#/install?from=device"
+            chevron
+          />
+        )}
+        <SettingsRow
+          icon={<Share />}
+          label="查看安装指南"
+          href="#/install?from=device"
+          chevron
+        />
+      </SettingsGroup>
+
+      {installNotice && (
+        <p className="me-inline-notice" role="status">
+          {installNotice}
+        </p>
+      )}
+
+      <div className="me-info-card">
+        <div className="me-safari-glyph" aria-hidden="true">
+          <Smartphone />
+        </div>
+        <div className="me-info-copy">
+          <strong>在 Safari 中使用</strong>
+          <p>
+            未安装时，可通过分享菜单
+            <br />
+            将工作台添加到主屏幕。
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 图 7：关于 Local Workbench                                                  */
+/* -------------------------------------------------------------------------- */
+export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
+  const [licenseOpen, setLicenseOpen] = useState(false);
+  const versionLabel = readReleaseLabel();
+
+  return (
+    <div className="me-page me-subpage me-about-page">
+      <div className="me-about-hero">
+        <div className="me-app-badge me-app-badge-lg">
+          <BrandMark resolvedTheme={resolvedTheme} size={52} />
+        </div>
+        <h2>Local Workbench</h2>
+        <p>让计划更清晰，让时间更自由。</p>
+        <span className="me-about-pill">
+          移动端预览版 · <span>{versionLabel}</span>
+        </span>
+      </div>
+
+      <SettingsGroup title="项目信息">
+        <SettingsRow icon={<User />} label="开发者" value="JouCristian" />
+        <SettingsRow
+          icon={<Github />}
+          label="GitHub 项目"
+          value="查看"
+          valueTone="accent"
+          href={GITHUB_URL}
+          external
+          chevron
+        />
+        <SettingsRow
+          icon={<FileCode2 />}
+          label="开源许可"
+          value="查看"
+          valueTone="accent"
+          onClick={() => setLicenseOpen(true)}
+          chevron
+        />
+      </SettingsGroup>
+
+      <div className="me-about-philosophy">
+        <strong>Local-first · Open Source</strong>
+        <p>为每一天的专注而设计</p>
+      </div>
+
+      <p className="me-about-credit">Made with care by JouCristian</p>
+
+      {licenseOpen && (
+        <MobileSheet
+          title="开源许可"
+          subtitle="MIT License"
+          swipeToClose
+          onDismiss={() => setLicenseOpen(false)}
+        >
+          <div className="me-license-copy">
+            <p>
+              <strong>Local Workbench</strong> 原创源码采用 MIT License 开源协议发布。
+            </p>
+            <p>Copyright (c) 2026 Local Workbench contributors</p>
+            <p>
+              允许在保留版权与许可声明的前提下自由使用、复制、修改、合并、发布与分发；软件按“原样”提供，不附带任何明示或暗示担保。
+            </p>
+          </div>
+        </MobileSheet>
+      )}
+    </div>
+  );
+}

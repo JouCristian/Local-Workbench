@@ -57,6 +57,17 @@ export function observeViewport() {
   });
   const composerFocused = () =>
     document.activeElement?.matches('.assistant-composer textarea') === true;
+  const ensureAssistant = (sample: ViewportSample) => {
+    const appFrame = document.querySelector<HTMLElement>('.app-frame[data-screen="assistant"]');
+    if (assistant && assistant.frame !== appFrame) {
+      assistant.keyboard.dispose();
+      assistant = undefined;
+    }
+    if (appFrame && !assistant) {
+      assistant = { frame: appFrame, keyboard: new AssistantKeyboard(appFrame, resting ?? sample) };
+    }
+    return appFrame;
+  };
 
   const sync = () => {
     frame = 0;
@@ -68,22 +79,23 @@ export function observeViewport() {
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
     );
     const sample = readViewport();
-    const appFrame = document.querySelector<HTMLElement>('.app-frame[data-screen="assistant"]');
-    if (assistant && assistant.frame !== appFrame) {
-      assistant.keyboard.resetLayout();
-      assistant = undefined;
-    }
+    const appFrame = ensureAssistant(sample);
 
     const editing = isEditableElement(document.activeElement);
     const assistantFocused = Boolean(appFrame && composerFocused());
-    if (appFrame && !assistant) {
-      assistant = { frame: appFrame, keyboard: new AssistantKeyboard(appFrame, resting ?? sample) };
-    }
+    const commitNow = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      sync();
+    };
     const keyboardState = assistant?.keyboard.update(
       sample,
       assistantFocused,
       standalone,
       refreshViewport,
+      commitNow,
     );
     if (import.meta.env.DEV)
       showKeyboardDebug(appFrame, sample, keyboardState, assistantFocused, standalone);
@@ -123,8 +135,13 @@ export function observeViewport() {
   };
   const onViewportChange = () => {
     // Counter native focus pan as soon as WebKit reports it. Height still updates once per frame.
-    if (assistant?.frame.dataset.screen === 'assistant')
-      assistant.keyboard.syncPan(readViewport(), composerFocused(), isStandalone());
+    const sample = readViewport();
+    if (ensureAssistant(sample))
+      assistant?.keyboard.syncPan(sample, composerFocused(), isStandalone());
+    queue();
+  };
+  const onFocusIn = () => {
+    ensureAssistant(readViewport());
     queue();
   };
   queueViewportUpdate = queue;
@@ -139,7 +156,7 @@ export function observeViewport() {
   window.addEventListener('resize', queue);
   window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);
-  document.addEventListener('focusin', queue);
+  document.addEventListener('focusin', onFocusIn);
   document.addEventListener('focusout', queue);
 }
 

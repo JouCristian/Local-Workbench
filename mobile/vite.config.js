@@ -27,6 +27,8 @@ export default defineConfig({
       allow: [
         fromConfig('./'),
         fromConfig('../src/domain/dates.ts'),
+        fromConfig('../src/assets/welcome-mark.svg'),
+        fromConfig('../src/assets/welcome-mark-dark.svg'),
         fromConfig('../src-tauri/icons/source.svg'),
       ],
     },

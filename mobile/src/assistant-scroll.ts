@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 const followDistance = 64;
+export const assistantScrollSyncEvent = 'workbench:assistant-scroll-sync';
 
 interface ReadingAnchor {
   message: Element;
@@ -42,6 +43,7 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
     let contentHeight = 0;
 
     const onScroll = () => {
+      if (area.closest('[data-assistant-keyboard-motion]')) return;
       const top = area.scrollTop;
       if (
         Math.abs(top - lastTop) < 1 ||
@@ -82,8 +84,10 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
     observer.observe(area);
     observer.observe(pane);
     area.addEventListener('scroll', onScroll, { passive: true });
+    area.addEventListener(assistantScrollSyncEvent, restore);
     return () => {
       area.removeEventListener('scroll', onScroll);
+      area.removeEventListener(assistantScrollSyncEvent, restore);
       observer.disconnect();
     };
   }, [active, threadId]);

@@ -200,6 +200,8 @@ export function AssistantPage({
   const [animateThread, setAnimateThread] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const composer = useRef<HTMLTextAreaElement>(null);
+  const composerTap = useRef<{ x: number; y: number } | null>(null);
+  const readingTap = useRef<{ x: number; y: number; at: number } | null>(null);
   const composing = useRef(false);
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
@@ -313,7 +315,46 @@ export function AssistantPage({
   return (
     <div className="assistant-page">
       {active && header && createPortal(toolbar, header)}
-      <div className="assistant-reading" ref={readingArea}>
+      <div
+        className="assistant-reading"
+        ref={readingArea}
+        onTouchStart={(event) => {
+          if (
+            event.touches.length !== 1 ||
+            document.activeElement !== composer.current ||
+            !(event.target instanceof Element) ||
+            event.target.closest('button, a, input, textarea, [role="button"]')
+          ) {
+            readingTap.current = null;
+            return;
+          }
+          const touch = event.touches[0];
+          readingTap.current = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+        }}
+        onTouchEnd={(event) => {
+          const start = readingTap.current;
+          readingTap.current = null;
+          if (
+            !start ||
+            event.touches.length ||
+            document.activeElement !== composer.current ||
+            !event.changedTouches.length
+          )
+            return;
+          const touch = event.changedTouches[0];
+          const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+          if (
+            moved <= 8 &&
+            event.timeStamp - start.at <= 300 &&
+            !window.getSelection()?.toString()
+          ) {
+            composer.current?.blur();
+          }
+        }}
+        onTouchCancel={() => {
+          readingTap.current = null;
+        }}
+      >
         <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
           {session ? (
             <div className="assistant-chat" aria-label="对话消息">
@@ -369,7 +410,55 @@ export function AssistantPage({
             </button>
           </p>
         )}
-        <form className="assistant-composer" onSubmit={onSubmit}>
+        <form
+          className="assistant-composer"
+          onSubmit={onSubmit}
+          onClick={(event) => {
+            if (
+              !(event.target instanceof Element) ||
+              event.target.closest('button, textarea') ||
+              !composer.current ||
+              document.activeElement === composer.current
+            )
+              return;
+            if ('standalone' in navigator) focusAssistantComposer(composer.current);
+            else composer.current.focus();
+          }}
+          onTouchStart={(event) => {
+            if (
+              event.touches.length !== 1 ||
+              !(event.target instanceof Element) ||
+              event.target.closest('button') ||
+              document.activeElement === composer.current
+            ) {
+              composerTap.current = null;
+              return;
+            }
+            const touch = event.touches[0];
+            composerTap.current = { x: touch.clientX, y: touch.clientY };
+          }}
+          onTouchEnd={(event) => {
+            const start = composerTap.current;
+            composerTap.current = null;
+            const field = composer.current;
+            if (
+              !start ||
+              !field ||
+              !('standalone' in navigator) ||
+              field === document.activeElement ||
+              event.touches.length ||
+              !event.changedTouches.length
+            )
+              return;
+            const touch = event.changedTouches[0];
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) return;
+            event.preventDefault();
+            focusAssistantComposer(field);
+          }}
+          onTouchCancel={() => {
+            composerTap.current = null;
+          }}
+        >
           {!session && (
             <div className="assistant-composer-tools">
               <button
@@ -404,17 +493,6 @@ export function AssistantPage({
               }}
               onCompositionEnd={() => {
                 composing.current = false;
-              }}
-              onTouchEnd={(event) => {
-                const field = event.currentTarget;
-                if (
-                  !('standalone' in navigator) ||
-                  field === document.activeElement ||
-                  event.touches.length
-                )
-                  return;
-                event.preventDefault();
-                focusAssistantComposer(field);
               }}
               onKeyDown={(event) => {
                 if (

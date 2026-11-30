@@ -14,10 +14,20 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <script>
       try {
-        if (localStorage.getItem('workbench:mobile-theme') === 'light') {
+        var raw = localStorage.getItem('workbench:mobile-preferences:v1');
+        var prefs = raw ? JSON.parse(raw) : null;
+        var mode =
+          (prefs && prefs.themeMode) || localStorage.getItem('workbench:mobile-theme') || 'dark';
+        var light =
+          mode === 'light' ||
+          (mode === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
+        if (light) {
           document.documentElement.dataset.theme = 'light';
           document.querySelector('meta[name="color-scheme"]').content = 'light';
           document.querySelector('meta[name="theme-color"]').content = '#f2f2f7';
+        }
+        if (prefs && prefs.reducedMotion) {
+          document.documentElement.setAttribute('data-reduced-motion', '');
         }
       } catch {
         // Private storage may be unavailable during startup.

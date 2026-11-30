@@ -361,8 +361,12 @@ try {
   );
   await tab('我的').tap();
   await heading('我的').waitFor();
-  await page.getByRole('link', { name: '设置', exact: true }).tap();
-  await heading('设置').waitFor();
+  assert(await page.getByText('JouJou', { exact: true }).isVisible());
+  assert(await page.getByText('Local Workbench · 开源项目', { exact: true }).isVisible());
+
+  // 1) 个人资料子页：Push 转场、无底部 Tab Bar、诚实提示弹层、Pop 返回
+  await page.getByRole('link', { name: /JouJou.*本机体验/ }).tap();
+  await heading('个人资料').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'push');
   assert.equal(
     await currentScreen.evaluate(
@@ -370,25 +374,12 @@ try {
     ),
     'translateX(100%)',
   );
-  assert(await page.getByText('已就绪', { exact: true }).isVisible());
-  const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
-  assert.match(release, /^[0-9a-f]{16}$/);
-  assert(await page.getByText(release.slice(0, 8), { exact: true }).isVisible());
-  const appearance = page.getByRole('group', { name: '外观' });
-  const setLight = appearance.getByRole('button', { name: '浅色' });
-  const setDark = appearance.getByRole('button', { name: '深色' });
-  assert.equal(await setDark.getAttribute('aria-pressed'), 'true');
-  await setLight.tap();
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f2f2f7');
-  await setDark.tap();
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#000000');
-  await setLight.tap();
-  await page.reload();
-  await heading('设置').waitFor();
-  assert.equal(await setLight.getAttribute('aria-pressed'), 'true');
-  await page.goBack();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  await page.getByRole('button', { name: /显示名称/ }).tap();
+  await sheet.getByRole('heading', { name: '显示名称' }).waitFor();
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
   await heading('我的').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'pop');
   assert.equal(
@@ -397,6 +388,79 @@ try {
       .evaluate((screen) => screen.getAnimations()[0].effect.getKeyframes().at(-1).transform),
     'translateX(100%)',
   );
+
+  // 2) 外观与动效子页：主题三态、强调色、动效开关与持久化
+  await page.getByRole('link', { name: /外观与动效/ }).tap();
+  await heading('外观与动效').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  const themeGroup = page.getByRole('radiogroup', { name: '主题' });
+  const setLight = themeGroup.getByRole('radio', { name: '浅色' });
+  const setDark = themeGroup.getByRole('radio', { name: 'OLED 纯黑' });
+  const setSystem = themeGroup.getByRole('radio', { name: '跟随系统' });
+  assert.equal(await setDark.getAttribute('aria-checked'), 'true');
+  await setLight.tap();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#f2f2f7');
+  await setSystem.tap();
+  assert.equal(await setSystem.getAttribute('aria-checked'), 'true');
+  await setDark.tap();
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#000000');
+  const accentGroup = page.getByRole('radiogroup', { name: '界面强调色' });
+  await accentGroup.getByRole('radio', { name: '薄荷绿' }).tap();
+  assert.equal(await page.locator('html').getAttribute('data-accent'), 'mint');
+  await accentGroup.getByRole('radio', { name: '系统蓝' }).tap();
+  await setLight.tap();
+  await page.reload();
+  await heading('外观与动效').waitFor();
+  assert.equal(await setLight.getAttribute('aria-checked'), 'true');
+  await page.goBack();
+  await heading('我的').waitFor();
+
+  // 3) AI 模型与 API 子页：明确未开放，点击诚实反馈不伪造成功
+  await page.getByRole('link', { name: /AI 模型与 API/ }).tap();
+  await heading('AI 模型与 API').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  await page.getByRole('button', { name: '测试连接', exact: true }).tap();
+  await page.getByText(/暂未开放真实 AI 服务连接/).waitFor();
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
+  await heading('我的').waitFor();
+
+  // 4) 数据与同步子页
+  await page.getByRole('link', { name: /数据与同步/ }).tap();
+  await heading('数据与同步').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert(await page.getByText('演示数据空间', { exact: true }).isVisible());
+  assert.equal(await page.getByText('暂不可用', { exact: true }).count(), 2);
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
+  await heading('我的').waitFor();
+
+  // 5) 安装与设备子页：离线缓存真实状态与安装指南二级跳转
+  await page.getByRole('link', { name: /安装与设备/ }).tap();
+  await heading('安装与设备').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert(await page.getByText('已就绪', { exact: true }).isVisible());
+  await page.getByRole('link', { name: /查看安装指南/ }).tap();
+  await heading('安装到主屏幕').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  await page.getByRole('link', { name: '安装与设备', exact: true }).tap();
+  await heading('安装与设备').waitFor();
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
+  await heading('我的').waitFor();
+
+  // 6) 关于子页：真实版本号与开源许可弹层
+  await page.getByRole('link', { name: /关于 Local Workbench/ }).tap();
+  await heading('关于').waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
+  assert.match(release, /^[0-9a-f]{16}$/);
+  assert(await page.getByText(release.slice(0, 8), { exact: true }).isVisible());
+  await page.getByRole('button', { name: /开源许可/ }).tap();
+  await sheet.getByRole('heading', { name: '开源许可' }).waitFor();
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
+  await heading('我的').waitFor();
 
   for (const [width, height] of [
     [320, 568],
@@ -460,19 +524,19 @@ try {
       get: () => innerHeight - 59,
     });
   });
-  await newPage.goto(`${origin}/#/me/settings`);
-  await newPage.getByRole('heading', { name: '设置', exact: true }).waitFor();
-  await checkStandaloneDock(newPage);
+  await newPage.goto(`${origin}/#/me/appearance`);
+  await newPage.getByRole('heading', { name: '外观与动效', exact: true }).waitFor();
+  assert.equal(await newPage.locator('.tab-bar').count(), 0);
   assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
   assert.equal(await newPage.locator('html').getAttribute('data-theme'), 'light');
   // Verify the web colors supplied to iOS. The native indicators require a real device.
-  const standaloneAppearance = newPage.getByRole('group', { name: '外观' });
+  const standaloneAppearance = newPage.getByRole('radiogroup', { name: '主题' });
   for (const [label, scheme, themeColor, headerColor] of [
     ['浅色', 'light', '#f2f2f7', 'rgb(242, 242, 247)'],
-    ['深色', 'dark', '#000000', 'rgb(0, 0, 0)'],
+    ['OLED 纯黑', 'dark', '#000000', 'rgb(0, 0, 0)'],
     ['浅色', 'light', '#f2f2f7', 'rgb(242, 242, 247)'],
   ]) {
-    await standaloneAppearance.getByRole('button', { name: label }).tap();
+    await standaloneAppearance.getByRole('radio', { name: label }).tap();
     assert.equal(
       await newPage.locator('meta[name="color-scheme"]').getAttribute('content'),
       scheme,
@@ -485,8 +549,10 @@ try {
       (color) => getComputedStyle(document.querySelector('.top-nav')).backgroundColor === color,
       headerColor,
     );
-    await checkStandaloneDock(newPage);
   }
+  await newPage.getByRole('link', { name: '我的', exact: true }).tap();
+  await newPage.getByRole('heading', { name: '我的', exact: true, level: 1 }).waitFor();
+  await checkStandaloneDock(newPage);
   const tabIcon = newPage.locator('.tab-icon svg').first();
   assert.equal(await tabIcon.evaluate((icon) => getComputedStyle(icon).width), '25px');
   await newPage.evaluate(() =>
@@ -542,7 +608,12 @@ try {
     visualViewport.dispatchEvent(new Event('resize'));
   });
   await checkStandaloneDock(newPage);
+  await newPage.getByRole('link', { name: /安装与设备/ }).tap();
+  await newPage.getByRole('heading', { name: '安装与设备', exact: true }).waitFor();
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
+  assert(await newPage.getByText('已添加到主屏幕', { exact: true }).isVisible());
+  await newPage.getByRole('link', { name: '我的', exact: true }).tap();
+  await newPage.getByRole('heading', { name: '我的', exact: true, level: 1 }).waitFor();
 
   // Sample the full entrance on a scrolled, short standalone screen.
   await newPage.emulateMedia({ reducedMotion: 'no-preference' });

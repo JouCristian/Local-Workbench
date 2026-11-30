@@ -1,13 +1,10 @@
-import { useCallback, useLayoutEffect, useState, type CSSProperties } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  ArrowDownToLine,
   CalendarDays,
   ChevronLeft,
-  ChevronRight,
   CircleUserRound,
   CloudOff,
   House,
-  Settings2,
   Share,
   Sparkles,
 } from 'lucide-react';
@@ -16,6 +13,8 @@ import logo from '../../src-tauri/icons/source.svg';
 import {
   activeTabForScreen,
   getScreenTransition,
+  isMeSubscreen,
+  meLinks,
   readLocation,
   scheduleLink,
   tabLinks,
@@ -28,15 +27,24 @@ import {
   refreshViewport,
   useHash,
   useInstallPrompt,
-  useOfflineReady,
   useOnline,
   useStandalone,
   useToday,
 } from './platform';
+import { useMobilePreferences } from './preferences';
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { AssistantPage } from './AssistantPage';
+import {
+  AboutPage,
+  AiSettingsPage,
+  AppearancePage,
+  DataSyncPage,
+  DeviceInstallPage,
+  MeHomePage,
+  ProfilePage,
+} from './MeModule';
 
 const navigation = [
   { id: 'today', label: '工作台', Icon: House },
@@ -47,20 +55,22 @@ const navigation = [
 
 const dateLabel = (date: string) =>
   `${formatDate(date)} · ${calendarDate(date).toLocaleDateString('zh-CN', { weekday: 'long' })}`;
+
 const screenTitle: Record<Screen, string> = {
   today: '工作台',
   schedule: '日程',
   month: '月历',
   assistant: 'AI 助手',
   me: '我的',
-  settings: '设置',
+  'me-profile': '个人资料',
+  'me-appearance': '外观与动效',
+  'me-ai': 'AI 模型与 API',
+  'me-data': '数据与同步',
+  'me-device': '安装与设备',
+  'me-about': '关于',
   install: '安装到主屏幕',
 };
-const appearances = [
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-] as const;
-type Appearance = (typeof appearances)[number]['value'];
+
 type Route = ReturnType<typeof readLocation>;
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
@@ -69,97 +79,6 @@ function Header({ title, subtitle }: { title: string; subtitle?: string }) {
       {subtitle && <p className="page-eyebrow">{subtitle}</p>}
       <h1>{title}</h1>
     </header>
-  );
-}
-
-function MyPage() {
-  return (
-    <>
-      <Header title="我的" />
-      <div className="grouped-card">
-        <div className="profile">
-          <CircleUserRound aria-hidden="true" />
-          <div>
-            <h2>本机使用</h2>
-            <p>移动工作台</p>
-          </div>
-        </div>
-      </div>
-      <div className="grouped-card">
-        <a href="#/me/settings" className="action-row">
-          <Settings2 aria-hidden="true" />
-          <span>设置</span>
-          <ChevronRight aria-hidden="true" />
-        </a>
-      </div>
-    </>
-  );
-}
-
-function Settings({
-  standalone,
-  appearance,
-  onAppearanceChange,
-}: {
-  standalone: boolean;
-  appearance: Appearance;
-  onAppearanceChange: (appearance: Appearance) => void;
-}) {
-  const offline = useOfflineReady();
-  const segmentIndex = appearances.findIndex((item) => item.value === appearance);
-  const release = document.querySelector<HTMLMetaElement>(
-    'meta[name="workbench-release"]',
-  )?.content;
-  return (
-    <>
-      <Header title="设置" />
-      <dl className="settings-list grouped-card">
-        <div>
-          <dt>外观</dt>
-          <dd>
-            <div
-              className="appearance-picker"
-              role="group"
-              aria-label="外观"
-              style={{ '--segment-index': Math.max(0, segmentIndex) } as CSSProperties}
-            >
-              <span className="appearance-thumb" aria-hidden="true" />
-              {appearances.map(({ value, label }) => (
-                <button
-                  type="button"
-                  key={value}
-                  aria-pressed={appearance === value}
-                  onClick={() => onAppearanceChange(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </dd>
-        </div>
-        <div>
-          <dt>离线缓存</dt>
-          <dd>{offline ? '已就绪' : '尚未就绪'}</dd>
-        </div>
-        <div>
-          <dt>启动方式</dt>
-          <dd>{standalone ? '独立 WebApp' : '浏览器'}</dd>
-        </div>
-        <div>
-          <dt>版本</dt>
-          <dd>{import.meta.env.PROD && release ? release.slice(0, 8) : '开发版'}</dd>
-        </div>
-      </dl>
-      {!standalone && (
-        <div className="grouped-card">
-          <a href="#/install?from=settings" className="action-row">
-            <ArrowDownToLine aria-hidden="true" />
-            <span>安装到主屏幕</span>
-            <ChevronRight aria-hidden="true" />
-          </a>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -204,14 +123,13 @@ function Install({ standalone }: { standalone: boolean }) {
 export function App() {
   const today = useToday();
   const route = readLocation(useHash(), today);
-  const { screen, installFromSettings } = route;
+  const { screen, installFrom } = route;
   const standalone = useStandalone();
   const online = useOnline();
+  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
-  const [appearance, setAppearance] = useState<Appearance>(() =>
-    document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
-  );
+  const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
   const [routeTransition, setRouteTransition] = useState<{
     current: Route;
     previous: Route | null;
@@ -234,7 +152,7 @@ export function App() {
   }, []);
   const { incoming: currentScreenRef, outgoing: previousScreenRef } =
     useScreenMotion<HTMLDivElement>(previous, kind, settleRoute);
-  const tab: Tab = activeTabForScreen(screen, installFromSettings);
+  const tab: Tab = activeTabForScreen(screen, installFrom);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);
     setRouteTransition({
@@ -250,22 +168,33 @@ export function App() {
             : screen,
       animateTab:
         routeTransition.animateTab ||
-        activeTabForScreen(current.screen, current.installFromSettings) !== tab,
+        activeTabForScreen(current.screen, current.installFrom) !== tab,
     });
-  } else if (current.date !== route.date || current.installFromSettings !== installFromSettings) {
+  } else if (current.date !== route.date || current.installFrom !== installFrom) {
     setRouteTransition({ ...routeTransition, current: route });
   }
+
+  const meSubpage = isMeSubscreen(screen);
+  const hideTabBar = meSubpage || (screen === 'install' && installFrom !== 'today');
 
   const backHref =
     screen === 'month'
       ? scheduleLink(route.date)
-      : screen === 'settings'
+      : meSubpage
         ? tabLinks.me
         : screen === 'install'
-          ? installFromSettings
-            ? '#/me/settings'
-            : tabLinks.today
+          ? installFrom === 'device'
+            ? meLinks['me-device']
+            : installFrom === 'settings'
+              ? meLinks['me-appearance']
+              : tabLinks.today
           : undefined;
+
+  const backLabel = meSubpage
+    ? '我的'
+    : screen === 'install' && installFrom === 'device'
+      ? '安装与设备'
+      : '返回';
 
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
@@ -273,48 +202,49 @@ export function App() {
     refreshViewport();
   }, [screen]);
 
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = appearance;
-    const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-    if (colorScheme) colorScheme.content = appearance;
-    const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (themeColor)
-      themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
-    try {
-      localStorage.setItem('workbench:mobile-theme', appearance);
-    } catch {
-      // The active theme still works when the browser does not allow persistence.
-    }
-  }, [appearance]);
-
-  function renderScreen(route: Route, active: boolean) {
-    switch (route.screen) {
+  function renderScreen(page: Route, active: boolean) {
+    switch (page.screen) {
       case 'today':
         return <Workbench key={today} today={today} active={active} />;
       case 'schedule':
-        return <SchedulePage date={route.date} today={today} active={active} />;
+        return <SchedulePage date={page.date} today={today} active={active} />;
       case 'month':
-        return <ScheduleMonth date={route.date} today={today} />;
+        return <ScheduleMonth date={page.date} today={today} />;
       case 'assistant':
         return <AssistantPage today={today} active={active} header={assistantHeader} />;
       case 'me':
-        return <MyPage />;
-      case 'settings':
         return (
-          <Settings
+          <MeHomePage
+            preferences={preferences}
+            resolvedTheme={resolvedTheme}
             standalone={standalone}
-            appearance={appearance}
-            onAppearanceChange={setAppearance}
           />
         );
+      case 'me-profile':
+        return <ProfilePage />;
+      case 'me-appearance':
+        return (
+          <AppearancePage
+            preferences={preferences}
+            resolvedTheme={resolvedTheme}
+            onChange={updatePreferences}
+          />
+        );
+      case 'me-ai':
+        return <AiSettingsPage />;
+      case 'me-data':
+        return <DataSyncPage />;
+      case 'me-device':
+        return <DeviceInstallPage standalone={standalone} resolvedTheme={resolvedTheme} />;
+      case 'me-about':
+        return <AboutPage resolvedTheme={resolvedTheme} />;
       case 'install':
         return <Install standalone={standalone} />;
     }
   }
 
   return (
-    <div className="app-frame" data-screen={screen}>
+    <div className="app-frame" data-screen={screen} data-hide-tab-bar={hideTabBar || undefined}>
       {screen === 'today' ? (
         <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
       ) : screen === 'schedule' ? (
@@ -322,23 +252,31 @@ export function App() {
       ) : screen === 'assistant' ? (
         <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
       ) : (
-        <header className="top-nav" data-scrolled={scrolled || undefined}>
+        <header
+          className="top-nav"
+          data-scrolled={scrolled || undefined}
+          data-subpage={meSubpage || undefined}
+        >
           <div className="top-nav-left">
             {backHref ? (
               <a href={backHref} className="nav-back">
                 <ChevronLeft aria-hidden="true" />
-                <span>返回</span>
+                <span>{backLabel}</span>
               </a>
-            ) : (
+            ) : screen === 'me' ? null : (
               <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
                 <img src={logo} alt="" width="20" height="20" />
                 <span>Workbench</span>
               </a>
             )}
           </div>
-          <span className="top-nav-title" aria-hidden="true">
-            {screenTitle[screen]}
-          </span>
+          {meSubpage ? (
+            <h1 className="top-nav-title">{screenTitle[screen]}</h1>
+          ) : (
+            <span className="top-nav-title" aria-hidden="true">
+              {screenTitle[screen]}
+            </span>
+          )}
           <div className="top-nav-right">
             {!online && (
               <span className="offline-pill" role="status">
@@ -349,7 +287,33 @@ export function App() {
           </div>
         </header>
       )}
-      <main className="screen-stack" id="main" data-transition={previous ? kind : undefined}>
+      <main
+        className="screen-stack"
+        id="main"
+        data-transition={previous ? kind : undefined}
+        onTouchStart={(event) => {
+          if (!backHref || event.touches.length !== 1) {
+            edgeSwipe.current = null;
+            return;
+          }
+          const touch = event.touches[0];
+          edgeSwipe.current = touch.clientX <= 28 ? { x: touch.clientX, y: touch.clientY } : null;
+        }}
+        onTouchEnd={(event) => {
+          const start = edgeSwipe.current;
+          edgeSwipe.current = null;
+          if (!start || !backHref || event.touches.length || !event.changedTouches.length) return;
+          const touch = event.changedTouches[0];
+          const dx = touch.clientX - start.x;
+          const dy = Math.abs(touch.clientY - start.y);
+          if (dx >= 64 && dx > dy * 1.5) {
+            location.hash = backHref;
+          }
+        }}
+        onTouchCancel={() => {
+          edgeSwipe.current = null;
+        }}
+      >
         {(previous ? [previous, current] : [current]).map((page) => {
           const active = page === current;
           return (
@@ -376,37 +340,39 @@ export function App() {
           );
         })}
       </main>
-      <nav
-        className="tab-bar"
-        aria-label="主要导航"
-        data-animate-tab={routeTransition.animateTab || undefined}
-      >
-        <div
-          className="tab-inner"
-          style={
-            { '--selected-tab': navigation.findIndex(({ id }) => id === tab) } as CSSProperties
-          }
+      {!hideTabBar && (
+        <nav
+          className="tab-bar"
+          aria-label="主要导航"
+          data-animate-tab={routeTransition.animateTab || undefined}
         >
-          <span className="tab-indicator" aria-hidden="true" />
-          {navigation.map(({ id, label, Icon }) => {
-            const active = tab === id;
-            return (
-              <a
-                key={id}
-                href={tabLinks[id]}
-                className="tab-link"
-                data-tab={id}
-                aria-current={active ? 'page' : undefined}
-              >
-                <span className="tab-icon" aria-hidden="true">
-                  <Icon strokeWidth={active ? 2.15 : 1.7} />
-                </span>
-                <span className="tab-label">{label}</span>
-              </a>
-            );
-          })}
-        </div>
-      </nav>
+          <div
+            className="tab-inner"
+            style={
+              { '--selected-tab': navigation.findIndex(({ id }) => id === tab) } as CSSProperties
+            }
+          >
+            <span className="tab-indicator" aria-hidden="true" />
+            {navigation.map(({ id, label, Icon }) => {
+              const active = tab === id;
+              return (
+                <a
+                  key={id}
+                  href={tabLinks[id]}
+                  className="tab-link"
+                  data-tab={id}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <span className="tab-icon" aria-hidden="true">
+                    <Icon strokeWidth={active ? 2.15 : 1.7} />
+                  </span>
+                  <span className="tab-label">{label}</span>
+                </a>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </div>
   );
 }

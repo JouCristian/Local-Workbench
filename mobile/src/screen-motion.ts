@@ -11,6 +11,17 @@ function renderedFrame(screen: HTMLElement) {
   return { opacity, transform };
 }
 
+function screenTiming(kind: ScreenTransition): KeyframeAnimationOptions {
+  const mode = document.documentElement.dataset.pageTransition;
+  const scale = mode === 'snappy' ? 0.65 : 1;
+  const base = kind === 'push' ? 380 : kind === 'pop' ? 340 : 300;
+  return {
+    duration: Math.round(base * scale),
+    easing: 'cubic-bezier(0.32, 0.14, 0.28, 1)',
+    fill: 'both',
+  };
+}
+
 function animateScreens(
   incoming: HTMLElement,
   outgoing: HTMLElement,
@@ -24,11 +35,7 @@ function animateScreens(
   const to = kind === 'push' ? covered : kind === 'pop' ? right : { ...outgoingStart, opacity: 0 };
   running.forEach((animation) => animation.cancel());
 
-  const timing: KeyframeAnimationOptions = {
-    duration: kind === 'push' ? 380 : kind === 'pop' ? 340 : 300,
-    easing: 'cubic-bezier(0.32, 0.14, 0.28, 1)',
-    fill: 'both',
-  };
+  const timing = screenTiming(kind);
   return [
     incoming.animate([incomingStart, resting], { ...timing, id: 'screen-enter' }),
     outgoing.animate([outgoingStart, to], { ...timing, id: 'screen-leave' }),
@@ -48,7 +55,10 @@ export function useScreenMotion<T extends HTMLElement>(
     const next = incoming.current;
     const last = outgoing.current;
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
-    if (!previous || !next || !last || preference.matches) {
+    const rootReduced =
+      document.documentElement.hasAttribute('data-reduced-motion') ||
+      document.documentElement.dataset.pageTransition === 'off';
+    if (!previous || !next || !last || preference.matches || rootReduced) {
       running.current.forEach((animation) => animation.cancel());
       running.current = [];
       if (previous) onSettled();

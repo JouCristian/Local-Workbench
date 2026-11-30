@@ -398,6 +398,113 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       'chat and composer remain synchronized during retarget',
     );
     checkKeyboard(await sampleMotion(1));
+
+    // Candidate bar expansion (> 32px) during opening must continue animating smoothly.
+    await field.blur();
+    await frame({ height: startHeight, offsetTop: 0 });
+    await sampleMotion(1);
+    await field.tap();
+    await frame({ height: batchHeight });
+    const beforeCandidateBar = await sampleMotion(0.35);
+    const candidateRetarget = await frame({ height: batchHeight - 48 });
+    assert(
+      candidateRetarget.composerAnimations > 0,
+      'a 48px candidate bar update continues opening motion instead of snapping',
+    );
+    assert(
+      candidateRetarget.composer < beforeCandidateBar.composer + 1 &&
+        candidateRetarget.composer > batchHeight - 48 - keyboardGap + 10,
+      'candidate bar retarget stays on an intermediate frame',
+    );
+    // Interrupting opening mid-flight reverses smoothly back to rest.
+    await field.blur();
+    const reversed = await frame({ height: startHeight, offsetTop: 0 });
+    assert(reversed.composerAnimations > 0, 'interrupting opening reverses smoothly');
+    const reverseMidpoint = await sampleMotion(0.35);
+    assert(
+      reverseMidpoint.composer < rest.composer &&
+        reverseMidpoint.composer > candidateRetarget.composer,
+      'reversed dismissal interpolates back toward rest',
+    );
+    near((await sampleMotion(1)).composer, rest.composer, 'reversed dismissal settles cleanly');
+
+    // Touch scroll guard prevents viewport drag from chrome and overscroll boundaries.
+    const guardChecks = await page.evaluate(() => {
+      const dispatchDrag = (element, dy) => {
+        const rect = element.getBoundingClientRect();
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const makeTouchEvent = (type, touches, changedTouches) => {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, {
+            touches: { value: touches },
+            targetTouches: { value: touches },
+            changedTouches: { value: changedTouches },
+          });
+          return event;
+        };
+        const point = (cy) => ({ identifier: 1, target: element, clientX: x, clientY: cy });
+        element.dispatchEvent(makeTouchEvent('touchstart', [point(y)], [point(y)]));
+        const move = makeTouchEvent('touchmove', [point(y + dy)], [point(y + dy)]);
+        element.dispatchEvent(move);
+        element.dispatchEvent(makeTouchEvent('touchend', [], [point(y + dy)]));
+        return move.defaultPrevented;
+      };
+      const reading = document.querySelector('.assistant-reading');
+      const header = document.querySelector('.assistant-top-nav');
+      const composerArea = document.querySelector('.assistant-composer-area');
+      const headerBlocked = dispatchDrag(header, -24);
+      const composerBlocked = dispatchDrag(composerArea, -24);
+      reading.scrollTop = reading.scrollHeight;
+      const bottomOverscrollBlocked = dispatchDrag(reading, -24);
+      reading.scrollTop = 0;
+      const topOverscrollBlocked = dispatchDrag(reading, 24);
+      reading.scrollTop = 120;
+      const midScrollAllowed = !dispatchDrag(reading, -24);
+      reading.scrollTop = reading.scrollHeight;
+      return {
+        headerBlocked,
+        composerBlocked,
+        bottomOverscrollBlocked,
+        topOverscrollBlocked,
+        midScrollAllowed,
+      };
+    });
+    assert(guardChecks.headerBlocked, 'dragging header must not scroll native viewport');
+    assert(guardChecks.composerBlocked, 'dragging composer area must not scroll native viewport');
+    assert(
+      guardChecks.bottomOverscrollBlocked,
+      'pushing past bottom of chat must not chain to native viewport',
+    );
+    assert(
+      guardChecks.topOverscrollBlocked,
+      'pulling past top of chat must not chain to native viewport',
+    );
+    assert(guardChecks.midScrollAllowed, 'normal scrolling inside chat remains native');
+
+    // Tapping composer shell padding still triggers protected focus, and tapping reading blurs.
+    await field.evaluate((input) => {
+      input.dataset.protectedFocus = '';
+      input.addEventListener(
+        'focus',
+        () => {
+          input.dataset.protectedFocus = String(input.style.transform !== '');
+        },
+        { once: true },
+      );
+    });
+    const composerBox = await page.locator('.assistant-composer').boundingBox();
+    await page.touchscreen.tap(composerBox.x + 6, composerBox.y + 4);
+    assert.equal(
+      await field.getAttribute('data-protected-focus'),
+      'true',
+      'tapping composer padding still uses protected focus',
+    );
+    assert((await frame()).fieldFocused, 'tapping composer padding focuses the textarea');
+    const readingBox = await area.boundingBox();
+    await page.touchscreen.tap(readingBox.x + 12, readingBox.y + 12);
+    assert(!(await frame()).fieldFocused, 'tapping reading area dismisses the keyboard');
+
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await field.blur();
     await frame({ height: startHeight });

@@ -1,0 +1,206 @@
+import { useEffect, useLayoutEffect, useState } from 'react';
+
+export type ThemeMode = 'system' | 'light' | 'dark';
+export type ResolvedTheme = 'light' | 'dark';
+export type AccentId = 'blue' | 'mint' | 'purple' | 'orange' | 'graphite';
+export type TransitionStyle = 'smooth' | 'snappy' | 'off';
+
+export interface MobilePreferences {
+  themeMode: ThemeMode;
+  accent: AccentId;
+  pageTransition: TransitionStyle;
+  springFeedback: boolean;
+  reducedMotion: boolean;
+}
+
+export const legacyThemeKey = 'workbench:mobile-theme';
+export const preferencesKey = 'workbench:mobile-preferences:v1';
+
+export const accentOptions: ReadonlyArray<{
+  id: AccentId;
+  label: string;
+  dark: string;
+  darkSoft: string;
+  light: string;
+  lightSoft: string;
+  swatch: string;
+}> = [
+  {
+    id: 'blue',
+    label: '系统蓝',
+    dark: '#0a84ff',
+    darkSoft: 'rgb(10 132 255 / 0.16)',
+    light: '#007aff',
+    lightSoft: 'rgb(0 122 255 / 0.12)',
+    swatch: '#0a84ff',
+  },
+  {
+    id: 'mint',
+    label: '薄荷绿',
+    dark: '#4ae08c',
+    darkSoft: 'rgb(74 224 140 / 0.16)',
+    light: '#248a3d',
+    lightSoft: 'rgb(36 138 61 / 0.12)',
+    swatch: '#5be299',
+  },
+  {
+    id: 'purple',
+    label: '星云紫',
+    dark: '#b37cff',
+    darkSoft: 'rgb(179 124 255 / 0.16)',
+    light: '#8944ab',
+    lightSoft: 'rgb(137 68 171 / 0.12)',
+    swatch: '#b27bf8',
+  },
+  {
+    id: 'orange',
+    label: '琥珀橙',
+    dark: '#ff9f1a',
+    darkSoft: 'rgb(255 159 26 / 0.16)',
+    light: '#c96a00',
+    lightSoft: 'rgb(201 106 0 / 0.12)',
+    swatch: '#f59e0b',
+  },
+  {
+    id: 'graphite',
+    label: '石墨灰',
+    dark: '#8e8e93',
+    darkSoft: 'rgb(142 142 147 / 0.2)',
+    light: '#636366',
+    lightSoft: 'rgb(99 99 102 / 0.14)',
+    swatch: '#8e8e93',
+  },
+];
+
+export const themeLabels: Record<ThemeMode, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: 'OLED 纯黑',
+};
+
+export const transitionLabels: Record<TransitionStyle, string> = {
+  smooth: '柔和',
+  snappy: '轻快',
+  off: '无过渡',
+};
+
+const defaultPreferences: MobilePreferences = {
+  themeMode: 'dark',
+  accent: 'blue',
+  pageTransition: 'smooth',
+  springFeedback: true,
+  reducedMotion: false,
+};
+
+function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'system' || value === 'light' || value === 'dark';
+}
+
+function isAccentId(value: unknown): value is AccentId {
+  return accentOptions.some((item) => item.id === value);
+}
+
+function isTransitionStyle(value: unknown): value is TransitionStyle {
+  return value === 'smooth' || value === 'snappy' || value === 'off';
+}
+
+export function readPreferences(): MobilePreferences {
+  let themeMode: ThemeMode = defaultPreferences.themeMode;
+  try {
+    const legacy = localStorage.getItem(legacyThemeKey);
+    if (isThemeMode(legacy)) themeMode = legacy;
+    const raw = localStorage.getItem(preferencesKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<keyof MobilePreferences, unknown>>;
+      return {
+        themeMode: isThemeMode(parsed.themeMode) ? parsed.themeMode : themeMode,
+        accent: isAccentId(parsed.accent) ? parsed.accent : defaultPreferences.accent,
+        pageTransition: isTransitionStyle(parsed.pageTransition)
+          ? parsed.pageTransition
+          : defaultPreferences.pageTransition,
+        springFeedback:
+          typeof parsed.springFeedback === 'boolean'
+            ? parsed.springFeedback
+            : defaultPreferences.springFeedback,
+        reducedMotion:
+          typeof parsed.reducedMotion === 'boolean'
+            ? parsed.reducedMotion
+            : defaultPreferences.reducedMotion,
+      };
+    }
+  } catch {
+    // Continue with defaults when storage is unavailable.
+  }
+  return { ...defaultPreferences, themeMode };
+}
+
+export function resolveTheme(mode: ThemeMode, systemLight: boolean): ResolvedTheme {
+  if (mode === 'system') return systemLight ? 'light' : 'dark';
+  return mode;
+}
+
+export function applyPreferences(prefs: MobilePreferences, systemLight: boolean): ResolvedTheme {
+  const root = document.documentElement;
+  const resolved = resolveTheme(prefs.themeMode, systemLight);
+  root.dataset.theme = resolved;
+  root.dataset.themeMode = prefs.themeMode;
+  root.dataset.accent = prefs.accent;
+  root.dataset.pageTransition = prefs.pageTransition;
+  root.toggleAttribute('data-spring-off', !prefs.springFeedback);
+  root.toggleAttribute('data-reduced-motion', prefs.reducedMotion);
+
+  const option = accentOptions.find((item) => item.id === prefs.accent) ?? accentOptions[0];
+  root.style.setProperty('--accent', resolved === 'light' ? option.light : option.dark);
+  root.style.setProperty('--accent-soft', resolved === 'light' ? option.lightSoft : option.darkSoft);
+
+  const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (colorScheme) colorScheme.content = resolved;
+  const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (themeColor) {
+    themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
+  }
+  return resolved;
+}
+
+export function savePreferences(prefs: MobilePreferences) {
+  try {
+    localStorage.setItem(preferencesKey, JSON.stringify(prefs));
+    localStorage.setItem(legacyThemeKey, prefs.themeMode);
+  } catch {
+    // Active preferences remain applied in memory if storage is blocked.
+  }
+}
+
+export function useMobilePreferences() {
+  const [preferences, setPreferences] = useState<MobilePreferences>(readPreferences);
+  const [systemLight, setSystemLight] = useState(
+    () => matchMedia('(prefers-color-scheme: light)').matches,
+  );
+
+  useEffect(() => {
+    const query = matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => setSystemLight(query.matches);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+
+  const resolvedTheme = resolveTheme(preferences.themeMode, systemLight);
+
+  useLayoutEffect(() => {
+    applyPreferences(preferences, systemLight);
+    savePreferences(preferences);
+  }, [preferences, systemLight]);
+
+  function updatePreferences(patch: Partial<MobilePreferences>) {
+    setPreferences((current) => ({ ...current, ...patch }));
+  }
+
+  return { preferences, resolvedTheme, systemLight, updatePreferences };
+}
+
+export function prefersReducedMotion(): boolean {
+  return (
+    document.documentElement.hasAttribute('data-reduced-motion') ||
+    matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}

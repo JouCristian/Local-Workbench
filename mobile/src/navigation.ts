@@ -2,7 +2,14 @@ import { calendarDate, localDate } from '../../src/domain/dates';
 
 export const tabs = ['today', 'schedule', 'assistant', 'me'] as const;
 export type Tab = (typeof tabs)[number];
-export type Screen = Tab | 'settings' | 'install' | 'month';
+export type MeSubscreen =
+  | 'me-profile'
+  | 'me-appearance'
+  | 'me-ai'
+  | 'me-data'
+  | 'me-device'
+  | 'me-about';
+export type Screen = Tab | MeSubscreen | 'install' | 'month';
 
 export const tabLinks: Record<Tab, string> = {
   today: '#/',
@@ -11,36 +18,54 @@ export const tabLinks: Record<Tab, string> = {
   me: '#/me',
 };
 
+export const meLinks: Record<MeSubscreen, string> = {
+  'me-profile': '#/me/profile',
+  'me-appearance': '#/me/appearance',
+  'me-ai': '#/me/ai',
+  'me-data': '#/me/data',
+  'me-device': '#/me/device',
+  'me-about': '#/me/about',
+};
+
 export const scheduleLink = (date: string) => `#/schedule?date=${date}`;
 export const monthLink = (date: string) => `#/schedule/month?date=${date}`;
 
 export type ScreenTransition = 'fade' | 'tab' | 'push' | 'pop';
+export type InstallOrigin = 'today' | 'device' | 'settings';
 
-export function activeTabForScreen(screen: Screen, installFromSettings: boolean): Tab {
+export function isMeSubscreen(screen: Screen): screen is MeSubscreen {
+  return screen.startsWith('me-');
+}
+
+export function isSubpage(screen: Screen): boolean {
+  return isMeSubscreen(screen) || screen === 'install' || screen === 'month';
+}
+
+export function activeTabForScreen(screen: Screen, installFrom: InstallOrigin): Tab {
   if (screen === 'month') return 'schedule';
-  if (screen === 'settings' || (screen === 'install' && installFromSettings)) return 'me';
+  if (isMeSubscreen(screen) || (screen === 'install' && installFrom !== 'today')) return 'me';
   if (screen === 'install') return 'today';
   return screen;
 }
 
-function screenDepth(screen: Screen, installFromSettings: boolean): number {
-  if (screen === 'settings' || screen === 'month') return 1;
-  if (screen === 'install') return installFromSettings ? 2 : 1;
+function screenDepth(screen: Screen, installFrom: InstallOrigin): number {
+  if (isMeSubscreen(screen) || screen === 'month') return 1;
+  if (screen === 'install') return installFrom === 'today' ? 1 : 2;
   return 0;
 }
 
 export function getScreenTransition(
-  prev: { screen: Screen; installFromSettings: boolean } | null,
-  next: { screen: Screen; installFromSettings: boolean },
+  prev: { screen: Screen; installFrom: InstallOrigin } | null,
+  next: { screen: Screen; installFrom: InstallOrigin },
 ): ScreenTransition {
   if (!prev || prev.screen === next.screen) return 'fade';
   if (
-    activeTabForScreen(prev.screen, prev.installFromSettings) !==
-    activeTabForScreen(next.screen, next.installFromSettings)
+    activeTabForScreen(prev.screen, prev.installFrom) !==
+    activeTabForScreen(next.screen, next.installFrom)
   )
     return 'tab';
-  const prevDepth = screenDepth(prev.screen, prev.installFromSettings);
-  const nextDepth = screenDepth(next.screen, next.installFromSettings);
+  const prevDepth = screenDepth(prev.screen, prev.installFrom);
+  const nextDepth = screenDepth(next.screen, next.installFrom);
   if (nextDepth > prevDepth) return 'push';
   if (nextDepth < prevDepth) return 'pop';
   return 'fade';
@@ -53,7 +78,13 @@ export function readLocation(hash: string, today: string) {
     '/schedule/month': 'month',
     '/assistant': 'assistant',
     '/me': 'me',
-    '/me/settings': 'settings',
+    '/me/profile': 'me-profile',
+    '/me/appearance': 'me-appearance',
+    '/me/settings': 'me-appearance',
+    '/me/ai': 'me-ai',
+    '/me/data': 'me-data',
+    '/me/device': 'me-device',
+    '/me/about': 'me-about',
     '/install': 'install',
   };
   const params = new URLSearchParams(query);
@@ -62,9 +93,12 @@ export function readLocation(hash: string, today: string) {
     /^\d{4}-\d{2}-\d{2}$/.test(requested) &&
     requested >= '1900-01-01' &&
     localDate(calendarDate(requested)) === requested;
+  const fromParam = params.get('from');
+  const installFrom: InstallOrigin =
+    fromParam === 'device' ? 'device' : fromParam === 'settings' ? 'settings' : 'today';
   return {
     screen: Object.hasOwn(screens, path) ? screens[path] : 'today',
     date: valid ? requested : today,
-    installFromSettings: params.get('from') === 'settings',
+    installFrom,
   };
 }

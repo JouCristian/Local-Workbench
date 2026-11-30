@@ -1,3 +1,5 @@
+import { assistantScrollSyncEvent } from './assistant-scroll';
+
 export interface ViewportSample {
   height: number;
   offsetTop: number;
@@ -31,11 +33,23 @@ export function focusAssistantComposer(field: HTMLTextAreaElement) {
 }
 
 const batchedDistance = 96;
-const keyboardMotion = {
-  duration: 210,
-  easing: 'cubic-bezier(.25,.65,.35,1)',
+const retargetLimit = 84;
+// Match mobile's global screen transition curve (gentle take-off, smooth settle) instead of an abrupt burst.
+const keyboardEasing = 'cubic-bezier(0.32, 0.14, 0.28, 1)';
+const keyboardTiming = (opening: boolean, travel: number): KeyframeAnimationOptions => ({
+  duration: opening
+    ? Math.round(Math.min(390, Math.max(320, 250 + travel * 0.36)))
+    : Math.round(Math.min(350, Math.max(290, 220 + travel * 0.34))),
+  easing: keyboardEasing,
   fill: 'both',
-} as const;
+});
+
+interface TouchDragState {
+  startX: number;
+  startY: number;
+  lastY: number;
+  scroller: HTMLElement | null;
+}
 
 export class AssistantKeyboard {
   private keyboardOpen = false;
@@ -46,6 +60,8 @@ export class AssistantKeyboard {
     finished: boolean;
     reportedHeight: number;
     targetHeight: number;
+    fullHeight: number;
+    keepPendingLayout: boolean;
     travel: number;
     endsAt: number;
     opening: boolean;
@@ -53,6 +69,8 @@ export class AssistantKeyboard {
   private previous: ViewportSample;
   private restingTop: number;
   private explicitTop?: { offset: number; fallback: number };
+  private touchDrag: TouchDragState | null = null;
+  private readonly cleanupTouchGuard: () => void;
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(
@@ -61,19 +79,91 @@ export class AssistantKeyboard {
   ) {
     this.previous = resting;
     this.restingTop = this.viewportTop(resting);
+    this.cleanupTouchGuard = this.installTouchGuard();
+  }
+
+  private installTouchGuard() {
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        this.touchDrag = null;
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || target.closest('dialog')) {
+        this.touchDrag = null;
+        return;
+      }
+      const touch = event.touches[0];
+      const scroller = target.closest<HTMLElement>(
+        '.assistant-reading, .assistant-composer textarea',
+      );
+      this.touchDrag = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        lastY: touch.clientY,
+        scroller,
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      const drag = this.touchDrag;
+      if (!drag || event.touches.length !== 1 || !event.cancelable) return;
+      const touch = event.touches[0];
+      const dx = touch.clientX - drag.startX;
+      const dy = touch.clientY - drag.startY;
+      const stepY = touch.clientY - drag.lastY;
+      drag.lastY = touch.clientY;
+
+      if (Math.abs(dx) > Math.abs(dy) + 6) return;
+
+      const { scroller } = drag;
+      const canScroll = Boolean(scroller && scroller.scrollHeight - scroller.clientHeight > 1);
+      if (!canScroll) {
+        if (Math.abs(dy) >= Math.abs(dx) && Math.abs(dy) > 0) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      const atTop = scroller!.scrollTop <= 0;
+      const atBottom = scroller!.scrollTop + scroller!.clientHeight >= scroller!.scrollHeight - 1;
+      const pullingDown = stepY > 0 || (stepY === 0 && dy > 0);
+      const pushingUp = stepY < 0 || (stepY === 0 && dy < 0);
+      if ((atTop && pullingDown) || (atBottom && pushingUp)) {
+        event.preventDefault();
+      }
+    };
+
+    const clearDrag = () => {
+      this.touchDrag = null;
+    };
+
+    this.frame.addEventListener('touchstart', onTouchStart, { passive: true });
+    this.frame.addEventListener('touchmove', onTouchMove, { passive: false });
+    this.frame.addEventListener('touchend', clearDrag, { passive: true });
+    this.frame.addEventListener('touchcancel', clearDrag, { passive: true });
+    return () => {
+      this.frame.removeEventListener('touchstart', onTouchStart);
+      this.frame.removeEventListener('touchmove', onTouchMove);
+      this.frame.removeEventListener('touchend', clearDrag);
+      this.frame.removeEventListener('touchcancel', clearDrag);
+    };
   }
 
   syncPan(sample: ViewportSample, focused: boolean, standalone: boolean) {
     if (
-      (!focused && !this.frame.hasAttribute('data-assistant-viewport')) ||
       Math.abs(sample.scale - 1) > 0.01 ||
       Math.abs(sample.width - this.previous.width) > 2
     )
       return;
 
     const top = this.viewportTop(sample);
-    if (!this.frame.hasAttribute('data-assistant-viewport')) {
-      if (Math.abs(top - this.restingTop) < 0.5) return;
+    const hasViewport = this.frame.hasAttribute('data-assistant-viewport');
+    const offsetChanged = Math.abs(top - this.restingTop) >= 0.5;
+    if (!focused && !hasViewport && !offsetChanged) return;
+
+    if (!hasViewport) {
+      if (!offsetChanged) return;
       this.dockHeight = this.frame.querySelector<HTMLElement>('.tab-bar')?.offsetHeight ?? 0;
       this.setLength(
         '--assistant-viewport-height',
@@ -89,6 +179,7 @@ export class AssistantKeyboard {
     focused: boolean,
     standalone: boolean,
     refresh: () => void,
+    commit: () => void = refresh,
   ): KeyboardState {
     if (Math.abs(sample.scale - 1) > 0.01) return 'zoomed';
     // WebKit can briefly report a sliver of the window on keyboard hand-off.
@@ -98,21 +189,27 @@ export class AssistantKeyboard {
     this.previous = sample;
     const heightChange = sample.height - previous.height;
     const top = this.viewportTop(sample);
-    const interrupted = Boolean(this.motion);
+    const widthChanged = Math.abs(sample.width - this.resting.width) > 2;
+    const activeMotion = this.motion && !this.motion.finished ? this.motion : undefined;
     if (
-      this.motion &&
-      !this.motion.finished &&
+      activeMotion &&
       !this.reducedMotion.matches &&
-      Math.abs(sample.width - previous.width) <= 2 &&
-      (Math.abs(sample.height - this.motion.targetHeight) < 1 ||
-        this.retargetOpening(sample, standalone))
+      !widthChanged &&
+      Math.abs(sample.width - previous.width) <= 2
     ) {
-      this.setLength('--assistant-viewport-top', top);
-      return this.keyboardOpen ? 'keyboard' : focused ? 'focused' : 'idle';
+      if (
+        Math.abs(sample.height - activeMotion.targetHeight) < 1 ||
+        this.retargetOpening(sample, standalone) ||
+        this.reverseMotion(sample, focused, standalone, commit)
+      ) {
+        this.setLength('--assistant-viewport-top', top);
+        return this.keyboardOpen ? 'keyboard' : focused ? 'focused' : 'idle';
+      }
     }
+    const hadMotion = Boolean(this.motion);
+    const interrupted = Boolean(activeMotion);
     this.stopMotion();
 
-    const widthChanged = Math.abs(sample.width - this.resting.width) > 2;
     if (widthChanged) {
       // Rotation changes the reference height. The visual viewport may already be occluded.
       const chrome = Math.max(0, this.resting.innerHeight - this.resting.height);
@@ -156,7 +253,7 @@ export class AssistantKeyboard {
       Math.abs(heightChange) >= batchedDistance &&
       this.keyboardOpen !== wasOpen
     ) {
-      if (this.animateBatch(previous, sample, top, standalone, refresh)) {
+      if (this.animateBatch(previous, sample, top, standalone, commit)) {
         return this.keyboardOpen ? 'keyboard' : focused ? 'focused' : 'idle';
       }
     }
@@ -167,6 +264,7 @@ export class AssistantKeyboard {
         this.restingTop = top;
       }
       this.resetLayout();
+      if (hadMotion) this.syncReadingScroll();
       return focused ? 'focused' : 'idle';
     }
 
@@ -186,6 +284,7 @@ export class AssistantKeyboard {
     this.frame.toggleAttribute('data-assistant-keyboard', this.keyboardOpen);
     this.frame.toggleAttribute('data-assistant-resizing', resizing);
     this.frame.toggleAttribute('data-assistant-viewport', true);
+    if (hadMotion) this.syncReadingScroll();
     return this.keyboardOpen ? 'keyboard' : pending ? 'pending' : 'panning';
   }
 
@@ -194,7 +293,7 @@ export class AssistantKeyboard {
     sample: ViewportSample,
     top: number,
     standalone: boolean,
-    refresh: () => void,
+    commit: () => void,
   ) {
     const composer = this.frame.querySelector<HTMLElement>('.assistant-composer-area');
     const reading = this.frame.querySelector<HTMLElement>('.assistant-reading');
@@ -215,6 +314,13 @@ export class AssistantKeyboard {
     if (travel < 20) return false;
     this.dockHeight = dockHeight;
 
+    const followLatest = reading.hasAttribute('data-follow-latest');
+    const activeChat =
+      !opening && followLatest
+        ? reading.querySelector<HTMLElement>('.content-fade-layer:not([inert]) > .assistant-chat')
+        : null;
+    const beforeChatBottom = activeChat ? activeChat.getBoundingClientRect().bottom : null;
+
     // Use the larger scrollport during the short compositor animation. Its normal clipping
     // still hides messages above the header and the final layout commits before the next paint.
     this.frame.dataset.assistantKeyboardMotion = opening ? 'opening' : 'closing';
@@ -225,28 +331,42 @@ export class AssistantKeyboard {
     this.setLength('--assistant-viewport-height', fullHeight);
     this.setLength('--assistant-motion-distance', travel);
 
+    if (!opening && followLatest) this.syncReadingScroll();
+
+    let contentTravel = 0;
+    if (followLatest) {
+      if (activeChat && beforeChatBottom !== null) {
+        const measured = activeChat.getBoundingClientRect().bottom - beforeChatBottom;
+        contentTravel = measured > 0.5 ? measured : this.readingTravel(reading, travel);
+      } else {
+        contentTravel = this.readingTravel(reading, travel);
+      }
+    }
+
+    const timing = keyboardTiming(opening, travel);
+    const duration = Number(timing.duration);
     const animate = (element: HTMLElement, distance: number) => {
       const frames = [{ transform: 'translateY(0)' }, { transform: `translateY(${-distance}px)` }];
-      return element.animate(opening ? frames : frames.reverse(), keyboardMotion);
+      return element.animate(opening ? frames : frames.reverse(), timing);
     };
     const animations = [animate(composer, travel)];
-    if (reading.hasAttribute('data-follow-latest')) {
-      const contentTravel = this.readingTravel(reading, travel);
-      if (contentTravel > 0) animations.push(animate(reading, contentTravel));
-    }
+    if (contentTravel > 0.5) animations.push(animate(reading, contentTravel));
     const motion = {
       animations,
       finished: false,
       reportedHeight: sample.height,
       targetHeight: sample.height,
+      fullHeight,
+      keepPendingLayout,
       travel,
-      endsAt: performance.now() + keyboardMotion.duration,
+      endsAt: performance.now() + duration,
       opening,
     };
     this.motion = motion;
     animations[0].onfinish = () => {
+      if (this.motion !== motion) return;
       motion.finished = true;
-      refresh();
+      commit();
     };
     return true;
   }
@@ -276,9 +396,11 @@ export class AssistantKeyboard {
 
   private retargetOpening(sample: ViewportSample, standalone: boolean) {
     const motion = this.motion;
-    if (!motion?.opening || Math.abs(sample.height - motion.reportedHeight) > 32) return false;
+    if (!motion?.opening || Math.abs(sample.height - motion.reportedHeight) > retargetLimit)
+      return false;
     const remaining = motion.endsAt - performance.now();
     if (remaining < 16) return false;
+    const duration = Math.max(remaining, 180);
 
     const fullHeight = standalone ? this.resting.innerHeight : this.resting.height;
     const edge = (height: number) => Math.min(height - 8, fullHeight - this.dockHeight - 20);
@@ -291,13 +413,87 @@ export class AssistantKeyboard {
     for (const [index, { animation, effect, element, transform }] of layers.entries()) {
       const distance = index === 0 ? travel : this.readingTravel(element, travel);
       effect.setKeyframes([{ transform }, { transform: `translateY(${-distance}px)` }]);
-      effect.updateTiming({ duration: remaining });
+      effect.updateTiming({ duration, easing: keyboardEasing });
       animation.currentTime = 0;
       animation.play();
     }
     motion.targetHeight = sample.height;
     motion.travel = travel;
+    motion.endsAt = performance.now() + duration;
     this.setLength('--assistant-motion-distance', travel);
+    return true;
+  }
+
+  private reverseMotion(
+    sample: ViewportSample,
+    focused: boolean,
+    standalone: boolean,
+    commit: () => void,
+  ) {
+    const motion = this.motion;
+    if (!motion || motion.keepPendingLayout) return false;
+
+    const heightLoss = this.resting.height - sample.height;
+    const layoutLoss = this.resting.innerHeight - sample.innerHeight;
+    const openThreshold = standalone
+      ? Math.min(60, Math.max(24, this.resting.height * 0.09))
+      : Math.min(110, Math.max(54, this.resting.height * 0.17));
+    const shouldOpen =
+      focused &&
+      heightLoss > openThreshold &&
+      (heightLoss - layoutLoss > openThreshold || layoutLoss > openThreshold);
+    const shouldClose = heightLoss <= 4;
+
+    if (motion.opening && !shouldClose) return false;
+    if (!motion.opening && !shouldOpen) return false;
+
+    const nextOpening = !motion.opening;
+    const restingHeight = standalone ? this.resting.innerHeight : this.resting.height;
+    const clearance = (height: number) =>
+      Math.max(0, this.dockHeight + 12 - (restingHeight - height));
+    const travel = nextOpening
+      ? motion.fullHeight - (this.dockHeight + 20) - (sample.height - 8 - clearance(sample.height))
+      : motion.travel;
+    if (travel < 20) return false;
+
+    const timing = keyboardTiming(nextOpening, travel);
+    const duration = Number(timing.duration);
+    const layers = motion.animations.map((animation) => {
+      const effect = animation.effect as KeyframeEffect;
+      const element = effect.target as HTMLElement;
+      return { animation, effect, element, transform: getComputedStyle(element).transform };
+    });
+
+    this.keyboardOpen = nextOpening;
+    this.frame.dataset.assistantKeyboardMotion = nextOpening ? 'opening' : 'closing';
+    this.frame.toggleAttribute('data-assistant-keyboard', nextOpening);
+    this.setLength('--assistant-motion-distance', travel);
+
+    for (const [index, { animation, effect, element, transform }] of layers.entries()) {
+      const targetDistance = nextOpening
+        ? index === 0
+          ? travel
+          : this.readingTravel(element, travel)
+        : 0;
+      effect.setKeyframes([
+        { transform },
+        { transform: targetDistance ? `translateY(${-targetDistance}px)` : 'translateY(0)' },
+      ]);
+      effect.updateTiming({ duration, easing: keyboardEasing });
+      animation.currentTime = 0;
+      animation.play();
+    }
+
+    motion.opening = nextOpening;
+    motion.reportedHeight = sample.height;
+    motion.targetHeight = sample.height;
+    motion.travel = travel;
+    motion.endsAt = performance.now() + duration;
+    motion.animations[0].onfinish = () => {
+      if (this.motion !== motion) return;
+      motion.finished = true;
+      commit();
+    };
     return true;
   }
 
@@ -318,6 +514,11 @@ export class AssistantKeyboard {
     }
     const slack = Math.max(0, reading.clientHeight - height);
     return Math.max(0, travel - slack) + (welcome ? Math.min(travel, slack) / 2 : 0);
+  }
+
+  private syncReadingScroll() {
+    const reading = this.frame.querySelector<HTMLElement>('.assistant-reading');
+    reading?.dispatchEvent(new Event(assistantScrollSyncEvent));
   }
 
   private stopMotion() {
@@ -364,5 +565,10 @@ export class AssistantKeyboard {
     this.frame.style.removeProperty('--assistant-viewport-height');
     this.frame.style.removeProperty('--assistant-viewport-cut');
     this.frame.style.removeProperty('--assistant-dock-clearance');
+  }
+
+  dispose() {
+    this.cleanupTouchGuard();
+    this.resetLayout();
   }
 }
