@@ -2,7 +2,7 @@ import { calendarDate, localDate } from '../../src/domain/dates';
 
 export const tabs = ['today', 'schedule', 'assistant', 'me'] as const;
 export type Tab = (typeof tabs)[number];
-export type Screen = Tab | 'settings' | 'install';
+export type Screen = Tab | 'settings' | 'install' | 'month';
 
 export const tabLinks: Record<Tab, string> = {
   today: '#/',
@@ -12,17 +12,19 @@ export const tabLinks: Record<Tab, string> = {
 };
 
 export const scheduleLink = (date: string) => `#/schedule?date=${date}`;
+export const monthLink = (date: string) => `#/schedule/month?date=${date}`;
 
 export type ScreenTransition = 'fade' | 'tab' | 'push' | 'pop';
 
 export function activeTabForScreen(screen: Screen, installFromSettings: boolean): Tab {
+  if (screen === 'month') return 'schedule';
   if (screen === 'settings' || (screen === 'install' && installFromSettings)) return 'me';
   if (screen === 'install') return 'today';
   return screen;
 }
 
 function screenDepth(screen: Screen, installFromSettings: boolean): number {
-  if (screen === 'settings') return 1;
+  if (screen === 'settings' || screen === 'month') return 1;
   if (screen === 'install') return installFromSettings ? 2 : 1;
   return 0;
 }
@@ -48,6 +50,7 @@ export function readLocation(hash: string, today: string) {
   const [path, query] = hash.replace(/^#/, '').split('?', 2);
   const screens: Record<string, Screen> = {
     '/schedule': 'schedule',
+    '/schedule/month': 'month',
     '/assistant': 'assistant',
     '/me': 'me',
     '/me/settings': 'settings',

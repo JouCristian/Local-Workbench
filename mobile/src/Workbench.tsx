@@ -1,14 +1,5 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  ArrowDownToLine,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  CloudOff,
-  UserRound,
-  X,
-} from 'lucide-react';
+import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
 import {
   dayDistance,
   formatDate,
@@ -17,8 +8,9 @@ import {
   todayTasks,
 } from '../../src/domain/dates';
 import type { Task } from '../../src/domain/model';
+import { MobileSheet } from './MobileSheet';
 import { tabLinks } from './navigation';
-import { workbenchDemo } from './workbench-demo';
+import { readDemoTaskChanges, workbenchDemo } from './workbench-demo';
 import './workbench.css';
 
 export function WorkbenchHeader({
@@ -62,15 +54,6 @@ type Detail =
   | { kind: 'project' }
   | { kind: 'task'; taskId: string; fromTodos: boolean };
 
-function savedTaskChanges(key: string): string[] {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
 function TaskRow({
   task,
   context,
@@ -102,120 +85,10 @@ function TaskRow({
   );
 }
 
-function WorkbenchSheet({
-  title,
-  children,
-  withinTodos,
-  onBack,
-  onDismiss,
-}: {
-  title: string;
-  children: ReactNode;
-  withinTodos: boolean;
-  onBack?: () => void;
-  onDismiss: () => void;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const scrim = useRef<HTMLDivElement>(null);
-  const titleHeading = useRef<HTMLHeadingElement>(null);
-  const [closing, setClosing] = useState(false);
-
-  useLayoutEffect(() => {
-    const element = dialog.current;
-    const heading = titleHeading.current;
-    if (!element || !heading) return;
-    if (!element.open) {
-      heading.setAttribute('autofocus', '');
-      element.showModal();
-    }
-    heading.focus({ preventScroll: true });
-  }, [title]);
-
-  function dismiss() {
-    if (closing || !panel.current) return;
-    const { transform, opacity } = getComputedStyle(panel.current);
-    panel.current.style.setProperty('--workbench-exit-transform', transform);
-    panel.current.style.setProperty('--workbench-exit-opacity', opacity);
-    if (scrim.current) {
-      scrim.current.style.setProperty(
-        '--workbench-exit-opacity',
-        getComputedStyle(scrim.current).opacity,
-      );
-    }
-    setClosing(true);
-  }
-
-  return createPortal(
-    <dialog
-      ref={dialog}
-      className="workbench-sheet"
-      aria-labelledby="workbench-sheet-title"
-      data-closing={closing || undefined}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) dismiss();
-      }}
-    >
-      <div ref={scrim} className="workbench-sheet-scrim" aria-hidden="true" />
-      <div
-        ref={panel}
-        className="workbench-sheet-panel"
-        data-todo-flow={withinTodos || undefined}
-        onAnimationEnd={(event) => {
-          if (!closing || event.currentTarget !== event.target) return;
-          dialog.current?.close();
-          onDismiss();
-        }}
-      >
-        <header className="workbench-sheet-heading">
-          <div className="workbench-sheet-title">
-            <p>演示数据</p>
-            <h2 id="workbench-sheet-title" ref={titleHeading} tabIndex={-1}>
-              {title}
-            </h2>
-          </div>
-          <div className="workbench-sheet-actions">
-            {onBack && (
-              <button
-                type="button"
-                aria-label="返回待办"
-                className="workbench-sheet-action"
-                onClick={onBack}
-              >
-                <span>
-                  <ChevronLeft aria-hidden="true" />
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="workbench-sheet-action workbench-sheet-close"
-              aria-label="关闭详情"
-              onClick={dismiss}
-            >
-              <span>
-                <X aria-hidden="true" />
-              </span>
-            </button>
-          </div>
-        </header>
-        <div key={title} className="workbench-sheet-content" data-step={withinTodos || undefined}>
-          {children}
-        </div>
-      </div>
-    </dialog>,
-    document.body,
-  );
-}
-
 export function Workbench({ today, active }: { today: string; active: boolean }) {
   // Keep the sample separate from any desktop or account data.
   const storageKey = `workbench:mobile-demo-tasks:${today}`;
-  const [taskChanges, setTaskChanges] = useState(() => savedTaskChanges(storageKey));
+  const [taskChanges, setTaskChanges] = useState(() => readDemoTaskChanges(today));
   const [detail, setDetail] = useState<Detail | null>(null);
   useLayoutEffect(() => {
     if (!active) setDetail(null);
@@ -433,7 +306,7 @@ export function Workbench({ today, active }: { today: string; active: boolean })
       </section>
 
       {active && sheet && (
-        <WorkbenchSheet
+        <MobileSheet
           title={sheet.title}
           withinTodos={detail?.kind === 'todos' || (detail?.kind === 'task' && detail.fromTodos)}
           onBack={
@@ -444,7 +317,7 @@ export function Workbench({ today, active }: { today: string; active: boolean })
           onDismiss={() => setDetail(null)}
         >
           {sheet.content}
-        </WorkbenchSheet>
+        </MobileSheet>
       )}
     </div>
   );

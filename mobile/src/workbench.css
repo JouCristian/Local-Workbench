@@ -412,6 +412,31 @@
   height: min(394px, calc(100% - 12px));
 }
 
+.workbench-sheet[data-swipe]:not([data-closing])
+  :is(.workbench-sheet-panel, .workbench-sheet-scrim) {
+  animation-fill-mode: backwards;
+}
+
+.workbench-sheet-grip {
+  display: grid;
+  flex: none;
+  height: 22px;
+  place-items: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.workbench-sheet-grip span {
+  width: 32px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border-strong);
+}
+
+.workbench-sheet[data-swipe] .workbench-sheet-heading {
+  padding-top: 4px;
+}
+
 .workbench-sheet[data-closing] .workbench-sheet-scrim {
   animation: workbench-fade-out var(--sheet-exit) both;
 }
@@ -495,8 +520,14 @@
   overflow-wrap: anywhere;
 }
 
-.workbench-sheet-content[data-step] {
-  animation: workbench-fade 160ms var(--ease-ios-decel) both;
+.workbench-sheet-fade {
+  flex: 1;
+  min-height: 0;
+}
+
+.workbench-sheet-fade .content-fade-layer {
+  display: flex;
+  flex-direction: column;
 }
 
 .workbench-sheet-content .workbench-task-list {
@@ -604,10 +635,6 @@
 
   .workbench-sheet .workbench-sheet-panel,
   .workbench-sheet-scrim {
-    animation: workbench-fade 100ms ease-out both;
-  }
-
-  .workbench-sheet-content[data-step] {
     animation: workbench-fade 100ms ease-out both;
   }
 

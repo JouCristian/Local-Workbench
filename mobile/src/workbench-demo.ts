@@ -31,6 +31,17 @@ function task(
   };
 }
 
+export function readDemoTaskChanges(date: string): string[] {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(`workbench:mobile-demo-tasks:${date}`) ?? '[]',
+    );
+    return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export function workbenchDemo(today: string) {
   const activities: Project = { ...record(1, '学生活动'), notes: '策划并记录本学期的校园活动。' };
   const learning: Project = {

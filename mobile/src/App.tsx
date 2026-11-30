@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
   CalendarDays,
@@ -11,7 +11,7 @@ import {
   Share,
   Sparkles,
 } from 'lucide-react';
-import { addDays, calendarDate, formatDate } from '../../src/domain/dates';
+import { calendarDate, formatDate } from '../../src/domain/dates';
 import logo from '../../src-tauri/icons/source.svg';
 import {
   activeTabForScreen,
@@ -33,7 +33,8 @@ import {
   useToday,
 } from './platform';
 import { Workbench, WorkbenchHeader } from './Workbench';
-import { animateScreens } from './screen-motion';
+import { useScreenMotion } from './screen-motion';
+import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
 
 const navigation = [
   { id: 'today', label: '工作台', Icon: House },
@@ -47,6 +48,7 @@ const dateLabel = (date: string) =>
 const screenTitle: Record<Screen, string> = {
   today: '工作台',
   schedule: '日程',
+  month: '月历',
   assistant: 'AI 助手',
   me: '我的',
   settings: '设置',
@@ -58,29 +60,6 @@ const appearances = [
 ] as const;
 type Appearance = (typeof appearances)[number]['value'];
 type Route = ReturnType<typeof readLocation>;
-
-function Week({ date, today }: { date: string; today: string }) {
-  const offset = (calendarDate(date).getDay() + 6) % 7;
-  const dates = Array.from({ length: 7 }, (_, i) => addDays(date, i - offset));
-  return (
-    <div className="week-grid" role="group" aria-label="按日期查看日程">
-      {dates.map((day, index) => (
-        <a
-          key={day}
-          href={scheduleLink(day)}
-          className="week-day"
-          data-today={day === today || undefined}
-          aria-current={day === date ? 'date' : undefined}
-          aria-label={`${dateLabel(day)}${day === today ? '，今天' : ''}`}
-        >
-          <span aria-hidden="true">{'一二三四五六日'[index]}</span>
-          <strong aria-hidden="true">{Number(day.slice(-2))}</strong>
-          <i aria-hidden="true" />
-        </a>
-      ))}
-    </div>
-  );
-}
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -102,41 +81,6 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
         <p>{children}</p>
       </div>
     </div>
-  );
-}
-
-function Schedule({ date, today }: { date: string; today: string }) {
-  return (
-    <>
-      <Header title="日程" subtitle={dateLabel(date)} />
-      <section className="week-panel" aria-label="周日历">
-        <div className="section-heading">
-          <h2>
-            {calendarDate(date).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' })}
-          </h2>
-          <div className="week-controls">
-            <a className="icon-link" href={scheduleLink(addDays(date, -7))} aria-label="上一周">
-              <ChevronLeft />
-            </a>
-            <a className="quiet-link" href={scheduleLink(today)}>
-              今天
-            </a>
-            <a className="icon-link" href={scheduleLink(addDays(date, 7))} aria-label="下一周">
-              <ChevronRight />
-            </a>
-          </div>
-        </div>
-        <Week date={date} today={today} />
-      </section>
-      <section className="agenda" aria-labelledby="selected-heading">
-        <div className="section-heading">
-          <h2 id="selected-heading">{formatDate(date)}的安排</h2>
-        </div>
-        <Empty icon={<CalendarDays />} title="日程暂未接入">
-          移动端暂不读取工作台的日程数据。
-        </Empty>
-      </section>
-    </>
   );
 }
 
@@ -275,9 +219,6 @@ export function App() {
   const { screen, installFromSettings } = route;
   const standalone = useStandalone();
   const online = useOnline();
-  const currentScreenRef = useRef<HTMLDivElement>(null);
-  const previousScreenRef = useRef<HTMLDivElement>(null);
-  const screenAnimations = useRef<Animation[]>([]);
   const [scrolled, setScrolled] = useState(false);
   const [appearance, setAppearance] = useState<Appearance>(() =>
     document.documentElement.dataset.theme === 'light' ? 'light' : 'dark',
@@ -299,6 +240,11 @@ export function App() {
   });
 
   const { current, previous, kind } = routeTransition;
+  const settleRoute = useCallback(() => {
+    setRouteTransition((state) => ({ ...state, previous: null }));
+  }, []);
+  const { incoming: currentScreenRef, outgoing: previousScreenRef } =
+    useScreenMotion<HTMLDivElement>(previous, kind, settleRoute);
   const tab: Tab = activeTabForScreen(screen, installFromSettings);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);
@@ -322,47 +268,20 @@ export function App() {
   }
 
   const backHref =
-    screen === 'settings'
-      ? tabLinks.me
-      : screen === 'install'
-        ? installFromSettings
-          ? '#/me/settings'
-          : tabLinks.today
-        : undefined;
+    screen === 'month'
+      ? scheduleLink(route.date)
+      : screen === 'settings'
+        ? tabLinks.me
+        : screen === 'install'
+          ? installFromSettings
+            ? '#/me/settings'
+            : tabLinks.today
+          : undefined;
 
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
     setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
   }, [screen]);
-
-  useLayoutEffect(() => {
-    const incoming = currentScreenRef.current;
-    const outgoing = previousScreenRef.current;
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-    let latest = true;
-    function complete() {
-      if (latest) setRouteTransition((state) => ({ ...state, previous: null }));
-    }
-
-    if (!incoming || !outgoing || !previous || reducedMotion.matches) {
-      screenAnimations.current.forEach((animation) => animation.cancel());
-      screenAnimations.current = [];
-      if (previous) complete();
-      return;
-    }
-
-    const animations = animateScreens(incoming, outgoing, kind, screenAnimations.current);
-    screenAnimations.current = animations;
-    void Promise.all(animations.map((animation) => animation.finished)).then(complete, () => {});
-    function onMotionPreference() {
-      if (reducedMotion.matches) complete();
-    }
-    reducedMotion.addEventListener('change', onMotionPreference);
-    return () => {
-      latest = false;
-      reducedMotion.removeEventListener('change', onMotionPreference);
-    };
-  }, [previous, kind]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -384,7 +303,9 @@ export function App() {
       case 'today':
         return <Workbench key={today} today={today} active={active} />;
       case 'schedule':
-        return <Schedule date={route.date} today={today} />;
+        return <SchedulePage date={route.date} today={today} active={active} />;
+      case 'month':
+        return <ScheduleMonth date={route.date} today={today} />;
       case 'assistant':
         return (
           <>
@@ -415,6 +336,8 @@ export function App() {
     <div className="app-frame">
       {screen === 'today' ? (
         <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
+      ) : screen === 'schedule' ? (
+        <ScheduleHeader date={route.date} today={today} online={online} />
       ) : (
         <header className="top-nav" data-scrolled={scrolled || undefined}>
           <div className="top-nav-left">

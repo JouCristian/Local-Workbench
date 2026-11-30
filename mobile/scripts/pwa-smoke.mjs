@@ -52,6 +52,8 @@ try {
     reducedMotion: 'no-preference',
   });
   const page = await context.newPage();
+  const sampleTime = new Date('2026-11-30T07:46:00Z');
+  await page.clock.setFixedTime(sampleTime);
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
   const currentScreen = page.locator('.screen[data-current]');
@@ -189,6 +191,14 @@ try {
   assert.equal(await sheet.getByRole('listitem').count(), 5);
   await sheet.getByRole('button', { name: /整理签到记录 学生活动/ }).tap();
   await sheet.getByRole('heading', { name: '整理签到记录' }).waitFor();
+  assert.deepEqual(
+    await sheet
+      .locator('.workbench-sheet-fade .content-fade-layer')
+      .evaluateAll((layers) =>
+        layers.map((layer) => layer.getAnimations()[0].effect.getTiming().duration),
+      ),
+    [300, 300],
+  );
   await sheet.getByRole('button', { name: '返回待办' }).tap();
   await sheet.getByRole('heading', { name: '今日待办' }).waitFor();
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
@@ -212,12 +222,88 @@ try {
   assert.equal((await screenStack.boundingBox()).y, workbenchTop);
   await tab('日程').tap();
   await heading('日程').waitFor();
-  const todayLink = page.locator('.week-day[aria-current="date"]');
+  const todayLink = currentScreen.locator('.schedule-day[aria-current="date"]');
   const today = await todayLink.getAttribute('href');
   await todayLink.tap();
   await heading('日程').waitFor();
+  assert(await currentScreen.getByText('3 项日程 · 1 项截止', { exact: true }).isVisible());
+  const currentTime = currentScreen.locator('.schedule-now time');
+  assert.equal(await currentTime.textContent(), '现在 15:46');
+  const running = currentScreen.getByRole('button', { name: /撰写活动宣传报道/ });
+  assert.match(await running.textContent(), /进行中/);
+  assert(await running.locator('..').locator('.schedule-now').count());
+  const earlier = await currentTime.boundingBox();
+  await page.clock.setFixedTime(new Date('2026-11-30T07:56:00Z'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await currentScreen.getByText('现在 15:56', { exact: true }).waitFor();
+  assert((await currentTime.boundingBox()).y > earlier.y);
+  await page.clock.setFixedTime(sampleTime);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+  await currentScreen.getByRole('button', { name: /今日截止.*活动新闻稿/ }).tap();
+  await sheet.getByRole('heading', { name: '活动新闻稿', exact: true }).waitFor();
+  assert.match(await sheet.textContent(), /截止任务.*23:59/);
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+
+  await running.tap();
+  await sheet.getByRole('heading', { name: '撰写活动宣传报道' }).waitFor();
+  assert(await sheet.getByText('完成宣讲会新闻稿 · 待办', { exact: true }).isVisible());
+  await page.clock.setFixedTime(new Date('2026-11-30T07:46:30Z'));
+  await sheet.getByRole('button', { name: '标记日程已执行' }).tap();
+  assert(await sheet.getByText('已执行', { exact: true }).isVisible());
+  assert(await sheet.getByText('完成宣讲会新闻稿 · 待办', { exact: true }).isVisible());
+  await sheet
+    .locator('.workbench-sheet-panel')
+    .evaluate(async (panel) =>
+      Promise.all(panel.getAnimations().map((animation) => animation.finished)),
+    );
+  const grip = await sheet.locator('.workbench-sheet-grip').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + 105, { steps: 6 });
+  await page.mouse.up();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.reload();
+  await heading('日程').waitFor();
+  assert.match(await running.textContent(), /已执行/);
+
   await page.getByRole('link', { name: '下一周', exact: true }).tap();
   assert.notEqual(new URL(page.url()).hash, today);
+  await currentScreen.getByText('当天没有安排', { exact: true }).waitFor();
+  assert.equal(
+    await currentScreen.locator('.content-fade-layer:not([inert]) .schedule-now').count(),
+    0,
+  );
+  // Swipe back without triggering a date link under the finger.
+  await currentScreen.locator('.schedule-week').evaluate((week) => {
+    const touch = (type, x) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      const finger = { clientX: x, clientY: 100 };
+      Object.defineProperties(event, {
+        touches: { value: type === 'touchstart' ? [finger] : [] },
+        changedTouches: { value: [finger] },
+      });
+      week.dispatchEvent(event);
+    };
+    touch('touchstart', 70);
+    touch('touchend', 230);
+  });
+  await page.waitForURL(`**${today}`);
+  await currentScreen.getByRole('link', { name: /12月1日/ }).tap();
+  await currentScreen.getByRole('button', { name: /宣讲会复盘.*固定事件/ }).waitFor();
+  await currentScreen.locator('.content-fade-layer[inert]').first().waitFor({ state: 'detached' });
+
+  await page.getByRole('link', { name: /展开月历/ }).tap();
+  await heading('月历').waitFor();
+  assert.equal(await screenStack.getAttribute('data-transition'), 'push');
+  await currentScreen.getByRole('button', { name: '下个月' }).tap();
+  await currentScreen.getByRole('heading', { name: '2027年1月' }).waitFor();
+  await currentScreen.getByRole('button', { name: '上个月' }).tap();
+  await currentScreen.getByRole('link', { name: /12月5日/ }).tap();
+  await heading('日程').waitFor();
+  assert.equal(await screenStack.getAttribute('data-transition'), 'pop');
+  await currentScreen.getByRole('button', { name: /休息日.*全天/ }).waitFor();
   await page.getByRole('link', { name: '今天', exact: true }).tap();
   assert.equal(new URL(page.url()).hash, today);
   await page.locator('main:not([data-transition])').waitFor();
@@ -409,7 +495,7 @@ try {
       .evaluate(
         (bar) =>
           parseFloat(getComputedStyle(bar).paddingBottom) <= 22 &&
-          bar.getBoundingClientRect().height === 84,
+          bar.getBoundingClientRect().height === 88,
       ),
   );
   await checkStandaloneDock(newPage);
