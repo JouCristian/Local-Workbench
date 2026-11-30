@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { localDate } from '../../src/domain/dates';
+import { AssistantKeyboard, assistantViewportChanged } from './assistant-keyboard';
 
 interface InstallPrompt extends Event {
   prompt: () => Promise<unknown>;
@@ -7,7 +8,6 @@ interface InstallPrompt extends Event {
 
 let pendingInstall: InstallPrompt | null = null;
 const installChanged = 'workbench:install-changed';
-export const assistantViewportChanged = 'workbench:assistant-viewport-changed';
 const standaloneMode = matchMedia('(display-mode: standalone)');
 const isStandalone = () =>
   standaloneMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -50,8 +50,7 @@ export function observeViewport() {
     layoutHeight: window.innerHeight,
   });
   let assistantRestingFrame = viewportFrame();
-  let assistantKeyboardOpen = false;
-  let assistantInset = 0;
+  let assistantKeyboard: AssistantKeyboard | undefined;
   let lastFrameTime = 0;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -60,7 +59,8 @@ export function observeViewport() {
     const elapsed = Math.max(1, Math.min(17, time - lastFrameTime));
     lastFrameTime = time;
     const standalone = isStandalone();
-    root.dataset.mobileMode = standalone ? 'standalone' : 'browser';
+    const mobileMode = standalone ? 'standalone' : 'browser';
+    if (root.dataset.mobileMode !== mobileMode) root.dataset.mobileMode = mobileMode;
     root.toggleAttribute(
       'data-ios-standalone',
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
@@ -80,58 +80,37 @@ export function observeViewport() {
 
     const editing = isEditableElement(document.activeElement);
     const assistantEditing = editing && document.activeElement?.closest('.assistant-composer');
-    if (assistantEditing || assistantKeyboardOpen) {
+    let finishedAssistantKeyboard = false;
+    if (assistantEditing || assistantKeyboard) {
       const resting = assistantRestingFrame;
+      const visibleTop = viewportTop();
       const lift = Math.max(0, resting.height - viewport.height);
-      const pan = viewportTop() - resting.top;
-      if (lift > 0.5 || assistantInset > 0 || Math.abs(pan) > 0.5) {
+      const pan = visibleTop - resting.top;
+      if (assistantKeyboard || lift > 0.5 || Math.abs(pan) > 0.5) {
         // Ignore incomplete iOS geometry during the hand-off to the software keyboard.
         if (viewport.height < Math.min(120, resting.height * 0.3)) return;
-        const dockHeight = document.querySelector<HTMLElement>('.tab-bar')?.offsetHeight ?? 0;
-        const frameHeight = standalone ? resting.layoutHeight : resting.height;
-        const restingGap = Math.max(0, frameHeight - resting.height);
-        const target = lift + restingGap * Math.min(1, lift / 128);
-        const distance = target - assistantInset;
-        const previousInset = assistantInset;
-        // Follow small reports directly. When WebKit batches them, ease the bottom edge into place.
-        const step = Math.min(elapsed * 1.8, Math.max(3, Math.abs(distance) * 0.35));
-        assistantInset =
-          reducedMotion.matches || Math.abs(distance) <= step
-            ? target
-            : assistantInset + Math.sign(distance) * step;
-        if (assistantInset > 0 || Math.abs(pan) > 0.5) {
-          const dockRatio = Math.min(1, assistantInset / Math.max(128, dockHeight + 16));
-          root.style.setProperty('--visible-height', `${viewport.height}px`);
-          root.style.setProperty('--visible-top', `${viewportTop()}px`);
-          root.style.setProperty('--assistant-frame-height', `${frameHeight}px`);
-          root.style.setProperty('--assistant-frame-top', `${standalone ? 0 : resting.top}px`);
-          root.style.setProperty('--assistant-pan', `${pan}px`);
-          root.style.setProperty('--assistant-inset', `${assistantInset}px`);
-          root.style.setProperty('--assistant-keyboard-progress', String(dockRatio));
-          root.style.setProperty('--assistant-dock-shift', `${dockHeight * dockRatio}px`);
-          root.toggleAttribute('data-assistant-keyboard', true);
-          root.toggleAttribute('data-assistant-keyboard-covered', dockRatio === 1);
-          root.toggleAttribute('data-mobile-keyboard', true);
-          assistantKeyboardOpen = true;
-          if (assistantInset !== previousInset) {
-            window.dispatchEvent(new Event(assistantViewportChanged));
-          }
-          if (assistantInset !== target) queue();
-          return;
+        if (assistantEditing) assistantKeyboard ??= AssistantKeyboard.forField(assistantEditing);
+        if (assistantKeyboard) {
+          const height = standalone ? resting.layoutHeight : resting.height;
+          const gap = Math.max(0, height - resting.height);
+          const status = assistantKeyboard.update({
+            height,
+            top: standalone ? 0 : resting.top,
+            inset: lift + gap * Math.min(1, lift / 128),
+            pan: Math.abs(pan) > 0.5 ? pan : 0,
+            visibleHeight: viewport.height,
+            visibleTop,
+            time,
+            elapsed,
+            reducedMotion: reducedMotion.matches,
+          });
+          if (status === 'moving') queue();
+          if (status !== 'closed') return;
+          assistantKeyboard.release();
+          assistantKeyboard = undefined;
+          finishedAssistantKeyboard = true;
         }
       }
-    }
-    const finishedAssistantKeyboard = assistantKeyboardOpen;
-    if (finishedAssistantKeyboard) {
-      root.removeAttribute('data-assistant-keyboard');
-      root.removeAttribute('data-assistant-keyboard-covered');
-      root.style.removeProperty('--assistant-keyboard-progress');
-      root.style.removeProperty('--assistant-dock-shift');
-      root.style.removeProperty('--assistant-frame-height');
-      root.style.removeProperty('--assistant-frame-top');
-      root.style.removeProperty('--assistant-pan');
-      root.style.removeProperty('--assistant-inset');
-      assistantKeyboardOpen = false;
     }
 
     if (!editing) {

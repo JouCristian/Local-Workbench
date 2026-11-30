@@ -81,6 +81,30 @@
   flex-direction: column;
 }
 
+.assistant-page[data-keyboard-moving] {
+  overflow: clip;
+}
+
+.assistant-page:is(:focus-within, [data-keyboard-moving])
+  > :is(.assistant-reading, .assistant-composer-area) {
+  will-change: transform;
+}
+
+.assistant-page[data-keyboard-moving] .assistant-composer-area {
+  position: relative;
+  z-index: 1;
+}
+
+/* A raised composer also masks the unread rows below it when browsing earlier messages. */
+.assistant-page[data-keyboard-moving] .assistant-composer-area::after {
+  position: absolute;
+  inset: 100% 0 auto;
+  height: 100vh;
+  background: inherit;
+  pointer-events: none;
+  content: '';
+}
+
 :root[data-theme='light'] .assistant-page {
   --assistant-muted: var(--text-secondary);
   --assistant-accent-text: #005fc3;

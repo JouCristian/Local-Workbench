@@ -142,12 +142,14 @@ export async function checkAssistant(browser, origin, options) {
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );
           const reading = document.querySelector('.assistant-reading');
+          const form = document.querySelector('.assistant-composer');
+          const chat = document.querySelector('.assistant-chat');
           const shell = document.querySelector('.app-frame');
           return {
             header: document.querySelector('.assistant-top-nav').getBoundingClientRect().top - top,
-            composer:
-              document.querySelector('.assistant-composer-area').getBoundingClientRect().bottom -
-              top,
+            composer: form.getBoundingClientRect().bottom - top,
+            chatBottom: chat.getBoundingClientRect().bottom - top,
+            readingHeight: reading.clientHeight,
             bottomGap: reading.scrollHeight - reading.scrollTop - reading.clientHeight,
             framePosition: getComputedStyle(shell).position,
             frameHeight: shell.offsetHeight,
@@ -191,6 +193,11 @@ export async function checkAssistant(browser, origin, options) {
       assert.equal(frame.framePosition, 'fixed');
       assert.equal(frame.frameHeight, resting.frameHeight);
       assert.equal(frame.frameTop, resting.frameTop);
+      assert.equal(
+        frame.readingHeight,
+        resting.readingHeight,
+        'the chat viewport must not reflow mid-animation',
+      );
       assert(Math.abs(frame.header - resting.header) < 1);
       assert(frame.composer < lastBottom, 'composer must rise throughout keyboard opening');
       assert(
@@ -200,6 +207,10 @@ export async function checkAssistant(browser, origin, options) {
       assert(
         Math.abs(frame.bottomGap) < 2,
         `chat must keep its bottom pinned during resize (${lift}px, gap ${frame.bottomGap}px)`,
+      );
+      assert(
+        Math.abs(resting.composer - frame.composer - (resting.chatBottom - frame.chatBottom)) < 2,
+        'latest message and composer must travel together',
       );
       lastBottom = frame.composer;
     }

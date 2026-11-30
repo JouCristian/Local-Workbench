@@ -18,7 +18,7 @@ import {
 import { formatDate } from '../../src/domain/dates';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
-import { assistantViewportChanged } from './platform';
+import { assistantViewportChanged } from './assistant-keyboard';
 import {
   appendDemoMessage,
   assistantKey,
@@ -209,6 +209,11 @@ export function AssistantPage({
     (message) => message.role === 'assistant' && message.action?.status === 'pending',
   );
 
+  function followLatest(follow: boolean) {
+    pinned.current = follow;
+    readingArea.current?.toggleAttribute('data-follow-latest', follow);
+  }
+
   useLayoutEffect(() => {
     if (!active) setPanel(null);
   }, [active]);
@@ -294,7 +299,7 @@ export function AssistantPage({
     setDraft('');
     setAnimateThread(null);
     setPanel(null);
-    pinned.current = true;
+    followLatest(true);
     update((current) => ({ ...current, activeId: id }));
   }
 
@@ -302,7 +307,7 @@ export function AssistantPage({
     const value = text.trim();
     if (!active || !value) return;
     const threadId = session?.id ?? crypto.randomUUID();
-    pinned.current = true;
+    followLatest(true);
     setAnimateThread(threadId);
     setDraft('');
     setPanel(null);
@@ -347,10 +352,12 @@ export function AssistantPage({
       <div
         className="assistant-reading"
         ref={readingArea}
+        data-follow-latest={pinned.current || undefined}
         onScroll={({ currentTarget }) => {
           if (readingHeight.current !== currentTarget.clientHeight) return;
-          pinned.current =
-            currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64;
+          followLatest(
+            currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 64,
+          );
         }}
       >
         <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
@@ -448,8 +455,7 @@ export function AssistantPage({
               event.preventDefault();
               const reading = readingArea.current;
               if (reading) {
-                pinned.current =
-                  reading.scrollHeight - reading.scrollTop - reading.clientHeight < 64;
+                followLatest(reading.scrollHeight - reading.scrollTop - reading.clientHeight < 64);
               }
               // Give WebKit an out-of-view focus target for the native keyboard reveal.
               const previous = field.style.transform;
