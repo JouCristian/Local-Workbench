@@ -627,7 +627,19 @@ img {
 }
 
 :root[data-assistant-keyboard] .app-frame {
+  inset: var(--assistant-frame-top) 0 auto;
+  height: var(--assistant-frame-height);
+  padding-bottom: var(--assistant-inset);
   overflow: clip;
+}
+
+:root[data-assistant-keyboard] .app-frame > :is(.assistant-top-nav, .screen-stack, .tab-bar) {
+  translate: 0 var(--assistant-pan);
+}
+
+:root[data-assistant-keyboard] .assistant-top-nav {
+  position: relative;
+  flex: none;
 }
 
 :root[data-assistant-keyboard][data-mobile-keyboard] .tab-bar {

@@ -18,6 +18,7 @@ import {
 import { formatDate } from '../../src/domain/dates';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
+import { assistantViewportChanged } from './platform';
 import {
   appendDemoMessage,
   assistantKey,
@@ -227,12 +228,17 @@ export function AssistantPage({
   useEffect(() => {
     const area = readingArea.current;
     if (!active || !area) return;
-    const observer = new ResizeObserver(() => {
+    const syncReadingPosition = () => {
       readingHeight.current = area.clientHeight;
       if (pinned.current) area.scrollTop = area.scrollHeight;
-    });
+    };
+    const observer = new ResizeObserver(syncReadingPosition);
     observer.observe(area);
-    return () => observer.disconnect();
+    window.addEventListener(assistantViewportChanged, syncReadingPosition);
+    return () => {
+      window.removeEventListener(assistantViewportChanged, syncReadingPosition);
+      observer.disconnect();
+    };
   }, [active]);
 
   useEffect(() => {
@@ -431,6 +437,28 @@ export function AssistantPage({
             }
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onTouchEnd={(event) => {
+              const field = event.currentTarget;
+              if (
+                !('standalone' in navigator) ||
+                field === document.activeElement ||
+                event.touches.length
+              )
+                return;
+              event.preventDefault();
+              const reading = readingArea.current;
+              if (reading) {
+                pinned.current =
+                  reading.scrollHeight - reading.scrollTop - reading.clientHeight < 64;
+              }
+              // Give WebKit an out-of-view focus target for the native keyboard reveal.
+              const previous = field.style.transform;
+              field.style.transform = 'translateY(-200vh)';
+              field.focus({ preventScroll: true });
+              requestAnimationFrame(() => {
+                field.style.transform = previous;
+              });
+            }}
             onKeyDown={(event) => {
               if (
                 event.key !== 'Enter' ||

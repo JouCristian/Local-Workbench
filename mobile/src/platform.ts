@@ -7,6 +7,7 @@ interface InstallPrompt extends Event {
 
 let pendingInstall: InstallPrompt | null = null;
 const installChanged = 'workbench:install-changed';
+export const assistantViewportChanged = 'workbench:assistant-viewport-changed';
 const standaloneMode = matchMedia('(display-mode: standalone)');
 const isStandalone = () =>
   standaloneMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
@@ -41,16 +42,23 @@ export function observeViewport() {
   let lastWidth = viewport?.width ?? window.innerWidth;
   let restingHeight = viewport?.height ?? window.innerHeight;
   let wasKeyboardOpen = false;
+  const viewportTop = () =>
+    viewport ? Math.max(viewport.offsetTop, viewport.pageTop - window.scrollY) : 0;
   const viewportFrame = () => ({
     height: viewport?.height ?? window.innerHeight,
-    top: viewport?.offsetTop ?? 0,
+    top: viewportTop(),
     layoutHeight: window.innerHeight,
   });
   let assistantRestingFrame = viewportFrame();
   let assistantKeyboardOpen = false;
+  let assistantInset = 0;
+  let lastFrameTime = 0;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
-  const sync = () => {
+  const sync = (time = performance.now()) => {
     frame = 0;
+    const elapsed = Math.max(1, Math.min(17, time - lastFrameTime));
+    lastFrameTime = time;
     const standalone = isStandalone();
     root.dataset.mobileMode = standalone ? 'standalone' : 'browser';
     root.toggleAttribute(
@@ -73,38 +81,56 @@ export function observeViewport() {
     const editing = isEditableElement(document.activeElement);
     const assistantEditing = editing && document.activeElement?.closest('.assistant-composer');
     if (assistantEditing || assistantKeyboardOpen) {
-      // Keep following the visible viewport after blur while the keyboard is still retracting.
-      const lift = Math.max(0, assistantRestingFrame.height - viewport.height);
-      const pan = viewport.offsetTop - assistantRestingFrame.top;
-      if (lift > 0.5 || Math.abs(pan) > 0.5) {
+      const resting = assistantRestingFrame;
+      const lift = Math.max(0, resting.height - viewport.height);
+      const pan = viewportTop() - resting.top;
+      if (lift > 0.5 || assistantInset > 0 || Math.abs(pan) > 0.5) {
+        // Ignore incomplete iOS geometry during the hand-off to the software keyboard.
+        if (viewport.height < Math.min(120, resting.height * 0.3)) return;
         const dockHeight = document.querySelector<HTMLElement>('.tab-bar')?.offsetHeight ?? 0;
-        const progress = Math.min(1, lift / Math.max(128, dockHeight));
-        // Standalone can start with a shorter visual viewport before any keyboard appears.
-        const restingGap = standalone
-          ? Math.max(0, assistantRestingFrame.layoutHeight - assistantRestingFrame.height)
-          : 0;
-        const top = standalone
-          ? viewport.offsetTop - assistantRestingFrame.top * (1 - progress)
-          : viewport.offsetTop;
-        root.style.setProperty(
-          '--visible-height',
-          `${viewport.height + restingGap * (1 - progress)}px`,
-        );
-        root.style.setProperty('--visible-top', `${top}px`);
-        root.style.setProperty('--assistant-keyboard-progress', String(progress));
-        root.style.setProperty('--assistant-dock-shift', `${dockHeight * progress}px`);
-        root.toggleAttribute('data-assistant-keyboard', true);
-        root.toggleAttribute('data-assistant-keyboard-covered', progress === 1);
-        root.toggleAttribute('data-mobile-keyboard', true);
-        assistantKeyboardOpen = true;
-        return;
+        const frameHeight = standalone ? resting.layoutHeight : resting.height;
+        const restingGap = Math.max(0, frameHeight - resting.height);
+        const target = lift + restingGap * Math.min(1, lift / 128);
+        const distance = target - assistantInset;
+        const previousInset = assistantInset;
+        // Follow small reports directly. When WebKit batches them, ease the bottom edge into place.
+        const step = Math.min(elapsed * 1.8, Math.max(3, Math.abs(distance) * 0.35));
+        assistantInset =
+          reducedMotion.matches || Math.abs(distance) <= step
+            ? target
+            : assistantInset + Math.sign(distance) * step;
+        if (assistantInset > 0 || Math.abs(pan) > 0.5) {
+          const dockRatio = Math.min(1, assistantInset / Math.max(128, dockHeight + 16));
+          root.style.setProperty('--visible-height', `${viewport.height}px`);
+          root.style.setProperty('--visible-top', `${viewportTop()}px`);
+          root.style.setProperty('--assistant-frame-height', `${frameHeight}px`);
+          root.style.setProperty('--assistant-frame-top', `${standalone ? 0 : resting.top}px`);
+          root.style.setProperty('--assistant-pan', `${pan}px`);
+          root.style.setProperty('--assistant-inset', `${assistantInset}px`);
+          root.style.setProperty('--assistant-keyboard-progress', String(dockRatio));
+          root.style.setProperty('--assistant-dock-shift', `${dockHeight * dockRatio}px`);
+          root.toggleAttribute('data-assistant-keyboard', true);
+          root.toggleAttribute('data-assistant-keyboard-covered', dockRatio === 1);
+          root.toggleAttribute('data-mobile-keyboard', true);
+          assistantKeyboardOpen = true;
+          if (assistantInset !== previousInset) {
+            window.dispatchEvent(new Event(assistantViewportChanged));
+          }
+          if (assistantInset !== target) queue();
+          return;
+        }
       }
     }
-    if (assistantKeyboardOpen) {
+    const finishedAssistantKeyboard = assistantKeyboardOpen;
+    if (finishedAssistantKeyboard) {
       root.removeAttribute('data-assistant-keyboard');
       root.removeAttribute('data-assistant-keyboard-covered');
       root.style.removeProperty('--assistant-keyboard-progress');
       root.style.removeProperty('--assistant-dock-shift');
+      root.style.removeProperty('--assistant-frame-height');
+      root.style.removeProperty('--assistant-frame-top');
+      root.style.removeProperty('--assistant-pan');
+      root.style.removeProperty('--assistant-inset');
       assistantKeyboardOpen = false;
     }
 
@@ -127,11 +153,13 @@ export function observeViewport() {
     if (standalone && !keyboardOpen) {
       root.style.removeProperty('--visible-height');
       root.style.removeProperty('--visible-top');
+      if (finishedAssistantKeyboard) window.dispatchEvent(new Event(assistantViewportChanged));
       return;
     }
 
     root.style.setProperty('--visible-height', `${viewport.height}px`);
     root.style.setProperty('--visible-top', `${viewport.offsetTop}px`);
+    if (finishedAssistantKeyboard) window.dispatchEvent(new Event(assistantViewportChanged));
   };
   const queue = () => {
     if (!frame) frame = requestAnimationFrame(sync);
@@ -142,6 +170,7 @@ export function observeViewport() {
   standaloneMode.addEventListener('change', queue);
   viewport?.addEventListener('resize', queue);
   viewport?.addEventListener('scroll', queue);
+  window.addEventListener('scroll', queue, { passive: true });
   window.addEventListener('resize', queue);
   window.addEventListener('orientationchange', queue);
   window.addEventListener('pageshow', queue);

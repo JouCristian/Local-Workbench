@@ -127,6 +127,9 @@ export async function checkAssistant(browser, origin, options) {
     await page
       .locator('.assistant-pane > .content-fade-layer[inert]')
       .waitFor({ state: 'detached' });
+    await page.locator('.assistant-reading').evaluate((area) => {
+      area.scrollTop = area.scrollHeight;
+    });
     async function keyboardFrame(lift, top) {
       return page.evaluate(
         async ({ lift, top }) => {
@@ -139,23 +142,44 @@ export async function checkAssistant(browser, origin, options) {
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );
           const reading = document.querySelector('.assistant-reading');
+          const shell = document.querySelector('.app-frame');
           return {
             header: document.querySelector('.assistant-top-nav').getBoundingClientRect().top - top,
             composer:
               document.querySelector('.assistant-composer-area').getBoundingClientRect().bottom -
               top,
             bottomGap: reading.scrollHeight - reading.scrollTop - reading.clientHeight,
-            framePosition: getComputedStyle(document.querySelector('.app-frame')).position,
+            framePosition: getComputedStyle(shell).position,
+            frameHeight: shell.offsetHeight,
+            frameTop: shell.offsetTop,
           };
         },
         { lift, top },
       );
     }
     const resting = await keyboardFrame(0, 0);
-    await field.focus();
+    assert(Math.abs(resting.bottomGap) < 2);
+    await field.evaluate((textarea) => {
+      textarea.addEventListener(
+        'focus',
+        () => {
+          textarea.dataset.protectedFocus = String(textarea.style.transform !== '');
+        },
+        { once: true },
+      );
+    });
+    await field.tap();
+    assert.equal(await field.getAttribute('data-protected-focus'), 'true');
+    await page.waitForFunction(() => {
+      const field = document.querySelector('.assistant-composer textarea');
+      return field === document.activeElement && field.style.transform === '';
+    });
     const panFirst = await keyboardFrame(0, 6);
     assert(Math.abs(panFirst.header - resting.header) < 1);
     assert(Math.abs(panFirst.composer - resting.composer) < 1);
+    const incomplete = await keyboardFrame(await page.evaluate(() => innerHeight - 59 - 24), 6);
+    assert(Math.abs(incomplete.header - resting.header) < 1);
+    assert(Math.abs(incomplete.composer - resting.composer) < 1);
     let lastBottom = resting.composer;
     for (const [lift, top] of [
       [28, 0],
@@ -165,9 +189,18 @@ export async function checkAssistant(browser, origin, options) {
     ]) {
       const frame = await keyboardFrame(lift, top);
       assert.equal(frame.framePosition, 'fixed');
+      assert.equal(frame.frameHeight, resting.frameHeight);
+      assert.equal(frame.frameTop, resting.frameTop);
       assert(Math.abs(frame.header - resting.header) < 1);
       assert(frame.composer < lastBottom, 'composer must rise throughout keyboard opening');
-      assert(Math.abs(frame.bottomGap) < 2, 'chat must keep its bottom pinned during resize');
+      assert(
+        lastBottom - frame.composer < 86,
+        'a large native report must not snap to its endpoint',
+      );
+      assert(
+        Math.abs(frame.bottomGap) < 2,
+        `chat must keep its bottom pinned during resize (${lift}px, gap ${frame.bottomGap}px)`,
+      );
       lastBottom = frame.composer;
     }
     await page.locator('.tab-bar').waitFor({ state: 'hidden' });
@@ -179,6 +212,7 @@ export async function checkAssistant(browser, origin, options) {
             visualViewport.offsetTop,
         ) < 1,
     );
+    lastBottom = (await keyboardFrame(240, 21)).composer;
     await field.blur();
     const beforeClose = await keyboardFrame(240, 21);
     assert(
@@ -197,8 +231,9 @@ export async function checkAssistant(browser, origin, options) {
       assert(Math.abs(frame.bottomGap) < 2);
       lastBottom = frame.composer;
     }
-    assert(Math.abs(lastBottom - resting.composer) < 1);
     await page.locator('.tab-bar').waitFor({ state: 'visible' });
+    await page.locator('html[data-assistant-keyboard]').waitFor({ state: 'detached' });
+    assert(Math.abs((await keyboardFrame(0, 0)).composer - resting.composer) < 1);
     await createConversation();
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await send('请帮我修改桌面上的真实任务');
