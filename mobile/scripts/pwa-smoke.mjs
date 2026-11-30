@@ -345,6 +345,88 @@ try {
   });
   await checkStandaloneDock(newPage);
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
+
+  // Sample the full entrance on a scrolled, short standalone screen.
+  await newPage.emulateMedia({ reducedMotion: 'no-preference' });
+  await newPage.setViewportSize({ width: 320, height: 540 });
+  await newPage.getByRole('link', { name: '工作台', exact: true }).tap();
+  await newPage.getByRole('heading', { name: '今天', level: 1 }).waitFor();
+  const home = newPage.locator('main');
+  const homeScroll = await home.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished));
+    element.scrollTop = 54;
+    return element.scrollTop;
+  });
+  assert(homeScroll > 0);
+  const allTasks = newPage.getByRole('button', { name: '查看全部' });
+  const standaloneSheet = newPage.getByRole('dialog');
+  const standalonePanel = standaloneSheet.locator('.workbench-sheet-panel');
+  // Tap without Playwright auto-scrolling the opener into the middle of the viewport.
+  const opener = await allTasks.boundingBox();
+  await newPage.touchscreen.tap(opener.x + opener.width / 2, opener.y + opener.height / 2);
+  const travel = await standalonePanel.evaluate((panel) => {
+    const slide = panel
+      .getAnimations()
+      .find((motion) => motion.animationName === 'workbench-sheet-enter');
+    slide.pause();
+    const duration = slide.effect.getComputedTiming().duration;
+    return {
+      landing: panel.closest('dialog').getBoundingClientRect().bottom - panel.offsetHeight,
+      frames: Array.from({ length: 21 }, (_, index) => {
+        slide.currentTime = (duration * index) / 20;
+        const { x, y } = panel.getBoundingClientRect();
+        return { x, y };
+      }),
+    };
+  });
+  travel.frames.forEach(({ x, y }, index) => {
+    assert(Math.abs(x - travel.frames[0].x) < 1, 'Sheet must not move sideways');
+    assert(y >= travel.landing - 1, 'Sheet must not overshoot its resting position');
+    if (index) assert(y <= travel.frames[index - 1].y + 1, 'Sheet must not reverse on entry');
+  });
+  assert(Math.abs(travel.frames.at(-1).y - travel.landing) < 1);
+
+  const listTitle = await standaloneSheet.getByRole('heading', { name: '今日待办' }).boundingBox();
+  await standaloneSheet.getByRole('button', { name: /整理签到记录 学生活动/ }).tap();
+  const taskTitle = await standaloneSheet
+    .getByRole('heading', { name: '整理签到记录' })
+    .boundingBox();
+  assert(Math.abs(listTitle.x - taskTitle.x) < 1 && Math.abs(listTitle.y - taskTitle.y) < 1);
+  await newPage.setViewportSize({ width: 844, height: 390 });
+  await newPage.waitForFunction(() => {
+    const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;
+    return Math.abs(bottom('.workbench-sheet-panel') - bottom('.tab-bar')) < 1;
+  });
+  await newPage.setViewportSize({ width: 320, height: 540 });
+  await standaloneSheet.getByRole('button', { name: '关闭详情' }).tap();
+  await standaloneSheet.waitFor({ state: 'hidden' });
+  assert.equal(await home.evaluate((element) => element.scrollTop), homeScroll);
+
+  // Interrupt the slide and confirm exit begins at the rendered position.
+  await allTasks.tap();
+  const interruptedY = await standalonePanel.evaluate((panel) => {
+    const slide = panel
+      .getAnimations()
+      .find((motion) => motion.animationName === 'workbench-sheet-enter');
+    slide.pause();
+    slide.currentTime = 64;
+    const { y } = panel.getBoundingClientRect();
+    panel.closest('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+    return y;
+  });
+  await newPage.locator('.workbench-sheet[data-closing]').waitFor();
+  const exitY = await standalonePanel.evaluate((panel) => {
+    const slide = panel
+      .getAnimations()
+      .find((motion) => motion.animationName === 'workbench-sheet-exit');
+    slide.pause();
+    slide.currentTime = 0;
+    const { y } = panel.getBoundingClientRect();
+    slide.finish();
+    return y;
+  });
+  assert(Math.abs(interruptedY - exitY) < 1);
+  await standaloneSheet.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   console.log(
     `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: workbench details, demo task persistence, pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,

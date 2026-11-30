@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownToLine,
   Check,
@@ -116,16 +117,19 @@ function WorkbenchSheet({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const scrim = useRef<HTMLDivElement>(null);
   const titleHeading = useRef<HTMLHeadingElement>(null);
   const [closing, setClosing] = useState(false);
 
   useLayoutEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
-  }, []);
-
-  useLayoutEffect(() => {
-    titleHeading.current?.focus({ preventScroll: true });
+    const heading = titleHeading.current;
+    if (!element || !heading) return;
+    if (!element.open) {
+      heading.setAttribute('autofocus', '');
+      element.showModal();
+    }
+    heading.focus({ preventScroll: true });
   }, [title]);
 
   function dismiss() {
@@ -133,10 +137,16 @@ function WorkbenchSheet({
     const { transform, opacity } = getComputedStyle(panel.current);
     panel.current.style.setProperty('--workbench-exit-transform', transform);
     panel.current.style.setProperty('--workbench-exit-opacity', opacity);
+    if (scrim.current) {
+      scrim.current.style.setProperty(
+        '--workbench-exit-opacity',
+        getComputedStyle(scrim.current).opacity,
+      );
+    }
     setClosing(true);
   }
 
-  return (
+  return createPortal(
     <dialog
       ref={dialog}
       className="workbench-sheet"
@@ -150,6 +160,7 @@ function WorkbenchSheet({
         if (event.target === event.currentTarget) dismiss();
       }}
     >
+      <div ref={scrim} className="workbench-sheet-scrim" aria-hidden="true" />
       <div
         ref={panel}
         className="workbench-sheet-panel"
@@ -161,38 +172,43 @@ function WorkbenchSheet({
         }}
       >
         <header className="workbench-sheet-heading">
-          {onBack && (
-            <button type="button" className="workbench-sheet-action" onClick={onBack}>
-              <ChevronLeft aria-hidden="true" />
-              <span>返回待办</span>
-            </button>
-          )}
           <div className="workbench-sheet-title">
             <p>演示数据</p>
             <h2 id="workbench-sheet-title" ref={titleHeading} tabIndex={-1}>
               {title}
             </h2>
           </div>
-          <button
-            type="button"
-            className="workbench-sheet-action workbench-sheet-close"
-            aria-label="关闭详情"
-            onClick={dismiss}
-          >
-            <span>
-              <X aria-hidden="true" />
-            </span>
-          </button>
+          <div className="workbench-sheet-actions">
+            {onBack && (
+              <button
+                type="button"
+                aria-label="返回待办"
+                className="workbench-sheet-action"
+                onClick={onBack}
+              >
+                <span>
+                  <ChevronLeft aria-hidden="true" />
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="workbench-sheet-action workbench-sheet-close"
+              aria-label="关闭详情"
+              onClick={dismiss}
+            >
+              <span>
+                <X aria-hidden="true" />
+              </span>
+            </button>
+          </div>
         </header>
-        <div
-          key={title}
-          className="workbench-sheet-content"
-          data-step={withinTodos ? (onBack ? 'detail' : 'list') : undefined}
-        >
+        <div key={title} className="workbench-sheet-content" data-step={withinTodos || undefined}>
           {children}
         </div>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
