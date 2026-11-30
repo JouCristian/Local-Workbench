@@ -22,6 +22,12 @@ const checkDock = (page) =>
     );
   });
 
+const checkStandaloneDock = (page) =>
+  page.waitForFunction(() => {
+    const bar = document.querySelector('.tab-bar');
+    return bar && Math.abs(bar.getBoundingClientRect().bottom - innerHeight) < 1 && scrollY === 0;
+  });
+
 try {
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
   const context = await browser.newContext({
@@ -170,12 +176,18 @@ try {
   await tab('日程').tap();
   await heading('日程').waitFor();
   const newPage = await context.newPage();
-  await newPage.addInitScript(() =>
-    Object.defineProperty(navigator, 'standalone', { value: true }),
-  );
+  await newPage.setViewportSize({ width: 430, height: 932 });
+  await newPage.addInitScript(() => {
+    Object.defineProperty(navigator, 'standalone', { value: true });
+    // Model the height that WebKit can report on iPhone Home Screen launch.
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 59,
+    });
+  });
   await newPage.goto(`${origin}/#/me/settings`);
   await newPage.getByRole('heading', { name: '设置', exact: true }).waitFor();
-  await checkDock(newPage);
+  await checkStandaloneDock(newPage);
   assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
   assert.equal(await newPage.locator('html').getAttribute('data-theme'), 'light');
   await newPage.evaluate(() =>
@@ -186,11 +198,35 @@ try {
       .locator('.tab-bar')
       .evaluate(
         (bar) =>
-          parseFloat(getComputedStyle(bar).paddingBottom) <= 34 &&
+          parseFloat(getComputedStyle(bar).paddingBottom) <= 22 &&
           bar.getBoundingClientRect().height <= 80,
       ),
   );
-  await checkDock(newPage);
+  await checkStandaloneDock(newPage);
+  await newPage.setViewportSize({ width: 932, height: 430 });
+  await checkStandaloneDock(newPage);
+  await newPage.setViewportSize({ width: 430, height: 932 });
+  await checkStandaloneDock(newPage);
+  await newPage.evaluate(() => {
+    const input = document.createElement('input');
+    document.body.append(input);
+    input.focus({ preventScroll: true });
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 300,
+    });
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await newPage.locator('.tab-bar').waitFor({ state: 'hidden' });
+  await newPage.evaluate(() => {
+    document.querySelector('body > input')?.remove();
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 59,
+    });
+    visualViewport.dispatchEvent(new Event('resize'));
+  });
+  await checkStandaloneDock(newPage);
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
   assert.deepEqual(errors, []);
   console.log(

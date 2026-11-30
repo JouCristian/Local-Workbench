@@ -44,7 +44,8 @@ export function observeViewport() {
 
   const sync = () => {
     frame = 0;
-    root.dataset.mobileMode = isStandalone() ? 'standalone' : 'browser';
+    const standalone = isStandalone();
+    root.dataset.mobileMode = standalone ? 'standalone' : 'browser';
     root.toggleAttribute(
       'data-ios-standalone',
       (navigator as Navigator & { standalone?: boolean }).standalone === true,
@@ -69,6 +70,14 @@ export function observeViewport() {
       window.scrollTo(0, 0);
     }
     wasKeyboardOpen = keyboardOpen;
+
+    // WebKit can report a shorter visual viewport on standalone launch. Use the
+    // full layout viewport until the soft keyboard requires visual viewport sizing.
+    if (standalone && !keyboardOpen) {
+      root.style.removeProperty('--visible-height');
+      root.style.removeProperty('--visible-top');
+      return;
+    }
 
     root.style.setProperty('--visible-height', `${viewport.height}px`);
     root.style.setProperty('--visible-top', `${viewport.offsetTop}px`);

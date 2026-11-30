@@ -25,8 +25,7 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-top: env(safe-area-inset-top, 0px);
   --device-bottom: env(safe-area-inset-bottom, 0px);
-  /* Hug the bottom edge on browser toolbars while clearing the iPhone Home Indicator cleanly. */
-  --safe-bottom: clamp(4px, calc(min(var(--device-bottom), 34px) - 10px), 24px);
+  --safe-bottom: 4px;
 
   --ease-ios-standard: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-ios-decel: cubic-bezier(0.22, 1, 0.36, 1);
@@ -75,7 +74,10 @@ body,
 
 /* iOS translucent status bar draws system indicators above the app canvas. */
 :root[data-ios-standalone] #root {
-  background: linear-gradient(var(--mobile-background) 0 var(--safe-top), transparent var(--safe-top));
+  background: linear-gradient(
+    var(--mobile-background) 0 var(--safe-top),
+    transparent var(--safe-top)
+  );
 }
 
 *,
@@ -135,6 +137,16 @@ img {
   background: var(--mobile-background);
   --inset-left: calc(var(--side-space) + var(--safe-left));
   --inset-right: calc(var(--side-space) + var(--safe-right));
+}
+
+:root[data-mobile-mode='standalone']:not([data-mobile-keyboard]) .app-frame {
+  position: fixed;
+  inset: 0;
+  height: auto;
+}
+
+:root[data-mobile-mode='standalone'] {
+  --safe-bottom: clamp(4px, calc(var(--device-bottom) - 12px), 22px);
 }
 
 @media (min-width: 560px) {
@@ -885,7 +897,7 @@ img {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root,
+  .app-frame,
   .tab-bar,
   .grouped-card,
   .week-panel,
