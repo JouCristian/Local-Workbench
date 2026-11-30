@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArrowDownToLine,
-  ArrowUpRight,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +32,7 @@ import {
   useStandalone,
   useToday,
 } from './platform';
+import { Workbench, WorkbenchHeader } from './Workbench';
 
 const navigation = [
   { id: 'today', label: '工作台', Icon: House },
@@ -100,32 +100,6 @@ function Empty({ icon, title, children }: { icon: ReactNode; title: string; chil
         <p>{children}</p>
       </div>
     </div>
-  );
-}
-
-function Workbench({ today }: { today: string }) {
-  return (
-    <>
-      <Header title="工作台" subtitle={dateLabel(today)} />
-      <section className="week-panel" aria-labelledby="week-heading">
-        <div className="section-heading">
-          <h2 id="week-heading">本周</h2>
-          <a href={scheduleLink(today)} className="quiet-link">
-            查看日程
-            <ArrowUpRight aria-hidden="true" />
-          </a>
-        </div>
-        <Week date={today} today={today} />
-      </section>
-      <section className="agenda" aria-labelledby="today-heading">
-        <div className="section-heading">
-          <h2 id="today-heading">今日安排</h2>
-        </div>
-        <Empty icon={<CalendarDays />} title="日程暂未接入">
-          可以先浏览日期。桌面日程暂未同步到移动端。
-        </Empty>
-      </section>
-    </>
   );
 }
 
@@ -356,7 +330,7 @@ export function App() {
   }, [appearance]);
 
   const screens: Record<Screen, ReactNode> = {
-    today: <Workbench today={today} />,
+    today: <Workbench key={today} today={today} />,
     schedule: <Schedule date={date} today={today} />,
     assistant: (
       <>
@@ -381,37 +355,36 @@ export function App() {
 
   return (
     <div className="app-frame">
-      <header className="top-nav" data-scrolled={scrolled || undefined}>
-        <div className="top-nav-left">
-          {backHref ? (
-            <a href={backHref} className="nav-back">
-              <ChevronLeft aria-hidden="true" />
-              <span>返回</span>
-            </a>
-          ) : (
-            <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
-              <img src={logo} alt="" width="20" height="20" />
-              <span>Workbench</span>
-            </a>
-          )}
-        </div>
-        <span className="top-nav-title" aria-hidden="true">
-          {screenTitle[screen]}
-        </span>
-        <div className="top-nav-right">
-          {!online && (
-            <span className="offline-pill" role="status">
-              <CloudOff aria-hidden="true" />
-              离线
-            </span>
-          )}
-          {!standalone && screen === 'today' && (
-            <a href="#/install" className="nav-icon-btn" aria-label="安装到主屏幕">
-              <ArrowDownToLine aria-hidden="true" />
-            </a>
-          )}
-        </div>
-      </header>
+      {screen === 'today' ? (
+        <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
+      ) : (
+        <header className="top-nav" data-scrolled={scrolled || undefined}>
+          <div className="top-nav-left">
+            {backHref ? (
+              <a href={backHref} className="nav-back">
+                <ChevronLeft aria-hidden="true" />
+                <span>返回</span>
+              </a>
+            ) : (
+              <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
+                <img src={logo} alt="" width="20" height="20" />
+                <span>Workbench</span>
+              </a>
+            )}
+          </div>
+          <span className="top-nav-title" aria-hidden="true">
+            {screenTitle[screen]}
+          </span>
+          <div className="top-nav-right">
+            {!online && (
+              <span className="offline-pill" role="status">
+                <CloudOff aria-hidden="true" />
+                离线
+              </span>
+            )}
+          </div>
+        </header>
+      )}
       <main
         ref={mainRef}
         key={screen}

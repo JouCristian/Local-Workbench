@@ -42,7 +42,7 @@ try {
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
   const heading = (name) => page.getByRole('heading', { name, exact: true, level: 1 });
   await page.goto(origin);
-  await heading('工作台').waitFor();
+  await heading('今天').waitFor();
   await checkDock(page);
   assert.equal(await page.locator('html').getAttribute('data-mobile-mode'), 'browser');
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute('content'), '#000000');
@@ -119,6 +119,62 @@ try {
   await page.getByRole('link', { name: '安装到主屏幕', exact: true }).tap();
   await heading('安装到主屏幕').waitFor();
   await page.getByRole('link', { name: '返回', exact: true }).tap();
+  await heading('今天').waitFor();
+
+  for (const name of ['接下来', '今日待办', '即将截止', '正在推进']) {
+    await page.getByRole('heading', { name, exact: true, level: 2 }).waitFor();
+  }
+  assert(await page.getByText('演示数据', { exact: true }).isVisible());
+  assert(await page.getByText('2 / 5 已完成', { exact: true }).isVisible());
+
+  const sheet = page.getByRole('dialog');
+  const openSchedule = page.getByRole('button', { name: /整理活动素材/ });
+  await openSchedule.tap();
+  await sheet.getByRole('heading', { name: '整理活动素材' }).waitFor();
+  assert.match(await sheet.textContent(), /15:00.*16:00/);
+  await page.locator('.workbench-sheet').tap({ position: { x: 16, y: 16 } });
+  await sheet.waitFor({ state: 'hidden' });
+
+  const taskCheck = page.getByRole('button', { name: '标记完成：完成宣讲会新闻稿' });
+  await page.getByRole('button', { name: /完成宣讲会新闻稿 学生活动/ }).tap();
+  await sheet.getByRole('heading', { name: '完成宣讲会新闻稿' }).waitFor();
+  await sheet.getByRole('button', { name: '标记为完成' }).tap();
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  assert.equal(await taskCheck.getAttribute('aria-pressed'), 'true');
+  assert(await page.getByText('3 / 5 已完成', { exact: true }).isVisible());
+  await page.reload();
+  await heading('今天').waitFor();
+  assert.equal(await taskCheck.getAttribute('aria-pressed'), 'true');
+  await taskCheck.tap();
+  assert(await page.getByText('2 / 5 已完成', { exact: true }).isVisible());
+
+  await page.getByRole('button', { name: '查看全部' }).tap();
+  await sheet.getByRole('heading', { name: '今日待办' }).waitFor();
+  assert.equal(await sheet.getByRole('listitem').count(), 5);
+  await sheet.getByRole('button', { name: /整理签到记录 学生活动/ }).tap();
+  await sheet.getByRole('heading', { name: '整理签到记录' }).waitFor();
+  await sheet.getByRole('button', { name: '返回待办' }).tap();
+  await sheet.getByRole('heading', { name: '今日待办' }).waitFor();
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: /提交活动总结/ }).tap();
+  await sheet.getByRole('heading', { name: '提交活动总结' }).waitFor();
+  assert.match(await sheet.textContent(), /截止于.+18:00/);
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: /一生一芯学习计划/ }).tap();
+  await sheet.getByRole('heading', { name: '一生一芯学习计划' }).waitFor();
+  assert.equal(await sheet.getByRole('progressbar').getAttribute('value'), '45');
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
+
+  await page.getByRole('banner').getByRole('link', { name: '我的' }).tap();
+  await heading('我的').waitFor();
+  await tab('日程').tap();
+  await heading('日程').waitFor();
   const todayLink = page.locator('.week-day[aria-current="date"]');
   const today = await todayLink.getAttribute('href');
   await todayLink.tap();
@@ -163,7 +219,7 @@ try {
     await checkDock(page);
     for (const name of ['工作台', '日程', 'AI 助手', '我的']) {
       await tab(name).tap();
-      await heading(name).waitFor();
+      await heading(name === '工作台' ? '今天' : name).waitFor();
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const bounds = await tab(name).boundingBox();
       assert(bounds.width >= 44 && bounds.height >= 44);
@@ -172,15 +228,28 @@ try {
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await tab('工作台').tap();
-  await heading('工作台').waitFor();
+  await heading('今天').waitFor();
   assert.equal(
     await page.locator('main').evaluate((el) => getComputedStyle(el).animationName),
     'none',
   );
+  await page.getByRole('button', { name: '查看全部' }).tap();
+  assert.equal(
+    await sheet
+      .locator('.workbench-sheet-panel')
+      .evaluate((panel) => getComputedStyle(panel).animationName),
+    'workbench-fade',
+  );
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
 
   await context.setOffline(true);
   await page.reload();
-  await heading('工作台').waitFor();
+  await heading('今天').waitFor();
+  await openSchedule.tap();
+  await sheet.getByRole('heading', { name: '整理活动素材' }).waitFor();
+  await sheet.getByRole('button', { name: '关闭详情' }).tap();
+  await sheet.waitFor({ state: 'hidden' });
   await tab('日程').tap();
   await heading('日程').waitFor();
   const newPage = await context.newPage();
@@ -278,7 +347,7 @@ try {
   assert(await newPage.getByText('独立 WebApp', { exact: true }).isVisible());
   assert.deepEqual(errors, []);
   console.log(
-    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
+    `PASS ${useWebKit ? 'WebKit / iPhone emulation' : 'Chromium / Android emulation'}: workbench details, demo task persistence, pinned navigation, viewport changes, saved appearance, install assets, reduced motion and offline launch`,
   );
 } finally {
   await browser?.close();
