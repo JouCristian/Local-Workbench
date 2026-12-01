@@ -22,6 +22,7 @@ const configured =
   /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(projectUrl) &&
   /^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey);
 let client: SupabaseClient | null = null;
+let resetMailClient: SupabaseClient | null = null;
 const loadedClient = configured
   ? import('@supabase/supabase-js')
       .then(({ createClient }) => {
@@ -53,20 +54,26 @@ export function cloudAvatar(url: string | null) {
   }
 }
 
-const recoveryKey = `workbench:cloud-recovery:${projectUrl}`;
-let recoveryOwner: string | null = null;
-function recoveryIdentity() {
+type PasswordLinkMode = 'recovery' | 'invite';
+type EmailLinkMode = PasswordLinkMode | 'signup';
+
+const passwordLinkKey = `workbench:cloud-recovery:${projectUrl}`;
+let passwordLinkOwner: string | null = null;
+function pendingPasswordMode(uid: string): PasswordLinkMode | undefined {
+  let owner = passwordLinkOwner;
   try {
-    return localStorage.getItem(recoveryKey);
+    owner = localStorage.getItem(passwordLinkKey);
   } catch {
-    return recoveryOwner;
+    /* Keep the in-memory owner when storage is unavailable. */
   }
+  if (owner === uid) return 'recovery';
+  if (owner === `invite:${uid}`) return 'invite';
 }
-function setRecoveryIdentity(uid: string | null) {
-  recoveryOwner = uid;
+function setPendingPasswordLink(uid: string | null, mode: PasswordLinkMode = 'recovery') {
+  passwordLinkOwner = uid && mode === 'invite' ? `invite:${uid}` : uid;
   try {
-    if (uid) localStorage.setItem(recoveryKey, uid);
-    else localStorage.removeItem(recoveryKey);
+    if (passwordLinkOwner) localStorage.setItem(passwordLinkKey, passwordLinkOwner);
+    else localStorage.removeItem(passwordLinkKey);
   } catch {
     /* Browser storage can be unavailable. */
   }
@@ -119,55 +126,103 @@ function messageFor(error: { code?: string; status?: number; name?: string }) {
   return '云端操作未完成，请重试。';
 }
 
-function callbackUrl(mode: 'signup' | 'recovery') {
-  return new URL(`/auth/callback?mode=${mode}`, location.origin).href;
+function emailLinkMode(value: string | null): EmailLinkMode | undefined {
+  if (value === 'invite' || value === 'recovery' || value === 'signup') return value;
 }
 
 // Strip authentication material before the router, worker, or any subsequent navigation.
 const callback = (() => {
-  if (location.pathname !== '/auth/callback') return;
+  const onCallbackPath = location.pathname === '/auth/callback';
   const query = new URLSearchParams(location.search);
   const fragment = new URLSearchParams(location.hash.slice(1));
+  const access_token = fragment.get('access_token');
+  const refresh_token = fragment.get('refresh_token');
+  if (!onCallbackPath && (location.pathname !== '/' || (!access_token && !refresh_token))) return;
+  const routedMode = emailLinkMode(query.get('mode'));
+  const providerMode = emailLinkMode(fragment.get('type'));
+  const mode = routedMode ?? providerMode;
+  const session = access_token && refresh_token ? { access_token, refresh_token } : null;
   history.replaceState(history.state, '', '/#/me/profile');
-  const recovery = query.get('mode') === 'recovery';
   return {
-    recovery,
-    token: fragment.get('token_hash') ?? query.get('token_hash'),
-    code: query.get('code'),
-    invalid: query.has('error') || fragment.has('error'),
+    mode,
+    session,
+    token: onCallbackPath ? (fragment.get('token_hash') ?? query.get('token_hash')) : null,
+    code: onCallbackPath ? query.get('code') : null,
+    invalid:
+      !mode ||
+      (query.has('mode') && !routedMode) ||
+      (Boolean(access_token || refresh_token) && (!session || providerMode !== mode)) ||
+      query.has('error') ||
+      fragment.has('error'),
   };
 })();
 
+export function hasPendingCloudEmailLink() {
+  return Boolean(
+    callback && !callback.invalid && (callback.session || callback.token || callback.code),
+  );
+}
+
+function clearEmailLink() {
+  if (!callback) return;
+  callback.session = null;
+  callback.token = null;
+  callback.code = null;
+}
+
 let callbackResult: Promise<string> | undefined;
-function consumeCallback() {
+async function consumeCallback(email?: string) {
+  if (!callback) return '';
+  if (!client) return '当前版本缺少云端认证配置。';
+  if (!hasPendingCloudEmailLink() || !callback.mode) {
+    clearEmailLink();
+    return callbackResult ?? '此验证链接无效或已过期，请重新申请。';
+  }
+  const auth = client.auth;
+  const { mode, session, token, code } = callback;
+  let verifiedEmailLinkUid: string | undefined;
+  if (session) {
+    // Standard provider emails can open in Safari while the PWA has separate browser storage.
+    // Verify the session's account before persisting it, and let the recipient confirm the email.
+    const identity = await auth.getUser(session.access_token);
+    if (identity.error) throw new Error(messageFor(identity.error));
+    const user = identity.data.user;
+    if (
+      !user?.email_confirmed_at ||
+      !email ||
+      user.email?.toLowerCase() !== email.trim().toLowerCase()
+    ) {
+      throw new Error('邮箱与邮件链接对应的账户不一致，请核对后重试。');
+    }
+    verifiedEmailLinkUid = user.id;
+  }
   return (callbackResult ??= (async () => {
-    if (!callback) return '';
-    if (!client) return '当前版本缺少云端认证配置。';
-    if (callback.invalid || (!callback.token && !callback.code))
-      return '此验证链接无效或已过期，请重新申请。';
     try {
-      const result = callback.token
-        ? await client.auth.verifyOtp({
-            token_hash: callback.token,
-            type: callback.recovery ? 'recovery' : 'email',
-          })
-        : await client.auth.exchangeCodeForSession(callback.code!);
+      const result = session
+        ? await auth.setSession(session)
+        : token
+          ? await auth.verifyOtp({ token_hash: token, type: mode === 'signup' ? 'email' : mode })
+          : await auth.exchangeCodeForSession(code!);
       if (result.error) return messageFor(result.error);
       if (!result.data.session) return '验证已提交，请返回登录。';
-      if (callback.recovery) setRecoveryIdentity(result.data.session.user.id);
-      return callback.recovery ? '' : '邮箱已验证。';
+      const user = result.data.session.user;
+      if (!user.email_confirmed_at || (verifiedEmailLinkUid && user.id !== verifiedEmailLinkUid)) {
+        await auth.signOut({ scope: 'local' });
+        return '邮件链接未能确认账户身份，请重新申请。';
+      }
+      if (mode !== 'signup') setPendingPasswordLink(user.id, mode);
+      return mode === 'signup' ? '邮箱已验证。' : '';
     } catch {
       return '无法完成验证，请检查网络并重新申请链接。';
     } finally {
-      callback.token = null;
-      callback.code = null;
+      clearEmailLink();
     }
   })());
 }
 
 type AccountState =
-  | { status: 'disabled' | 'loading' | 'signed-out' | 'recovery' }
-  | { status: 'confirmation'; recovery: boolean }
+  | { status: 'disabled' | 'loading' | 'signed-out' | PasswordLinkMode }
+  | { status: 'confirmation'; mode: EmailLinkMode; needsEmail: boolean }
   | { status: 'setup'; name: string; message?: string }
   | { status: 'error'; message: string }
   | { status: 'ready'; profile: CloudProfile };
@@ -176,12 +231,11 @@ export interface CloudAccount {
   state: AccountState;
   notice: string;
   login(email: string, password: string): Promise<void>;
-  register(email: string, password: string, name: string): Promise<void>;
   requestReset(email: string): Promise<void>;
   changePassword(password: string, currentPassword?: string): Promise<void>;
   setup(name: string): Promise<void>;
   logout(): Promise<void>;
-  finishLink(confirm: boolean): Promise<void>;
+  finishLink(confirm: boolean, email?: string): Promise<void>;
   retry(): Promise<void>;
 }
 
@@ -211,9 +265,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AccountState>({ status: configured ? 'loading' : 'disabled' });
   const [notice, setNotice] = useState('');
   const generation = useRef(0);
-  const pendingLink = useRef(
-    Boolean(callback && !callback.invalid && (callback.token || callback.code)),
-  );
+  const pendingLink = useRef(hasPendingCloudEmailLink());
 
   const synchronize = useCallback(async (session: Session | null) => {
     if (!client) return;
@@ -244,8 +296,9 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         publish({ status: 'error', message: '请先验证邮箱。' });
         return;
       }
-      if (recoveryIdentity() === uid) {
-        publish({ status: 'recovery' });
+      const passwordMode = pendingPasswordMode(uid);
+      if (passwordMode) {
+        publish({ status: passwordMode });
         return;
       }
       const result = await client
@@ -328,8 +381,12 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       });
       unsubscribe = () => subscription.data.subscription.unsubscribe();
       initialized = true;
-      if (pendingLink.current) {
-        setState({ status: 'confirmation', recovery: callback?.recovery === true });
+      if (pendingLink.current && callback?.mode) {
+        setState({
+          status: 'confirmation',
+          mode: callback.mode,
+          needsEmail: Boolean(callback.session),
+        });
         return;
       }
       const message = await consumeCallback();
@@ -349,13 +406,10 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
     state,
     notice,
     retry,
-    async finishLink(confirm) {
+    async finishLink(confirm, email) {
       if (!pendingLink.current) return;
-      if (!confirm && callback) {
-        callback.token = null;
-        callback.code = null;
-      }
-      const message = confirm ? await consumeCallback() : '';
+      if (!confirm) clearEmailLink();
+      const message = confirm ? await consumeCallback(email) : '';
       pendingLink.current = false;
       setNotice(message);
       await retry();
@@ -368,26 +422,22 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       });
       if (result.error) throw new Error(messageFor(result.error));
     },
-    async register(email, password, name) {
-      requirePassword(password);
-      const result = await requireClient().auth.signUp({
-        email: email.trim(),
-        password,
-        options: {
-          emailRedirectTo: callbackUrl('signup'),
-          data: { workbench_account_name: normalizeAccountName(name) },
-        },
-      });
-      if (result.error) throw new Error(messageFor(result.error));
-      if (result.data.session) {
-        await requireClient().auth.signOut({ scope: 'local' });
-        throw new Error('云端邮箱验证配置异常，请联系管理员。');
-      }
-      setNotice('请检查邮箱并完成验证。验证后可以在此登录。');
-    },
     async requestReset(email) {
-      const { error } = await requireClient().auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: callbackUrl('recovery'),
+      requireClient();
+      if (!resetMailClient) {
+        const { createClient } = await import('@supabase/supabase-js');
+        resetMailClient = createClient(projectUrl, publishableKey, {
+          auth: {
+            flowType: 'implicit',
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+            storageKey: 'workbench:cloud-reset-mail:v1',
+          },
+        });
+      }
+      const { error } = await resetMailClient.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: new URL('/auth/callback?mode=recovery', location.origin).href,
       });
       if (error) throw new Error(messageFor(error));
       setNotice('如果该邮箱已注册，重置链接将发送至你的邮箱。');
@@ -399,7 +449,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         current_password: currentPassword,
       });
       if (error) throw new Error(messageFor(error));
-      setRecoveryIdentity(null);
+      setPendingPasswordLink(null);
       setNotice('云端密码已更新。');
       await retry();
     },
@@ -414,7 +464,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
     async logout() {
       ++generation.current;
       setNotice('');
-      setRecoveryIdentity(null);
+      setPendingPasswordLink(null);
       const { error } = await requireClient().auth.signOut({ scope: 'local' });
       if (error) {
         const current = await requireClient().auth.getSession();

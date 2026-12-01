@@ -41,7 +41,6 @@ const unverified = {
   display: '未验证',
 };
 const users = [alice, bob, newcomer, unverified];
-const registered = new Map();
 const profiles = new Map(
   [alice, bob].map((user) => [
     user.id,
@@ -64,7 +63,7 @@ function authUser(user) {
     email_confirmed_at: user === unverified ? null : '2026-12-01T00:00:00Z',
     aud: 'authenticated',
     app_metadata: {},
-    user_metadata: registered.get(user.id) ?? {},
+    user_metadata: {},
   };
 }
 function issue(user) {
@@ -81,6 +80,17 @@ function issue(user) {
   };
 }
 
+function providerEmailRedirect(redirect, type, user) {
+  const session = issue(user);
+  const url = new URL(redirect);
+  url.hash = new URLSearchParams({
+    type,
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+  }).toString();
+  return url.href;
+}
+
 let lastRedirect;
 let refreshed = 0;
 let recoveryPassword = '';
@@ -95,7 +105,7 @@ try {
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
   const context = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
-  await context.route(`${project}/**`, async (route) => {
+  async function routeAuth(route) {
     const request = route.request();
     const url = new URL(request.url());
     const method = request.method();
@@ -125,24 +135,21 @@ try {
         if (signingIn === unverified) return send({ error_code: 'email_not_confirmed' }, 400);
         return send(issue(signingIn));
       }
-      case '/auth/v1/signup': {
-        lastRedirect = url.searchParams.get('redirect_to');
+      case '/auth/v1/recover': {
         const body = request.postDataJSON();
-        assert.equal(body.email, newcomer.email);
-        registered.set(newcomer.id, body.data);
-        return send({ ...authUser(newcomer), email_confirmed_at: null });
-      }
-      case '/auth/v1/recover':
+        assert.equal(body.email, bob.email);
+        assert.equal(
+          body.code_challenge ?? null,
+          null,
+          'standard recovery links must work across browser storage',
+        );
         lastRedirect = url.searchParams.get('redirect_to');
         return send({});
+      }
       case '/auth/v1/verify': {
         const body = request.postDataJSON();
         const account =
-          body.token_hash === 'fixture-signup' && body.type === 'email'
-            ? newcomer
-            : body.token_hash === 'fixture-recovery' && body.type === 'recovery'
-              ? bob
-              : undefined;
+          body.token_hash === 'fixture-signup' && body.type === 'email' ? newcomer : undefined;
         if (!account || used.has(body.token_hash)) return send({ error_code: 'otp_expired' }, 400);
         used.add(body.token_hash);
         return send(issue(account));
@@ -177,7 +184,8 @@ try {
       default:
         return send({ error_code: 'not_found' }, 404);
     }
-  });
+  }
+  await context.route(`${project}/**`, routeAuth);
 
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
@@ -190,6 +198,8 @@ try {
   }
 
   await page.goto(`${origin}/#/me/profile`);
+  await page.getByText('试用账户由管理员邀请。', { exact: true }).waitFor();
+  assert.equal(await button('注册云端账户').count(), 0);
   await login(alice.email, 'incorrect-fixture-password');
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
   await login(unverified.email, password);
@@ -246,7 +256,21 @@ try {
   await button('发送重置邮件').click();
   await page.getByText(/如果该邮箱已注册/).waitFor();
   assert.equal(lastRedirect, `${origin}/auth/callback?mode=recovery`);
-  await page.goto(`${lastRedirect}#token_hash=fixture-recovery`);
+  await page.goto(providerEmailRedirect(lastRedirect, 'recovery', bob));
+  await field('接收邮件的邮箱').fill(alice.email);
+  await button('继续重置密码').click();
+  await page
+    .getByRole('alert')
+    .getByText(/邮箱与邮件链接对应的账户不一致/)
+    .waitFor();
+  assert.equal(await button('保存新密码').count(), 0);
+  assert.equal(
+    await page.evaluate(() =>
+      Object.keys(localStorage).some((key) => /^workbench:cloud-auth:.*\.supabase\.co$/.test(key)),
+    ),
+    false,
+  );
+  await field('接收邮件的邮箱').fill(bob.email.toUpperCase());
   await button('继续重置密码').click();
   await button('保存新密码').waitFor();
   assert.equal(new URL(page.url()).hash, '#/me/profile');
@@ -260,23 +284,32 @@ try {
   assert.equal(recoveryPassword === password + '-recovered', true, 'recovery password was applied');
   await button('退出云端登录').click();
 
-  await button('注册云端账户').click();
-  await field('邮箱').fill(newcomer.email);
-  await field('账户名称').fill('ＦixtureNew');
-  await field('新密码').fill(password);
-  await field('确认密码').fill(password);
-  await button('注册').click();
-  await page.getByText(/请检查邮箱并完成验证/).waitFor();
-  assert.equal(lastRedirect, `${origin}/auth/callback?mode=signup`);
-  const mail = await context.newPage();
-  await mail.goto(`${lastRedirect}#token_hash=fixture-signup`);
+  const mailContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+  await mailContext.route(`${project}/**`, routeAuth);
+  const mail = await mailContext.newPage();
+  await mail.goto(providerEmailRedirect(`${origin}/`, 'invite', newcomer));
+  assert.equal(new URL(mail.url()).hash, '#/me/profile');
+  await mail.getByLabel('接收邮件的邮箱').fill(newcomer.email);
+  await mail.getByRole('button', { name: '继续设置密码' }).click();
+  await mail.getByRole('button', { name: '设置密码', exact: true }).waitFor();
+  await mail.reload();
+  await mail.getByLabel('新密码', { exact: true }).fill(password);
+  await mail.getByLabel('确认密码', { exact: true }).fill(password);
+  await mail.getByRole('button', { name: '设置密码', exact: true }).click();
+  await mail.getByLabel('账户名称', { exact: true }).fill('ＦixtureNew');
+  await mail.getByRole('button', { name: '保存账户名称' }).click();
+  await mail.getByRole('heading', { name: newcomer.display }).waitFor();
+  await mail.getByRole('button', { name: '退出云端登录' }).click();
+
+  const signupLink = `${origin}/auth/callback?mode=signup#token_hash=fixture-signup`;
+  await mail.goto(signupLink);
   await mail.getByRole('button', { name: '继续验证邮箱' }).click();
   await mail.getByRole('heading', { name: newcomer.display }).waitFor();
   const nextUrl = new URL(mail.url());
   assert.equal(nextUrl.pathname, '/');
   assert.equal(nextUrl.search, '');
   await mail.getByRole('button', { name: '退出云端登录' }).click();
-  await mail.goto(`${lastRedirect}#token_hash=fixture-signup`);
+  await mail.goto(signupLink);
   await mail.getByRole('button', { name: '继续验证邮箱' }).click();
   await mail.getByText(/已过期或已使用/).waitFor();
   console.log(

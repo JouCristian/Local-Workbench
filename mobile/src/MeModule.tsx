@@ -392,14 +392,19 @@ export function ProfilePage() {
   );
 }
 
-type AuthForm = 'login' | 'register' | 'reset' | 'setup' | 'recovery' | 'password';
+type AuthForm = 'login' | 'reset' | 'setup' | 'invite' | 'recovery' | 'password';
 const authLabels: Record<AuthForm, string> = {
   login: '登录',
-  register: '注册',
   reset: '发送重置邮件',
   setup: '保存账户名称',
+  invite: '设置密码',
   recovery: '保存新密码',
   password: '修改密码',
+};
+const emailLinkLabels = {
+  invite: { title: '确认测试账户邀请', accept: '继续设置密码' },
+  recovery: { title: '确认密码重置链接', accept: '继续重置密码' },
+  signup: { title: '确认邮箱验证链接', accept: '继续验证邮箱' },
 };
 
 function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
@@ -408,7 +413,10 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [editingPassword, setEditingPassword] = useState(false);
-  const mode = state.status === 'recovery' || state.status === 'setup' ? state.status : form;
+  const mode =
+    state.status === 'invite' || state.status === 'recovery' || state.status === 'setup'
+      ? state.status
+      : form;
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -424,10 +432,10 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
   }
 
   function renderForm(mode: AuthForm) {
-    const hasEmail = mode === 'login' || mode === 'register' || mode === 'reset';
-    const hasName = mode === 'register' || mode === 'setup';
+    const hasEmail = mode === 'login' || mode === 'reset';
+    const hasName = mode === 'setup';
     const hasPassword = mode !== 'reset' && mode !== 'setup';
-    const newPassword = mode === 'register' || mode === 'password' || mode === 'recovery';
+    const newPassword = mode === 'invite' || mode === 'password' || mode === 'recovery';
     function submit(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();
       const target = event.currentTarget;
@@ -440,10 +448,6 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
           case 'login':
             await cloud.login(value('email'), value('password'));
             break;
-          case 'register':
-            await cloud.register(value('email'), value('password'), value('name'));
-            setForm('login');
-            break;
           case 'reset':
             await cloud.requestReset(value('email'));
             setForm('login');
@@ -451,6 +455,7 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
           case 'setup':
             await cloud.setup(value('name'));
             break;
+          case 'invite':
           case 'recovery':
             await cloud.changePassword(value('password'));
             break;
@@ -546,13 +551,39 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
             正在检查云端会话…
           </p>
         ) : state.status === 'confirmation' ? (
-          <SettingsGroup title={state.recovery ? '确认密码重置链接' : '确认邮箱验证链接'}>
-            <SettingsRow
-              icon={<Check />}
-              label={state.recovery ? '继续重置密码' : '继续验证邮箱'}
-              onClick={() => void run(() => cloud.finishLink(true))}
-              disabled={busy}
-            />
+          <SettingsGroup title={emailLinkLabels[state.mode].title}>
+            {state.needsEmail ? (
+              <form
+                className="me-cloud-form"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const email = String(new FormData(event.currentTarget).get('email') ?? '');
+                  void run(() => cloud.finishLink(true, email));
+                }}
+              >
+                <label>
+                  接收邮件的邮箱
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    maxLength={254}
+                    required
+                  />
+                </label>
+                <button type="submit" className="workbench-detail-button" disabled={busy}>
+                  {emailLinkLabels[state.mode].accept}
+                </button>
+              </form>
+            ) : (
+              <SettingsRow
+                icon={<Check />}
+                label={emailLinkLabels[state.mode].accept}
+                onClick={() => void run(() => cloud.finishLink(true))}
+                disabled={busy}
+              />
+            )}
             <SettingsRow
               icon={<User />}
               label="取消"
@@ -588,15 +619,13 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
         ) : (
           <>
             <SettingsGroup
-              title={
-                mode === 'recovery' ? '重置密码' : mode === 'setup' ? '设置账户名称' : '云端账户'
-              }
+              title={mode === 'login' || mode === 'reset' ? '云端账户' : authLabels[mode]}
               footer={state.status === 'setup' ? state.message : undefined}
             >
               {renderForm(mode)}
             </SettingsGroup>
             {state.status === 'signed-out' && (
-              <SettingsGroup>
+              <SettingsGroup footer={mode === 'login' ? '试用账户由管理员邀请。' : undefined}>
                 {mode !== 'login' && (
                   <SettingsRow
                     icon={<User />}
@@ -608,28 +637,18 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
                   />
                 )}
                 {mode === 'login' && (
-                  <>
-                    <SettingsRow
-                      icon={<SquarePlus />}
-                      label="注册云端账户"
-                      onClick={() => {
-                        setError('');
-                        setForm('register');
-                      }}
-                    />
-                    <SettingsRow
-                      icon={<Lock />}
-                      label="忘记密码"
-                      onClick={() => {
-                        setError('');
-                        setForm('reset');
-                      }}
-                    />
-                  </>
+                  <SettingsRow
+                    icon={<Lock />}
+                    label="忘记密码"
+                    onClick={() => {
+                      setError('');
+                      setForm('reset');
+                    }}
+                  />
                 )}
               </SettingsGroup>
             )}
-            {(state.status === 'setup' || state.status === 'recovery') && (
+            {(state.status === 'setup' || state.status === 'invite' || state.status === 'recovery') && (
               <SettingsGroup>
                 <SettingsRow
                   icon={<Lock />}

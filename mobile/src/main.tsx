@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { CloudAccountProvider } from './cloud-auth';
+import { CloudAccountProvider, hasPendingCloudEmailLink } from './cloud-auth';
 import { observeViewport } from './platform';
 import './styles.css';
 
@@ -20,7 +20,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   let reloading = false;
   serviceWorker.addEventListener('controllerchange', () => {
     const next = serviceWorker.controller;
-    if (controller && next && controller !== next && !reloading) {
+    if (controller && next && controller !== next && !reloading && !hasPendingCloudEmailLink()) {
       reloading = true;
       location.reload();
     }

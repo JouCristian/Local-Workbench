@@ -17,14 +17,16 @@
 
 1. 先确认项目引用、所属组织、是否承载个人网站，以及可用备份。优先使用独立项目。共用项目时，`auth.users` 及邮件、Site URL 和重定向设置是项目级资源，修改前需核对个人网站的流程。本迁移仅创建 Workbench 前缀的对象和私有 schema，不调整其他业务的表、策略或用户。
 2. 在经批准的目标上应用 [`20261201000000_workbench_accounts.sql`](../supabase/migrations/20261201000000_workbench_accounts.sql)。迁移包含事务，遇到同名对象会失败并回滚。共用项目时只执行该文件，避免将未知迁移一起推入项目。
-3. 在 Dashboard 的 Auth 邮箱设置中启用邮箱登录和邮箱确认，密码最短设为 10。审核邮件发送额度和 SMTP 配置。生产站点使用 `https://workbench.zoujunyispace.cn`。在允许的重定向地址中添加 `https://workbench.zoujunyispace.cn/auth/callback?mode=signup` 和 `https://workbench.zoujunyispace.cn/auth/callback?mode=recovery`。开发项目可额外允许对应的 `http://localhost:5173/auth/callback?mode=…`，生产项目使用正式域名。共用项目保留现有 Site URL 和既有回调，除非另行评估和获批。
-4. 独立项目可使用下列邮件模板链接。单次令牌放在 URL fragment，浏览器在应用启动时清除。页面会请用户点一次「继续」再使用令牌，减少邮件扫描预取造成的链接失效。用户从邮箱打开 Safari 时也可验证，随后可在独立 PWA 或桌面端用密码登录。密码重置在打开邮件链接的浏览器完成。 [Supabase 邮件模板](https://supabase.com/docs/guides/auth/auth-email-templates)
+3. 受控上线阶段关闭公开注册和匿名登录，启用邮箱登录和邮箱确认，密码最短设为 10。生产 Site URL 为 `https://workbench.zoujunyispace.cn`，允许同源的 `/auth/callback?mode=invite`、`/auth/callback?mode=signup`、`/auth/callback?mode=recovery` 三条回调。开发回调只在独立开发项目添加。共用项目保留现有 Site URL 和既有回调，除非另行评估和获批。
+4. Supabase 免费项目的默认邮件服务只向组织成员发送邮件，项目限额为每小时两封。它使用标准验证链接，并要求管理员从「Authentication → Users → Add user → Send invitation」邀请测试者。PWA 接受 Supabase 验证邮件后的重定向，清除地址栏里的登录材料，向 Auth 校验身份，并让用户输入收信邮箱核对账户后才保存会话。邀请与重置可在 Safari 完成，设置密码后也可以在独立 PWA 或桌面端登录。启用自有 SMTP 后可使用下列自定义模板，令牌放在 URL fragment，页面会在用户点击「继续」后才消费一次性令牌。 [Supabase 邮件服务](https://supabase.com/docs/guides/auth/auth-smtp) · [邮件模板](https://supabase.com/docs/guides/auth/auth-email-templates)
 
    ```html
+   <!-- Invite -->
+   <a href="{{ .SiteURL }}/auth/callback?mode=invite#token_hash={{ .TokenHash }}">接受邀请</a>
    <!-- Confirm signup -->
-   <a href="{{ .RedirectTo }}#token_hash={{ .TokenHash }}">验证邮箱</a>
+   <a href="{{ .SiteURL }}/auth/callback?mode=signup#token_hash={{ .TokenHash }}">验证邮箱</a>
    <!-- Reset password -->
-   <a href="{{ .RedirectTo }}#token_hash={{ .TokenHash }}">重置密码</a>
+   <a href="{{ .SiteURL }}/auth/callback?mode=recovery#token_hash={{ .TokenHash }}">重置密码</a>
    ```
 
    共用项目先验证网站的邮件模板兼容性。若模板有分支能力，限定 Workbench 流程使用上面的链接，并保留网站原有内容。回调支持 Supabase 的 PKCE `code`，但 PKCE 需要发起请求时浏览器中的验证码，不能作为跨浏览器或独立 PWA 邮件交接的唯一方案。关停回调页上的第三方分析收集，检查邮件跟踪没有重写或记录一次性片段。
@@ -34,7 +36,7 @@
 
 ## 首次关联现有账户
 
-1. 用移动端或浏览器注册并验证要关联的邮箱，先选择一个临时账户名称。`JouCristian` 为旧账户保留，公开注册无法直接占用。完成以上操作后，从移动端「我的 → 个人资料」取得云端 UID。
+1. 管理员邀请要关联的真实邮箱。用户打开邮件完成验证，设置登录密码后选择一个临时账户名称。`JouCristian` 为旧账户保留，管理员批准后才分配给已核对的云端身份。完成以上操作后，从移动端「我的 → 个人资料」取得云端 UID。
 2. 在 Windows 正常登录原账户，从「个人资料」复制原本地 UID。用「关联云端账户」验证本地密码和已确认的邮箱，核对双方身份。当前无批准时预览会要求管理员确认。
 3. 管理员须通过受控渠道核对这两个 UID 和已验证邮箱。获得用户批准后，在明确目标项目上用事务写入配对，再将同一个云端资料的 `account_name` 更名为 `JouCristian`。以下命令是人工审批模板。在执行前将三个占位符替换为经核验的值。重复运行匹配的配对无副作用，冲突会回滚。
 
