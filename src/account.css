@@ -307,6 +307,31 @@
   scrollbar-gutter: stable;
   padding: 6px 22px 20px;
 }
+.profile-link-progress {
+  min-height: min(210px, 40vh);
+  align-content: center;
+}
+.profile-link-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 4px;
+}
+.profile-link-status > svg,
+.profile-link-status > .account-handoff-spinner {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--primary);
+}
+.profile-link-status p {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+[data-reduce-motion] .profile-link-status .account-handoff-spinner {
+  animation: none;
+}
 .profile-crop {
   display: grid;
   justify-items: center;

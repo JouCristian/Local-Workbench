@@ -4,6 +4,7 @@ import {
   AtSign,
   Camera,
   ChevronRight,
+  Clock3,
   Cloud,
   Copy,
   Fingerprint,
@@ -217,18 +218,25 @@ function CloudLinkEditor({
   saved: (link: CloudLink) => void;
 }) {
   const [preview, setPreview] = useState<CloudLinkPreview>();
-  const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<'verifying' | 'confirming'>();
+  const [rechecking, setRechecking] = useState(false);
   const [error, setError] = useState('');
+  const inFlight = useRef(false);
+  const reverifyCancellation = useRef<Promise<void> | undefined>(undefined);
+  const confirmation = preview?.confirmation;
 
-  async function perform(action: () => Promise<void>) {
-    setBusy(true);
+  async function perform(next: NonNullable<typeof activity>, action: () => Promise<void>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setActivity(next);
     setError('');
     try {
       await action();
     } catch (error) {
       setError(errorMessage(error));
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      setActivity(undefined);
     }
   }
 
@@ -239,25 +247,65 @@ function CloudLinkEditor({
 
   function verify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     const form = event.currentTarget;
     const fields = new FormData(form);
     form.reset();
-    void perform(async () =>
+    void perform('verifying', async () => {
+      await reverifyCancellation.current;
       setPreview(
         await accountApi.cloudLinkPreview(
           String(fields.get('localPassword')),
           String(fields.get('email')),
           String(fields.get('cloudPassword')),
         ),
-      ),
-    );
+      );
+    });
+  }
+
+  function reverify() {
+    setRechecking(true);
+    setPreview(undefined);
+    setError('');
+    reverifyCancellation.current = accountApi.cancelCloudLink().catch(() => {});
   }
 
   return (
-    <Modal title="关联云端账户" busy={busy} close={dismiss} className="profile-edit-modal" elastic>
-      {preview ? (
+    <Modal
+      title="关联云端账户"
+      busy={Boolean(activity)}
+      close={dismiss}
+      className="profile-edit-modal"
+      elastic
+    >
+      {activity ? (
+        <div className="modal-scroll profile-editor profile-link-progress">
+          <div className="profile-link-status" role="status">
+            <span className="account-handoff-spinner" aria-hidden="true" />
+            <div>
+              <strong>{activity === 'verifying' ? '正在验证账户…' : '正在保存关联…'}</strong>
+              <p>
+                {activity === 'verifying'
+                  ? '正在核对本地与云端身份，并查询管理员审批。'
+                  : '正在核对审批记录并保存关联。'}
+              </p>
+            </div>
+          </div>
+        </div>
+      ) : preview ? (
         <div className="modal-form">
           <div className="modal-scroll profile-editor">
+            <div className="profile-link-status" role="status">
+              {confirmation ? <ShieldCheck aria-hidden="true" /> : <Clock3 aria-hidden="true" />}
+              <div>
+                <strong>{confirmation ? '管理员已批准' : '等待管理员审批'}</strong>
+                <p>
+                  {confirmation
+                    ? '核对双方 UID 后即可确认关联。'
+                    : '两端身份已验证。请等待管理员核对并批准这对 UID，期间可以关闭此窗口。'}
+                </p>
+              </div>
+            </div>
             <Field label="本地账户">
               <span>
                 {profile.username} · {preview.local_display_name}
@@ -274,11 +322,11 @@ function CloudLinkEditor({
             <Field label="云端 UID">
               <code>{preview.cloud_user_id}</code>
             </Field>
-            <p className="field-hint">
-              {preview.confirmation
-                ? '确认后将当前本地显示名称写入云端资料，并保存两端身份的关联。工作台业务数据仍保存在本机。'
-                : '请管理员核对这两个 UID 并批准配对。批准后重新验证，才能确认关联。'}
-            </p>
+            {confirmation && (
+              <p className="field-hint">
+                确认后将当前本地显示名称写入云端资料，并保存两端身份的关联。工作台业务数据仍保存在本机。
+              </p>
+            )}
             {error && (
               <p className="form-error" role="alert">
                 {error}
@@ -286,29 +334,24 @@ function CloudLinkEditor({
             )}
           </div>
           <footer className="modal-footer">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setPreview(undefined);
-                setError('');
-                void accountApi.cancelCloudLink().catch(() => {});
-              }}
-            >
-              重新验证
+            {!confirmation && (
+              <button type="button" onClick={dismiss}>
+                关闭
+              </button>
+            )}
+            <button type="button" onClick={reverify}>
+              {confirmation ? '重新验证' : '已获批准，重新验证'}
             </button>
-            {preview.confirmation && (
+            {confirmation && (
               <button
                 type="button"
                 className="primary"
-                disabled={busy}
-                onClick={() => {
-                  const confirmation = preview.confirmation!;
-                  void perform(async () => {
+                onClick={() =>
+                  void perform('confirming', async () => {
                     saved(await accountApi.confirmCloudLink(confirmation));
                     close();
-                  });
-                }}
+                  })
+                }
               >
                 确认关联
               </button>
@@ -319,7 +362,9 @@ function CloudLinkEditor({
         <form className="modal-form" onSubmit={verify}>
           <div className="modal-scroll profile-editor">
             <p className="field-hint">
-              请先在移动端或浏览器注册云端账户，验证邮箱并完成个人资料登记。
+              {rechecking
+                ? '请再次输入两端凭据，以核对最新的管理员审批。'
+                : '请先接受云端账户邀请，验证邮箱并完成个人资料登记。'}
             </p>
             <Password name="localPassword" label="本地账户密码" />
             <Field label="云端邮箱">
@@ -333,7 +378,7 @@ function CloudLinkEditor({
             )}
           </div>
           <footer className="modal-footer">
-            <button type="submit" className="primary" disabled={busy}>
+            <button type="submit" className="primary">
               验证并预览
             </button>
           </footer>
