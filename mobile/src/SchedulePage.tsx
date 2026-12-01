@@ -22,6 +22,7 @@ import {
 import type { CalendarEvent, Data, Schedule, Task } from '../../src/domain/model';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
+import { scopedDemoKey } from './demo-storage';
 import { monthLink, scheduleLink } from './navigation';
 import { demoDate, readScheduleCompletions, scheduleDemo } from './schedule-demo';
 import './schedule.css';
@@ -271,15 +272,17 @@ export function SchedulePage({
   date,
   today,
   active,
+  demoUid,
 }: {
   date: string;
   today: string;
   active: boolean;
+  demoUid?: string;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const data = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
   const marks = useMemo(() => dateMarks(data), [data]);
-  const storageKey = `workbench:mobile-schedule-executions:${sampleDate}`;
+  const storageKey = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [completions, setCompletions] = useState(() => readScheduleCompletions(storageKey));
   const [open, setOpen] = useState<Entry | null>(null);
   const gesture = useRef<{ x: number; y: number } | null>(null);

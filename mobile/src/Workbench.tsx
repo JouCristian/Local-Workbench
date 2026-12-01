@@ -9,6 +9,7 @@ import {
 } from '../../src/domain/dates';
 import type { Task } from '../../src/domain/model';
 import { MobileSheet } from './MobileSheet';
+import { scopedDemoKey } from './demo-storage';
 import { tabLinks } from './navigation';
 import { readDemoTaskChanges, workbenchDemo } from './workbench-demo';
 import './workbench.css';
@@ -85,10 +86,18 @@ function TaskRow({
   );
 }
 
-export function Workbench({ today, active }: { today: string; active: boolean }) {
+export function Workbench({
+  today,
+  active,
+  demoUid,
+}: {
+  today: string;
+  active: boolean;
+  demoUid?: string;
+}) {
   // Keep the sample separate from any desktop or account data.
-  const storageKey = `workbench:mobile-demo-tasks:${today}`;
-  const [taskChanges, setTaskChanges] = useState(() => readDemoTaskChanges(today));
+  const storageKey = scopedDemoKey(`workbench:mobile-demo-tasks:${today}`, demoUid);
+  const [taskChanges, setTaskChanges] = useState(() => readDemoTaskChanges(storageKey));
   const [detail, setDetail] = useState<Detail | null>(null);
   useLayoutEffect(() => {
     if (!active) setDetail(null);

@@ -4,6 +4,7 @@ import {
   AtSign,
   Camera,
   ChevronRight,
+  Cloud,
   Copy,
   Fingerprint,
   LockKeyhole,
@@ -17,7 +18,13 @@ import { AvatarCrop, loadAvatar } from '../components/AvatarCrop';
 import { Confirm, Modal } from '../components/Modal';
 import { RecoveryCodes } from '../components/RecoveryCodes';
 import { useContentEntrance } from '../components/motion';
-import { accountApi, type AccountProfile } from '../data/session';
+import {
+  accountApi,
+  type AccountProfile,
+  type CloudLink,
+  type CloudLinkPreview,
+  type CloudLinkStatus,
+} from '../data/session';
 import { errorMessage, useStore } from '../state';
 import { formatDate } from '../presentation/view';
 
@@ -200,6 +207,142 @@ function AccountEditor({
   );
 }
 
+function CloudLinkEditor({
+  profile,
+  close,
+  saved,
+}: {
+  profile: AccountProfile;
+  close: () => void;
+  saved: (link: CloudLink) => void;
+}) {
+  const [preview, setPreview] = useState<CloudLinkPreview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function perform(action: () => Promise<void>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function dismiss() {
+    void accountApi.cancelCloudLink().catch(() => {});
+    close();
+  }
+
+  function verify(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    form.reset();
+    void perform(async () =>
+      setPreview(
+        await accountApi.cloudLinkPreview(
+          String(fields.get('localPassword')),
+          String(fields.get('email')),
+          String(fields.get('cloudPassword')),
+        ),
+      ),
+    );
+  }
+
+  return (
+    <Modal title="关联云端账户" busy={busy} close={dismiss} className="profile-edit-modal" elastic>
+      {preview ? (
+        <div className="modal-form">
+          <div className="modal-scroll profile-editor">
+            <Field label="本地账户">
+              <span>
+                {profile.username} · {preview.local_display_name}
+              </span>
+            </Field>
+            <Field label="本地 UID">
+              <code>{profile.uid}</code>
+            </Field>
+            <Field label="已验证云端账户">
+              <span>
+                {preview.account_name} · {preview.email}
+              </span>
+            </Field>
+            <Field label="云端 UID">
+              <code>{preview.cloud_user_id}</code>
+            </Field>
+            <p className="field-hint">
+              {preview.confirmation
+                ? '确认后将当前本地显示名称写入云端资料，并保存两端身份的关联。工作台业务数据仍保存在本机。'
+                : '请管理员核对这两个 UID 并批准配对。批准后重新验证，才能确认关联。'}
+            </p>
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <footer className="modal-footer">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setPreview(undefined);
+                setError('');
+                void accountApi.cancelCloudLink().catch(() => {});
+              }}
+            >
+              重新验证
+            </button>
+            {preview.confirmation && (
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => {
+                  const confirmation = preview.confirmation!;
+                  void perform(async () => {
+                    saved(await accountApi.confirmCloudLink(confirmation));
+                    close();
+                  });
+                }}
+              >
+                确认关联
+              </button>
+            )}
+          </footer>
+        </div>
+      ) : (
+        <form className="modal-form" onSubmit={verify}>
+          <div className="modal-scroll profile-editor">
+            <p className="field-hint">
+              请先在移动端或浏览器注册云端账户，验证邮箱并完成个人资料登记。
+            </p>
+            <Password name="localPassword" label="本地账户密码" />
+            <Field label="云端邮箱">
+              <input name="email" type="email" autoComplete="off" maxLength={254} required />
+            </Field>
+            <Password name="cloudPassword" label="云端账户密码" />
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <footer className="modal-footer">
+            <button type="submit" className="primary" disabled={busy}>
+              验证并预览
+            </button>
+          </footer>
+        </form>
+      )}
+    </Modal>
+  );
+}
+
 export function Profile({
   profile,
   onProfileChange,
@@ -216,8 +359,25 @@ export function Profile({
   const [logout, setLogout] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [cloudStatus, setCloudStatus] = useState<CloudLinkStatus>();
+  const [cloudError, setCloudError] = useState('');
+  const [linking, setLinking] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   useEffect(() => () => image?.close(), [image]);
+  useEffect(() => {
+    let active = true;
+    void accountApi
+      .cloudLinkStatus()
+      .then((value) => {
+        if (active) setCloudStatus(value);
+      })
+      .catch((error) => {
+        if (active) setCloudError(errorMessage(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile.uid]);
 
   async function act(action: () => Promise<void>) {
     if (busy) return;
@@ -350,6 +510,41 @@ export function Profile({
         />
       </motion.section>
 
+      {(cloudStatus || cloudError) && (
+        <motion.section
+          className="profile-section"
+          variants={entrance}
+          aria-labelledby="profile-cloud"
+        >
+          <h2 id="profile-cloud">云端账户</h2>
+          {cloudStatus?.link ? (
+            <>
+              <AccountRow
+                label="已关联云端账户"
+                value={cloudStatus.link.account_name}
+                icon={Cloud}
+                action={() =>
+                  void act(async () => {
+                    await navigator.clipboard.writeText(cloudStatus.link!.cloud_user_id);
+                    notify('云端 UID 已复制');
+                  })
+                }
+              />
+              <p className="muted">本机独立登录 · 云端仅验证关联 · 业务数据未同步</p>
+            </>
+          ) : cloudStatus?.configured ? (
+            <AccountRow
+              label="关联云端账户"
+              value="未关联"
+              icon={Cloud}
+              action={() => setLinking(true)}
+            />
+          ) : (
+            <p className="muted">{cloudError || '当前桌面版本尚未配置云端认证。'}</p>
+          )}
+        </motion.section>
+      )}
+
       <motion.div className="profile-actions" variants={entrance}>
         <button
           type="button"
@@ -362,6 +557,17 @@ export function Profile({
       </motion.div>
 
       <AnimatePresence>
+        {linking && (
+          <CloudLinkEditor
+            key="cloud-link"
+            profile={profile}
+            close={() => setLinking(false)}
+            saved={(link) => {
+              setCloudStatus({ configured: true, link });
+              notify('云端身份已关联');
+            }}
+          />
+        )}
         {image && (
           <AvatarCrop
             key="crop"

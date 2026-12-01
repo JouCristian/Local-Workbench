@@ -56,9 +56,9 @@ export type DemoThread = z.infer<typeof threadSchema>;
 export type DemoStore = z.infer<typeof storeSchema>;
 type Reply = Pick<Extract<DemoMessage, { role: 'assistant' }>, 'text' | 'action' | 'result'>;
 
-export function readAssistantStore(): DemoStore | undefined {
+export function readAssistantStore(storageKey = assistantKey): DemoStore | undefined {
   try {
-    const raw = localStorage.getItem(assistantKey);
+    const raw = localStorage.getItem(storageKey);
     if (!raw) return;
     const parsed = storeSchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : undefined;

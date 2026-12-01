@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "test:cloud-rls": "node --test supabase/tests/workbench-rls.check.mjs",
     "test:desktop": "node scripts/ui-round3.mjs && node scripts/ui-round2-edge.mjs",
     "test:release": "node scripts/release-smoke.mjs",
     "test:accounts": "node scripts/native-account-smoke.mjs",
@@ -30,6 +31,7 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@tailwindcss/vite": "^4.1.0",
     "@tauri-apps/cli": "^2.9.0",
     "@types/node": "^24.0.0",

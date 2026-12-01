@@ -31,11 +31,9 @@ function task(
   };
 }
 
-export function readDemoTaskChanges(date: string): string[] {
+export function readDemoTaskChanges(storageKey: string): string[] {
   try {
-    const value: unknown = JSON.parse(
-      localStorage.getItem(`workbench:mobile-demo-tasks:${date}`) ?? '[]',
-    );
+    const value: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
     return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];

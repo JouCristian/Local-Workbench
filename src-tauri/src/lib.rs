@@ -2,6 +2,7 @@ mod accounts;
 mod assistant;
 mod assistant_operations;
 mod assistant_tools;
+mod cloud_accounts;
 mod schedule_completion;
 mod task_batch;
 mod task_schedules;
@@ -210,6 +211,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(assistant::Requests::default())
         .manage(assistant::voice::VoiceState::default())
+        .manage(cloud_accounts::PendingLink::default())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -231,6 +233,10 @@ pub fn run() {
             accounts::auth_change_password,
             accounts::auth_rotate_codes,
             accounts::auth_avatar,
+            cloud_accounts::cloud_link_status,
+            cloud_accounts::cloud_link_preview,
+            cloud_accounts::cloud_link_confirm,
+            cloud_accounts::cloud_link_cancel,
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_save,

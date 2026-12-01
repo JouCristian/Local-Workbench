@@ -1,13 +1,16 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { CloudAccountProvider } from './cloud-auth';
 import { observeViewport } from './platform';
 import './styles.css';
 
 observeViewport();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <CloudAccountProvider>
+      <App />
+    </CloudAccountProvider>
   </StrictMode>,
 );
 

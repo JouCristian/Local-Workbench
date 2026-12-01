@@ -18,6 +18,7 @@ import {
 import { formatDate } from '../../src/domain/dates';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
+import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
 import { useAssistantScroll } from './assistant-scroll';
 import {
@@ -188,12 +189,17 @@ export function AssistantPage({
   today,
   active,
   header,
+  demoUid,
 }: {
   today: string;
   active: boolean;
   header: HTMLElement | null;
+  demoUid?: string;
 }) {
-  const [store, setStore] = useState(() => readAssistantStore() ?? newAssistantStore(today));
+  const storageKey = scopedDemoKey(assistantKey, demoUid);
+  const [store, setStore] = useState(
+    () => readAssistantStore(storageKey) ?? newAssistantStore(today),
+  );
   const latest = useRef(store);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [draft, setDraft] = useState('');
@@ -217,8 +223,8 @@ export function AssistantPage({
   useEffect(() => {
     if (!active) return;
     function sync(event: StorageEvent) {
-      if (event.key !== assistantKey || inMemoryOnly.current) return;
-      const incoming = readAssistantStore();
+      if (event.key !== storageKey || inMemoryOnly.current) return;
+      const incoming = readAssistantStore(storageKey);
       if (incoming) {
         latest.current = incoming;
         setStore(incoming);
@@ -226,16 +232,16 @@ export function AssistantPage({
     }
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
-  }, [active]);
+  }, [active, storageKey]);
 
   function update(change: (state: DemoStore) => DemoStore, requireSave = false) {
     const apply = () => {
       const current = inMemoryOnly.current
         ? latest.current
-        : (readAssistantStore() ?? latest.current);
+        : (readAssistantStore(storageKey) ?? latest.current);
       const next = change(current);
       try {
-        localStorage.setItem(assistantKey, JSON.stringify(next));
+        localStorage.setItem(storageKey, JSON.stringify(next));
         inMemoryOnly.current = false;
         setNotice('');
       } catch {
@@ -252,7 +258,7 @@ export function AssistantPage({
     };
     if (navigator.locks) {
       void navigator.locks
-        .request(assistantKey, apply)
+        .request(storageKey, apply)
         .catch(() => setNotice('暂时无法保存，请重试。'));
     } else apply();
   }

@@ -19,6 +19,22 @@ export type Registration = {
   migration_backup: string | null;
 };
 
+export type CloudLink = {
+  local_user_id: string;
+  cloud_user_id: string;
+  account_name: string;
+  linked_at: string;
+};
+
+export type CloudLinkStatus = { configured: boolean; link: CloudLink | null };
+export type CloudLinkPreview = {
+  cloud_user_id: string;
+  account_name: string;
+  email: string;
+  local_display_name: string;
+  confirmation: string | null;
+};
+
 let session: string | null = null;
 
 export function attachSession(token: string | null) {
@@ -45,6 +61,12 @@ export const accountApi = {
   changePassword: (oldPassword: string, newPassword: string) =>
     sessionInvoke<void>('auth_change_password', { oldPassword, newPassword }),
   rotateCodes: (password: string) => sessionInvoke<string[]>('auth_rotate_codes', { password }),
+  cloudLinkStatus: () => sessionInvoke<CloudLinkStatus>('cloud_link_status'),
+  cloudLinkPreview: (localPassword: string, email: string, cloudPassword: string) =>
+    sessionInvoke<CloudLinkPreview>('cloud_link_preview', { localPassword, email, cloudPassword }),
+  confirmCloudLink: (confirmation: string) =>
+    sessionInvoke<CloudLink>('cloud_link_confirm', { confirmation }),
+  cancelCloudLink: () => sessionInvoke<void>('cloud_link_cancel'),
 };
 
 export function workspaceRead<T>(operation: string, values: unknown[] = []) {

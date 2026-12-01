@@ -640,6 +640,28 @@ async fn confirm_password(conn: &mut SqliteConnection, uid: &str, password: Stri
     clear_attempts(conn, &subject).await
 }
 
+pub(crate) async fn verify_for_cloud_link(
+    app: &tauri::AppHandle,
+    account: &Session,
+    password: String,
+) -> Result<()> {
+    let accounts = app.state::<Accounts>();
+    let _security = accounts.security.lock().await;
+    confirm_password(&mut accounts.registry().await?, &account.uid, password).await
+}
+
+pub(crate) async fn cloud_link_display_name(
+    app: &tauri::AppHandle,
+    account: &Session,
+) -> Result<String> {
+    let mut conn = app.state::<Accounts>().registry().await?;
+    sqlx::query_scalar("SELECT display_name FROM accounts WHERE uid=?")
+        .bind(&account.uid)
+        .fetch_one(&mut conn)
+        .await
+        .map_err(auth_db)
+}
+
 #[tauri::command]
 pub async fn auth_bootstrap(app: tauri::AppHandle) -> Result<Bootstrap> {
     app.state::<Accounts>().bootstrap().await

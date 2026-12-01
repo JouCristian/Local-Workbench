@@ -13,9 +13,12 @@
     "prebuild": "node scripts/build-icons.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build-sw.mjs",
     "preview": "vite preview",
-    "test": "node scripts/pwa-smoke.mjs"
+    "test": "node scripts/pwa-smoke.mjs",
+    "test:cloud-auth": "node scripts/cloud-auth-smoke.mjs",
+    "test:cloud-rls-live": "node scripts/cloud-rls-live.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"

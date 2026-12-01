@@ -36,6 +36,7 @@ import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { AssistantPage } from './AssistantPage';
+import { useCloudAccount } from './cloud-auth';
 import {
   AboutPage,
   AiSettingsPage,
@@ -126,6 +127,8 @@ export function App() {
   const { screen, installFrom } = route;
   const standalone = useStandalone();
   const online = useOnline();
+  const cloud = useCloudAccount().state;
+  const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
   const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -205,13 +208,36 @@ export function App() {
   function renderScreen(page: Route, active: boolean) {
     switch (page.screen) {
       case 'today':
-        return <Workbench key={today} today={today} active={active} />;
+        return (
+          <Workbench
+            key={`${today}:${demoUid ?? ''}`}
+            today={today}
+            active={active}
+            demoUid={demoUid}
+          />
+        );
       case 'schedule':
-        return <SchedulePage date={page.date} today={today} active={active} />;
+        return (
+          <SchedulePage
+            key={demoUid ?? 'demo'}
+            date={page.date}
+            today={today}
+            active={active}
+            demoUid={demoUid}
+          />
+        );
       case 'month':
         return <ScheduleMonth date={page.date} today={today} />;
       case 'assistant':
-        return <AssistantPage today={today} active={active} header={assistantHeader} />;
+        return (
+          <AssistantPage
+            key={demoUid ?? 'demo'}
+            today={today}
+            active={active}
+            header={assistantHeader}
+            demoUid={demoUid}
+          />
+        );
       case 'me':
         return (
           <MeHomePage

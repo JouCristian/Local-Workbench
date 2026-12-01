@@ -165,8 +165,48 @@
 }
 
 .me-avatar svg {
+  grid-area: 1 / 1;
   width: 100%;
   height: 100%;
+}
+
+.me-avatar img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.me-avatar img[hidden] {
+  display: none;
+}
+
+.me-cloud-form {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.me-cloud-form label {
+  display: grid;
+  gap: 7px;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+
+.me-cloud-form input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: inherit;
+}
+
+.me-cloud-uid {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .me-avatar-sm {

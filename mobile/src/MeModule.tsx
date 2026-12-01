@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   AppWindow,
@@ -33,6 +33,7 @@ import {
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { MobileSheet } from './MobileSheet';
+import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { meLinks } from './navigation';
 import { openInstallPrompt, useInstallPrompt, useOfflineReady } from './platform';
 import {
@@ -69,7 +70,7 @@ export function BrandMark({
   );
 }
 
-function DefaultAvatar({ size }: { size: 'sm' | 'md' | 'lg' }) {
+function DefaultAvatar({ size, url }: { size: 'sm' | 'md' | 'lg'; url?: string }) {
   return (
     <span className={`me-avatar me-avatar-${size}`} aria-hidden="true">
       <svg viewBox="0 0 64 64" fill="none">
@@ -79,6 +80,16 @@ function DefaultAvatar({ size }: { size: 'sm' | 'md' | 'lg' }) {
           fill="currentColor"
         />
       </svg>
+      {url && (
+        <img
+          src={url}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={(event) => {
+            event.currentTarget.hidden = true;
+          }}
+        />
+      )}
     </span>
   );
 }
@@ -137,7 +148,9 @@ function SettingsRow({
       </span>
       <span className="me-row-label">{label}</span>
       <span className="me-row-trailing">
-        {value !== undefined && <span className={`me-row-value me-value-${valueTone}`}>{value}</span>}
+        {value !== undefined && (
+          <span className={`me-row-value me-value-${valueTone}`}>{value}</span>
+        )}
         {trailing}
         {chevron && <ChevronRight className="me-row-chevron" aria-hidden="true" />}
       </span>
@@ -164,7 +177,11 @@ function SettingsRow({
     );
   }
   return (
-    <div className="me-row" data-disabled={disabled || undefined} aria-disabled={disabled || undefined}>
+    <div
+      className="me-row"
+      data-disabled={disabled || undefined}
+      aria-disabled={disabled || undefined}
+    >
       {inner}
     </div>
   );
@@ -207,7 +224,9 @@ function readReleaseLabel(): string {
   const release = document.querySelector<HTMLMetaElement>(
     'meta[name="workbench-release"]',
   )?.content;
-  return import.meta.env.PROD && release && release !== 'development' ? release.slice(0, 8) : '开发版';
+  return import.meta.env.PROD && release && release !== 'development'
+    ? release.slice(0, 8)
+    : '开发版';
 }
 
 /* -------------------------------------------------------------------------- */
@@ -222,6 +241,9 @@ export function MeHomePage({
   resolvedTheme: ResolvedTheme;
   standalone: boolean;
 }) {
+  const { state } = useCloudAccount();
+  const profile = state.status === 'ready' ? state.profile : undefined;
+  const demo = state.status === 'disabled';
   return (
     <div className="me-page me-home">
       <header className="me-home-heading">
@@ -233,13 +255,13 @@ export function MeHomePage({
       </header>
 
       <a href={meLinks['me-profile']} className="me-profile-card">
-        <DefaultAvatar size="md" />
+        <DefaultAvatar size="md" url={profile && cloudAvatar(profile.avatar_url)} />
         <div className="me-profile-meta">
           <div className="me-profile-name-row">
-            <strong>JouJou</strong>
-            <span className="me-pill">本机体验</span>
+            <strong>{profile?.display_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
+            <span className="me-pill">{profile ? '已登录' : demo ? '本机体验' : '账户管理'}</span>
           </div>
-          <p>演示空间 · 暂未同步</p>
+          <p>{profile ? `@${profile.account_name} · 暂未同步` : '演示空间 · 暂未同步'}</p>
         </div>
         <ChevronRight className="me-row-chevron" aria-hidden="true" />
       </a>
@@ -301,7 +323,9 @@ export function MeHomePage({
 /* 图 2：个人资料                                                              */
 /* -------------------------------------------------------------------------- */
 export function ProfilePage() {
+  const cloud = useCloudAccount();
   const [noticeSheet, setNoticeSheet] = useState<'avatar' | 'name' | null>(null);
+  if (cloud.state.status !== 'disabled') return <CloudAccountPage cloud={cloud} />;
 
   return (
     <div className="me-page me-subpage">
@@ -362,6 +386,323 @@ export function ProfilePage() {
               ? '当前移动端处于本机体验演示模式，暂未开放上传或更换头像。后续接入个人工作空间后将支持自定义头像。'
               : '当前使用默认测试名称「JouJou」用于界面预览，暂不支持修改显示名称。'}
           </p>
+        </MobileSheet>
+      )}
+    </div>
+  );
+}
+
+type AuthForm = 'login' | 'register' | 'reset' | 'setup' | 'recovery' | 'password';
+const authLabels: Record<AuthForm, string> = {
+  login: '登录',
+  register: '注册',
+  reset: '发送重置邮件',
+  setup: '保存账户名称',
+  recovery: '保存新密码',
+  password: '修改密码',
+};
+
+function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
+  const { state, notice } = cloud;
+  const [form, setForm] = useState<AuthForm>('login');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [editingPassword, setEditingPassword] = useState(false);
+  const mode = state.status === 'recovery' || state.status === 'setup' ? state.status : form;
+
+  async function run(action: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '操作未完成，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderForm(mode: AuthForm) {
+    const hasEmail = mode === 'login' || mode === 'register' || mode === 'reset';
+    const hasName = mode === 'register' || mode === 'setup';
+    const hasPassword = mode !== 'reset' && mode !== 'setup';
+    const newPassword = mode === 'register' || mode === 'password' || mode === 'recovery';
+    function submit(event: FormEvent<HTMLFormElement>) {
+      event.preventDefault();
+      const target = event.currentTarget;
+      const fields = new FormData(target);
+      const value = (key: string) => String(fields.get(key) ?? '');
+      void run(async () => {
+        if (newPassword && value('password') !== value('confirm'))
+          throw new Error('两次输入的密码不一致。');
+        switch (mode) {
+          case 'login':
+            await cloud.login(value('email'), value('password'));
+            break;
+          case 'register':
+            await cloud.register(value('email'), value('password'), value('name'));
+            setForm('login');
+            break;
+          case 'reset':
+            await cloud.requestReset(value('email'));
+            setForm('login');
+            break;
+          case 'setup':
+            await cloud.setup(value('name'));
+            break;
+          case 'recovery':
+            await cloud.changePassword(value('password'));
+            break;
+          case 'password':
+            await cloud.changePassword(value('password'), value('current'));
+            setEditingPassword(false);
+            break;
+        }
+        target.reset();
+      });
+    }
+    return (
+      <form className="me-cloud-form" onSubmit={submit} key={mode}>
+        {hasEmail && (
+          <label>
+            邮箱
+            <input
+              name="email"
+              type="email"
+              autoComplete="username"
+              autoCapitalize="none"
+              maxLength={254}
+              required
+            />
+          </label>
+        )}
+        {hasName && (
+          <label>
+            账户名称
+            <input
+              name="name"
+              autoComplete="off"
+              autoCapitalize="none"
+              defaultValue={state.status === 'setup' ? state.name : ''}
+              maxLength={48}
+              required
+            />
+          </label>
+        )}
+        {mode === 'password' && (
+          <label>
+            当前密码
+            <input name="current" type="password" autoComplete="current-password" required />
+          </label>
+        )}
+        {hasPassword && (
+          <label>
+            {newPassword ? '新密码' : '密码'}
+            <input
+              name="password"
+              type="password"
+              autoComplete={newPassword ? 'new-password' : 'current-password'}
+              minLength={newPassword ? 10 : undefined}
+              maxLength={128}
+              required
+            />
+          </label>
+        )}
+        {newPassword && (
+          <label>
+            确认密码
+            <input
+              name="confirm"
+              type="password"
+              autoComplete="new-password"
+              maxLength={128}
+              required
+            />
+          </label>
+        )}
+        {error && (
+          <p role="alert" className="me-sheet-text">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="workbench-detail-button" disabled={busy}>
+          {authLabels[mode]}
+        </button>
+      </form>
+    );
+  }
+
+  if (state.status !== 'ready')
+    return (
+      <div className="me-page me-subpage">
+        {notice && (
+          <p className="me-page-footnote" role="status">
+            {notice}
+          </p>
+        )}
+        {state.status === 'loading' ? (
+          <p role="status" className="me-page-footnote">
+            正在检查云端会话…
+          </p>
+        ) : state.status === 'confirmation' ? (
+          <SettingsGroup title={state.recovery ? '确认密码重置链接' : '确认邮箱验证链接'}>
+            <SettingsRow
+              icon={<Check />}
+              label={state.recovery ? '继续重置密码' : '继续验证邮箱'}
+              onClick={() => void run(() => cloud.finishLink(true))}
+              disabled={busy}
+            />
+            <SettingsRow
+              icon={<User />}
+              label="取消"
+              onClick={() => void run(() => cloud.finishLink(false))}
+              disabled={busy}
+            />
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+          </SettingsGroup>
+        ) : state.status === 'error' ? (
+          <SettingsGroup title="云端账户" footer={state.message}>
+            <SettingsRow
+              icon={<Cloud />}
+              label="重新连接"
+              onClick={() => void run(cloud.retry)}
+              disabled={busy}
+            />
+            <SettingsRow
+              icon={<Lock />}
+              label="退出云端登录"
+              onClick={() => void run(cloud.logout)}
+              disabled={busy}
+            />
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+          </SettingsGroup>
+        ) : (
+          <>
+            <SettingsGroup
+              title={
+                mode === 'recovery' ? '重置密码' : mode === 'setup' ? '设置账户名称' : '云端账户'
+              }
+              footer={state.status === 'setup' ? state.message : undefined}
+            >
+              {renderForm(mode)}
+            </SettingsGroup>
+            {state.status === 'signed-out' && (
+              <SettingsGroup>
+                {mode !== 'login' && (
+                  <SettingsRow
+                    icon={<User />}
+                    label="返回登录"
+                    onClick={() => {
+                      setError('');
+                      setForm('login');
+                    }}
+                  />
+                )}
+                {mode === 'login' && (
+                  <>
+                    <SettingsRow
+                      icon={<SquarePlus />}
+                      label="注册云端账户"
+                      onClick={() => {
+                        setError('');
+                        setForm('register');
+                      }}
+                    />
+                    <SettingsRow
+                      icon={<Lock />}
+                      label="忘记密码"
+                      onClick={() => {
+                        setError('');
+                        setForm('reset');
+                      }}
+                    />
+                  </>
+                )}
+              </SettingsGroup>
+            )}
+            {(state.status === 'setup' || state.status === 'recovery') && (
+              <SettingsGroup>
+                <SettingsRow
+                  icon={<Lock />}
+                  label="退出云端登录"
+                  onClick={() => void run(cloud.logout)}
+                  disabled={busy}
+                />
+              </SettingsGroup>
+            )}
+          </>
+        )}
+        <p className="me-page-footnote">当前工作台和日程使用演示数据。</p>
+      </div>
+    );
+
+  const { profile } = state;
+  const avatar = cloudAvatar(profile.avatar_url);
+  return (
+    <div className="me-page me-subpage">
+      <div className="me-profile-hero">
+        <DefaultAvatar size="lg" key={avatar ?? profile.id} url={avatar} />
+        <h2>{profile.display_name}</h2>
+        <p>云端账户 · 业务数据未同步</p>
+      </div>
+      <SettingsGroup title="基本信息">
+        <SettingsRow
+          icon={<User />}
+          label="头像"
+          trailing={<DefaultAvatar size="sm" key={avatar ?? profile.id} url={avatar} />}
+        />
+        <SettingsRow icon={<CreditCard />} label="显示名称" value={profile.display_name} />
+        <SettingsRow icon={<AtSign />} label="账户名称" value={profile.account_name} />
+        <SettingsRow
+          icon={<Link2 />}
+          label="云端 UID"
+          value={<span className="me-cloud-uid">{profile.id}</span>}
+        />
+      </SettingsGroup>
+      <SettingsGroup title="安全与登录">
+        <SettingsRow
+          icon={<Lock />}
+          label="修改云端密码"
+          chevron
+          onClick={() => {
+            setError('');
+            setEditingPassword(true);
+          }}
+        />
+        <SettingsRow
+          icon={<User />}
+          label="退出云端登录"
+          disabled={busy}
+          onClick={() => void run(cloud.logout)}
+        />
+      </SettingsGroup>
+      {notice && (
+        <p role="status" className="me-page-footnote">
+          {notice}
+        </p>
+      )}
+      {error && !editingPassword && (
+        <p role="alert" className="me-page-footnote">
+          {error}
+        </p>
+      )}
+      {editingPassword && (
+        <MobileSheet
+          title="修改云端密码"
+          onDismiss={() => {
+            if (!busy) setEditingPassword(false);
+          }}
+        >
+          {renderForm('password')}
         </MobileSheet>
       )}
     </div>
@@ -765,10 +1106,7 @@ export function DeviceInstallPage({
         <div className="me-device-hero-copy">
           <strong>Local Workbench</strong>
           <div className="me-device-status-line">
-            <span
-              className={standalone ? 'me-verified-dot' : 'me-pending-dot'}
-              aria-hidden="true"
-            >
+            <span className={standalone ? 'me-verified-dot' : 'me-pending-dot'} aria-hidden="true">
               {standalone && <Check />}
             </span>
             <span>{standalone ? '已添加到主屏幕' : '在浏览器中运行'}</span>
@@ -822,12 +1160,7 @@ export function DeviceInstallPage({
             chevron
           />
         )}
-        <SettingsRow
-          icon={<Share />}
-          label="查看安装指南"
-          href="#/install?from=device"
-          chevron
-        />
+        <SettingsRow icon={<Share />} label="查看安装指南" href="#/install?from=device" chevron />
       </SettingsGroup>
 
       {installNotice && (
