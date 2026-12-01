@@ -22,11 +22,24 @@ export default defineConfig({
       },
     },
   ],
+  resolve: { dedupe: ['zod'] },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ['react', 'react-dom/client'],
+          supabase: ['@supabase/supabase-js'],
+        },
+      },
+    },
+  },
   server: {
     fs: {
       allow: [
         fromConfig('./'),
         fromConfig('../src/domain/dates.ts'),
+        fromConfig('../src/domain/model.ts'),
+        fromConfig('../src/domain/records.ts'),
         fromConfig('../src/assets/welcome-mark.svg'),
         fromConfig('../src/assets/welcome-mark-dark.svg'),
         fromConfig('../src-tauri/icons/source.svg'),

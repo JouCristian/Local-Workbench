@@ -150,6 +150,54 @@ test('production Workbench SQL enforces PostgreSQL ACLs and RLS', async () => {
     assert.deepEqual(await rows('SELECT display_name FROM public.workbench_profiles'), [
       { display_name: '本地实际显示名称' },
     ]);
+
+    await db.exec('RESET ROLE');
+    await db.exec(
+      await readFile(
+        new URL('../migrations/20261202000000_workbench_sync.sql', import.meta.url),
+        'utf8',
+      ),
+    );
+    const document = { projects: [], stages: [], tasks: [], schedules: [], events: [] };
+    const writeOne = '00000000-0000-4000-8000-000000000020';
+    const writeTwo = '00000000-0000-4000-8000-000000000021';
+    const bLocal = '00000000-0000-4000-8000-000000000011';
+    const publish = 'SELECT revision FROM public.workbench_publish_workspace($1,$2,$3,$4)';
+    const select = 'SELECT owner_id, workspace FROM public.workbench_workspace_snapshots';
+
+    await as('anon');
+    await fails(select, [], '42501');
+    await fails(publish, [local, 0, writeOne, document], '42501');
+    await as('authenticated', unverified);
+    await fails(publish, [local, 0, writeOne, document], '42501');
+    await as('authenticated', b);
+    await fails(publish, [local, 0, writeOne, document], '42501');
+    await as('authenticated', a);
+    await fails(publish, [bLocal, 0, writeOne, document], '42501');
+    await fails(publish, [local, 0, writeOne, { ...document, account: [] }], '23514');
+    await fails('UPDATE public.workbench_workspace_snapshots SET revision=1', [], '42501');
+    assert.equal(Number((await rows(publish, [local, 0, writeOne, document]))[0].revision), 1);
+    assert.equal(Number((await rows(publish, [local, 0, writeOne, document]))[0].revision), 1);
+    await fails(publish, [local, 0, writeTwo, document], '40001');
+    const updated = { ...document, tasks: [{ id: 'fixture-task', title: 'fixture' }] };
+    assert.equal(Number((await rows(publish, [local, 1, writeTwo, updated]))[0].revision), 2);
+    await fails(publish, [local, 1, writeTwo, document], '40001');
+    assert.deepEqual(await rows(select), [{ owner_id: a, workspace: updated }]);
+
+    await db.exec('RESET ROLE');
+    await db.query(
+      'INSERT INTO workbench_private.link_approvals(cloud_user_id, local_user_id) VALUES ($1,$2)',
+      [b, bLocal],
+    );
+    await as('authenticated', b);
+    assert.deepEqual(await rows(select), []);
+    assert.equal(Number((await rows(publish, [bLocal, 0, writeOne, document]))[0].revision), 1);
+    assert.deepEqual(await rows(select), [{ owner_id: b, workspace: document }]);
+    await db.exec('RESET ROLE');
+    await db.query('DELETE FROM workbench_private.link_approvals WHERE cloud_user_id=$1', [a]);
+    await as('authenticated', a);
+    assert.deepEqual(await rows(select), []);
+    await fails(publish, [local, 2, writeOne, document], '42501');
   } finally {
     await db.close();
   }

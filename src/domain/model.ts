@@ -79,38 +79,43 @@ export const schemas = {
   schedules: scheduleSchema,
   events: eventSchema,
 };
+const dataShape = {
+  projects: z.array(projectSchema).max(100000),
+  stages: z.array(stageSchema).max(100000),
+  tasks: z.array(taskSchema).max(100000),
+  schedules: z.array(scheduleSchema).max(100000),
+  events: z.array(eventSchema).max(100000),
+};
+function validateData(data: Data, ctx: z.RefinementCtx) {
+  const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
+  for (const name of Object.keys(emptyData) as Table[]) {
+    if (new Set(data[name].map((v) => v.id)).size !== data[name].length)
+      issue(`${name} 包含重复 UUID`);
+  }
+  const projects = new Set(data.projects.map((p) => p.id));
+  const stages = new Map(data.stages.map((s) => [s.id, s]));
+  const tasks = new Set(data.tasks.map((t) => t.id));
+  data.stages.forEach((s) => {
+    if (!projects.has(s.project_id)) issue('阶段关联的项目不存在');
+  });
+  data.tasks.forEach((t) => {
+    if (t.project_id && !projects.has(t.project_id)) issue('任务关联的项目不存在');
+    if (t.stage_id && stages.get(t.stage_id)?.project_id !== t.project_id)
+      issue('任务阶段不属于所选项目');
+  });
+  data.schedules.forEach((s) => {
+    if (s.task_id && !tasks.has(s.task_id)) issue('日程关联的任务不存在');
+  });
+}
+export const workspaceDataSchema = z.object(dataShape).superRefine(validateData);
 export const snapshotSchema = z
   .object({
+    ...dataShape,
     format: z.literal('local-workbench'),
     version: z.literal(1),
     exported_at: z.iso.datetime(),
-    projects: z.array(projectSchema).max(100000),
-    stages: z.array(stageSchema).max(100000),
-    tasks: z.array(taskSchema).max(100000),
-    schedules: z.array(scheduleSchema).max(100000),
-    events: z.array(eventSchema).max(100000),
   })
-  .superRefine((data, ctx) => {
-    const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
-    for (const name of Object.keys(emptyData) as Table[]) {
-      if (new Set(data[name].map((v) => v.id)).size !== data[name].length)
-        issue(`${name} 包含重复 UUID`);
-    }
-    const projects = new Set(data.projects.map((p) => p.id));
-    const stages = new Map(data.stages.map((s) => [s.id, s]));
-    const tasks = new Set(data.tasks.map((t) => t.id));
-    data.stages.forEach((s) => {
-      if (!projects.has(s.project_id)) issue('阶段关联的项目不存在');
-    });
-    data.tasks.forEach((t) => {
-      if (t.project_id && !projects.has(t.project_id)) issue('任务关联的项目不存在');
-      if (t.stage_id && stages.get(t.stage_id)?.project_id !== t.project_id)
-        issue('任务阶段不属于所选项目');
-    });
-    data.schedules.forEach((s) => {
-      if (s.task_id && !tasks.has(s.task_id)) issue('日程关联的任务不存在');
-    });
-  });
+  .superRefine(validateData);
 export function parseSnapshot(text: string): Snapshot {
   if (text.length > 30 * 1024 * 1024) throw new Error('文件超过 30 MB，请拆分后重试');
   return snapshotSchema.parse(JSON.parse(text.replace(/^\uFEFF/, '')));

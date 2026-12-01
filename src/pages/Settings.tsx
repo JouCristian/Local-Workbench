@@ -5,7 +5,7 @@ import {
 } from '../components/motion';
 import SquishSwitch from '../vendor/squish-switch/SquishSwitch';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   Download,
   Upload,
@@ -18,6 +18,7 @@ import {
   FolderArchive,
   KeyRound,
   ChevronRight,
+  Cloud,
 } from 'lucide-react';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { getVersion } from '@tauri-apps/api/app';
@@ -25,12 +26,19 @@ import { useStore, errorMessage } from '../state';
 import { repository } from '../data/repository';
 import { parseSnapshot, type Snapshot } from '../domain/model';
 import { localDate } from '../domain/dates';
-import { Confirm } from '../components/Modal';
+import { Confirm, Modal } from '../components/Modal';
+import type { useCloudSync } from '../data/cloud-sync';
 import example from '../../examples/generic.json';
 import { accents } from '../domain/preferences';
 import { Check } from 'lucide-react';
 
-export function Settings({ onAssistantSettings }: { onAssistantSettings: () => void }) {
+export function Settings({
+  onAssistantSettings,
+  cloudSync,
+}: {
+  onAssistantSettings: () => void;
+  cloudSync: ReturnType<typeof useCloudSync>;
+}) {
   const entrance = useContentEntrance();
   const reduceMotion = useReducedMotionSetting();
   const {
@@ -53,10 +61,36 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
   const [pending, setPending] = useState<Snapshot | null>(null),
     [working, setWorking] = useState(false),
     [result, setResult] = useState('');
+  const [authorizingSync, setAuthorizingSync] = useState(false);
+  const { refresh: refreshSync } = cloudSync;
   useEffect(() => {
     repository.directory().then(setDirectory).catch(report);
     getVersion().then(setVersion).catch(report);
-  }, []);
+    void refreshSync();
+  }, [refreshSync]);
+  async function authorizeSync(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    event.currentTarget.reset();
+    if (await cloudSync.authorize(String(fields.get('email')), String(fields.get('password')))) {
+      setAuthorizingSync(false);
+    }
+  }
+  const syncStatus = cloudSync.status;
+  const syncAvailable = syncStatus && !['unconfigured', 'unlinked'].includes(syncStatus.phase);
+  const syncHint = !syncStatus
+    ? '正在读取同步状态。'
+    : syncStatus.phase === 'unconfigured'
+      ? '当前版本未配置云端账户。'
+      : syncStatus.phase === 'unlinked'
+        ? '请先在个人资料关联云端账户。'
+        : syncStatus.phase === 'disabled'
+          ? '已暂停上传。云端保留上次同步的数据。'
+          : syncStatus.phase === 'needs_authorization'
+            ? '请授权这台 Windows 设备，完成首次同步。'
+            : syncStatus.synced_at
+              ? `最近同步 ${new Date(syncStatus.synced_at).toLocaleString('zh-CN')}`
+              : '等待首次上传。';
   async function exportFile(backup: boolean) {
     setWorking(true);
     try {
@@ -225,6 +259,55 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
           <p>完整 JSON 包含项目、阶段、任务、日程和特殊日期。外观设置留在当前设备。</p>
           <div className="setting-row">
             <span className="setting-icon">
+              <Cloud size={19} />
+            </span>
+            <div>
+              <h3>云端同步</h3>
+              <p id="cloud-sync-status" role="status">
+                {cloudSync.busy ? '正在处理同步…' : syncHint}
+              </p>
+            </div>
+            {syncAvailable && (
+              <div className="button-group">
+                {syncStatus.phase === 'needs_authorization' && (
+                  <button
+                    type="button"
+                    disabled={cloudSync.busy}
+                    onClick={() => setAuthorizingSync(true)}
+                  >
+                    授权同步
+                  </button>
+                )}
+                {syncStatus.phase === 'ready' && (
+                  <button
+                    type="button"
+                    disabled={cloudSync.busy}
+                    onClick={() => void cloudSync.upload()}
+                  >
+                    立即同步
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="云端同步"
+                  aria-checked={syncStatus.enabled}
+                  aria-describedby="cloud-sync-status"
+                  disabled={cloudSync.busy}
+                  onClick={() => void cloudSync.setEnabled(!syncStatus.enabled)}
+                >
+                  {syncStatus.enabled ? '已开启' : '已关闭'}
+                </button>
+              </div>
+            )}
+          </div>
+          {cloudSync.error && !authorizingSync && (
+            <p className="file-result" role="alert">
+              {cloudSync.error}
+            </p>
+          )}
+          <div className="setting-row">
+            <span className="setting-icon">
               <Download size={19} />
             </span>
             <div>
@@ -325,6 +408,59 @@ export function Settings({ onAssistantSettings }: { onAssistantSettings: () => v
       </div>
 
       <AnimatePresence>
+        {authorizingSync && (
+          <Modal
+            title="授权此设备同步"
+            close={() => setAuthorizingSync(false)}
+            busy={cloudSync.busy}
+          >
+            <form className="modal-form" onSubmit={(event) => void authorizeSync(event)}>
+              <div className="modal-scroll profile-editor">
+                <p className="field-hint">
+                  授权后，这台设备会上传项目、任务、日程和特殊日期，供 iPhone
+                  查看。请登录已关联的云端账户。
+                </p>
+                <label className="field">
+                  <span>云端邮箱</span>
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="username"
+                    maxLength={320}
+                    required
+                  />
+                </label>
+                <label className="field">
+                  <span>云端密码</span>
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    maxLength={512}
+                    required
+                  />
+                </label>
+                {cloudSync.error && (
+                  <p className="form-error" role="alert">
+                    {cloudSync.error}
+                  </p>
+                )}
+              </div>
+              <footer className="modal-footer">
+                <button
+                  type="button"
+                  onClick={() => setAuthorizingSync(false)}
+                  disabled={cloudSync.busy}
+                >
+                  取消
+                </button>
+                <button className="primary" type="submit" disabled={cloudSync.busy}>
+                  {cloudSync.busy ? '正在授权…' : '授权并同步'}
+                </button>
+              </footer>
+            </form>
+          </Modal>
+        )}
         {pending && (
           <Confirm
             title="确认导入数据"

@@ -37,6 +37,7 @@ import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { AssistantPage } from './AssistantPage';
 import { useCloudAccount } from './cloud-auth';
+import { useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
   AboutPage,
   AiSettingsPage,
@@ -129,6 +130,11 @@ export function App() {
   const online = useOnline();
   const cloud = useCloudAccount().state;
   const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
+  const syncedWorkspace = useCloudWorkspace(demoUid, `${screen}:${route.date}`, online);
+  const workspace: WorkspaceView =
+    demoUid || cloud.status === 'disabled' || cloud.status === 'signed-out'
+      ? syncedWorkspace
+      : { phase: cloud.status === 'loading' ? 'loading' : 'account' };
   const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -214,6 +220,7 @@ export function App() {
             today={today}
             active={active}
             demoUid={demoUid}
+            workspace={workspace}
           />
         );
       case 'schedule':
@@ -224,10 +231,11 @@ export function App() {
             today={today}
             active={active}
             demoUid={demoUid}
+            workspace={workspace}
           />
         );
       case 'month':
-        return <ScheduleMonth date={page.date} today={today} />;
+        return <ScheduleMonth date={page.date} today={today} workspace={workspace} />;
       case 'assistant':
         return (
           <AssistantPage
@@ -244,10 +252,11 @@ export function App() {
             preferences={preferences}
             resolvedTheme={resolvedTheme}
             standalone={standalone}
+            workspace={workspace}
           />
         );
       case 'me-profile':
-        return <ProfilePage />;
+        return <ProfilePage workspace={workspace} />;
       case 'me-appearance':
         return (
           <AppearancePage
@@ -259,7 +268,7 @@ export function App() {
       case 'me-ai':
         return <AiSettingsPage />;
       case 'me-data':
-        return <DataSyncPage />;
+        return <DataSyncPage workspace={workspace} />;
       case 'me-device':
         return <DeviceInstallPage standalone={standalone} resolvedTheme={resolvedTheme} />;
       case 'me-about':

@@ -17,8 +17,8 @@ const PROOF_TTL: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct CloudLink {
-    local_user_id: String,
-    cloud_user_id: String,
+    pub(crate) local_user_id: String,
+    pub(crate) cloud_user_id: String,
     account_name: String,
     linked_at: String,
 }
@@ -53,17 +53,39 @@ struct Proof {
     token: Zeroizing<String>,
 }
 
-struct Cloud {
+pub(crate) struct Cloud {
     url: Url,
     key: &'static str,
     client: Client,
 }
 
 #[derive(Deserialize)]
-struct CloudUser {
-    id: String,
+pub(crate) struct CloudUser {
+    pub(crate) id: String,
     email: Option<String>,
     email_confirmed_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CloudSession {
+    #[serde(deserialize_with = "secret_string")]
+    pub(crate) access_token: Zeroizing<String>,
+    #[serde(deserialize_with = "secret_string")]
+    pub(crate) refresh_token: Zeroizing<String>,
+    pub(crate) expires_in: u64,
+    user: CloudUser,
+}
+
+impl CloudSession {
+    pub(crate) fn belongs_to(&self, uid: &str) -> bool {
+        self.user.id == uid && self.user.email.is_some() && self.user.email_confirmed_at.is_some()
+    }
+}
+
+fn secret_string<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> std::result::Result<Zeroizing<String>, D::Error> {
+    String::deserialize(value).map(Zeroizing::new)
 }
 
 #[derive(Deserialize)]
@@ -78,7 +100,7 @@ struct Approval {
     cloud_user_id: String,
 }
 
-fn config() -> Option<(Url, &'static str)> {
+pub(crate) fn config() -> Option<(Url, &'static str)> {
     checked_config(
         option_env!("WORKBENCH_SUPABASE_URL")?,
         option_env!("WORKBENCH_SUPABASE_PUBLISHABLE_KEY")?,
@@ -112,7 +134,7 @@ fn checked_config(origin: &str, key: &'static str) -> Option<(Url, &'static str)
 }
 
 impl Cloud {
-    fn load() -> Result<Self> {
+    pub(crate) fn load() -> Result<Self> {
         let (url, key) = config().ok_or("当前桌面版本尚未配置云端账户")?;
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -122,7 +144,12 @@ impl Cloud {
         Ok(Self { url, key, client })
     }
 
-    fn request(&self, method: reqwest::Method, path: &str, token: Option<&str>) -> RequestBuilder {
+    pub(crate) fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        token: Option<&str>,
+    ) -> RequestBuilder {
         let mut request = self
             .client
             .request(method, self.url.join(path).expect("static Supabase path"))
@@ -134,12 +161,16 @@ impl Cloud {
     }
 
     async fn login(&self, email: String, password: Zeroizing<String>) -> Result<Zeroizing<String>> {
+        Ok(self.login_session(email, password).await?.access_token)
+    }
+
+    pub(crate) async fn login_session(
+        &self,
+        email: String,
+        password: Zeroizing<String>,
+    ) -> Result<CloudSession> {
         if email.len() > 320 || password.len() > 512 {
             return Err("请核对邮箱或云端密码".into());
-        }
-        #[derive(Deserialize)]
-        struct Token {
-            access_token: String,
         }
         let response = send(
             self.request(
@@ -169,10 +200,32 @@ impl Cloud {
             }
             .into());
         }
-        Ok(Zeroizing::new(read::<Token>(response).await?.access_token))
+        read(response).await
     }
 
-    async fn user(&self, token: &str) -> Result<CloudUser> {
+    pub(crate) async fn refresh_session(
+        &self,
+        refresh_token: &str,
+    ) -> Result<Option<CloudSession>> {
+        let response = send(
+            self.request(
+                reqwest::Method::POST,
+                "/auth/v1/token?grant_type=refresh_token",
+                None,
+            )
+            .json(&json!({"refresh_token": refresh_token})),
+        )
+        .await?;
+        if matches!(
+            response.status(),
+            StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
+            return Ok(None);
+        }
+        read(response).await.map(Some)
+    }
+
+    pub(crate) async fn user(&self, token: &str) -> Result<CloudUser> {
         let user: CloudUser =
             read(send(self.request(reqwest::Method::GET, "/auth/v1/user", Some(token))).await?)
                 .await?;
@@ -204,7 +257,12 @@ impl Cloud {
             .ok_or_else(|| "请先在移动端完成云端资料登记".into())
     }
 
-    async fn approval(&self, token: &str, local_uid: &str, cloud_uid: &str) -> Result<bool> {
+    pub(crate) async fn approval(
+        &self,
+        token: &str,
+        local_uid: &str,
+        cloud_uid: &str,
+    ) -> Result<bool> {
         let approvals: Vec<Approval> = read(
             send(
                 self.request(
@@ -245,14 +303,14 @@ fn approved_pair(approvals: &[Approval], local_uid: &str, cloud_uid: &str) -> Re
     }
 }
 
-async fn send(request: RequestBuilder) -> Result<Response> {
+pub(crate) async fn send(request: RequestBuilder) -> Result<Response> {
     request
         .send()
         .await
         .map_err(|_| "无法连接云端，请检查网络后重试".into())
 }
 
-async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
+pub(crate) async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
     let response = response
         .error_for_status()
         .map_err(|error| match error.status() {
@@ -267,7 +325,7 @@ async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
         .map_err(|_| "无法读取云端账户响应".into())
 }
 
-fn read_link(dir: &Path, local_uid: &str) -> Result<Option<CloudLink>> {
+pub(crate) fn read_link(dir: &Path, local_uid: &str) -> Result<Option<CloudLink>> {
     let bytes = match std::fs::read(dir.join(LINK_NAME)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),

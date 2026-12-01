@@ -2,12 +2,14 @@ import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
 import {
   dayDistance,
+  compareSchedules,
   formatDate,
   progress,
   scheduleTime,
   todayTasks,
 } from '../../src/domain/dates';
 import type { Task } from '../../src/domain/model';
+import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
 import { tabLinks } from './navigation';
@@ -63,21 +65,27 @@ function TaskRow({
 }: {
   task: Task;
   context: string;
-  onToggle: () => void;
+  onToggle?: () => void;
   onOpen: () => void;
 }) {
   const done = task.status === 'done';
   return (
     <li className="workbench-task" data-done={done || undefined}>
-      <button
-        type="button"
-        className="workbench-task-check"
-        aria-label={`标记完成：${task.title}`}
-        aria-pressed={done}
-        onClick={onToggle}
-      >
-        <span>{done && <Check aria-hidden="true" />}</span>
-      </button>
+      {onToggle ? (
+        <button
+          type="button"
+          className="workbench-task-check"
+          aria-label={`标记完成：${task.title}`}
+          aria-pressed={done}
+          onClick={onToggle}
+        >
+          <span>{done && <Check aria-hidden="true" />}</span>
+        </button>
+      ) : (
+        <span className="workbench-task-check" role="img" aria-label={done ? '已完成' : '未完成'}>
+          <span>{done && <Check aria-hidden="true" />}</span>
+        </span>
+      )}
       <button type="button" className="workbench-row-button" onClick={onOpen}>
         <strong>{task.title}</strong>
         <span className="workbench-row-note">{context}</span>
@@ -90,10 +98,12 @@ export function Workbench({
   today,
   active,
   demoUid,
+  workspace,
 }: {
   today: string;
   active: boolean;
   demoUid?: string;
+  workspace: WorkspaceView;
 }) {
   // Keep the sample separate from any desktop or account data.
   const storageKey = scopedDemoKey(`workbench:mobile-demo-tasks:${today}`, demoUid);
@@ -102,19 +112,49 @@ export function Workbench({
   useLayoutEffect(() => {
     if (!active) setDetail(null);
   }, [active]);
-  const { data, upcoming, deadline, project } = useMemo(() => workbenchDemo(today), [today]);
+  const demo = workspace.phase === 'demo';
+  const sample = useMemo(() => workbenchDemo(today), [today]);
+  const data = demo ? sample.data : (workspace.data ?? emptyWorkspace);
+  const now = new Date();
+  const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const upcoming = demo
+    ? sample.upcoming
+    : data.schedules
+        .filter(
+          (item) =>
+            item.date === today &&
+            !item.completed_at &&
+            (!item.end_time || item.end_time >= currentTime),
+        )
+        .sort(compareSchedules)[0];
+  const deadline = demo
+    ? sample.deadline
+    : data.tasks
+        .filter((item) => item.status !== 'done' && item.due_date)
+        .sort((a, b) =>
+          `${a.due_date} ${a.due_time ?? '23:59'}`.localeCompare(
+            `${b.due_date} ${b.due_time ?? '23:59'}`,
+          ),
+        )[0];
+  const project = demo
+    ? sample.project
+    : (data.projects.find((item) =>
+        data.tasks.some((task) => task.project_id === item.id && task.status === 'doing'),
+      ) ?? data.projects[0]);
   const tasks = todayTasks(data.tasks, data.schedules, today).map(
     (task): Task =>
-      !taskChanges.includes(task.id)
+      !demo || !taskChanges.includes(task.id)
         ? task
         : { ...task, status: task.status === 'done' ? 'todo' : 'done' },
   );
   const completed = tasks.filter(({ status }) => status === 'done').length;
-  const projectTasks = data.tasks.filter(({ project_id }) => project_id === project.id);
+  const projectTasks = project
+    ? data.tasks.filter(({ project_id }) => project_id === project.id)
+    : [];
   const projectProgress = progress(projectTasks);
-  const dueDate = deadline.due_date ?? today;
+  const dueDate = deadline?.due_date ?? today;
   const daysUntilDue = dayDistance(dueDate, today);
-  const time = scheduleTime(upcoming);
+  const time = upcoming ? scheduleTime(upcoming) : '';
 
   function taskContext(task: Task) {
     return [
@@ -143,7 +183,7 @@ export function Workbench({
         key={task.id}
         task={task}
         context={taskContext(task)}
-        onToggle={() => toggleTask(task.id)}
+        onToggle={demo ? () => toggleTask(task.id) : undefined}
         onOpen={() => setDetail({ kind: 'task', taskId: task.id, fromTodos })}
       />
     ));
@@ -155,7 +195,7 @@ export function Workbench({
       title: '今日待办',
       content: <ul className="workbench-task-list">{taskRows(tasks, true)}</ul>,
     };
-  } else if (detail?.kind === 'schedule') {
+  } else if (detail?.kind === 'schedule' && upcoming) {
     sheet = {
       title: upcoming.title,
       content: (
@@ -171,7 +211,7 @@ export function Workbench({
     const task =
       detail.kind === 'deadline' ? deadline : tasks.find(({ id }) => id === detail.taskId);
     if (task) {
-      const canToggle = detail.kind === 'task';
+      const canToggle = demo && detail.kind === 'task';
       sheet = {
         title: task.title,
         content: (
@@ -197,7 +237,7 @@ export function Workbench({
         ),
       };
     }
-  } else if (detail?.kind === 'project') {
+  } else if (detail?.kind === 'project' && project) {
     sheet = {
       title: project.title,
       content: (
@@ -236,82 +276,108 @@ export function Workbench({
           <p aria-live="polite">
             {completed} / {tasks.length} 已完成
           </p>
-          <p className="workbench-demo-label">演示数据</p>
+          <p className="workbench-demo-label" role="status">
+            {workspaceLabel(workspace)}
+          </p>
         </div>
       </header>
 
       <section className="workbench-section" aria-labelledby="workbench-next-heading">
         <h2 id="workbench-next-heading">接下来</h2>
-        <button
-          type="button"
-          className="workbench-next workbench-open"
-          onClick={() => setDetail({ kind: 'schedule' })}
-        >
-          <span className="workbench-next-copy">
-            <span className="workbench-row-note">{time}</span>
-            <strong>{upcoming.title}</strong>
-            <span className="workbench-row-note">{upcoming.notes}</span>
-          </span>
-          <ChevronRight aria-hidden="true" />
-        </button>
+        {upcoming ? (
+          <button
+            type="button"
+            className="workbench-next workbench-open"
+            onClick={() => setDetail({ kind: 'schedule' })}
+          >
+            <span className="workbench-next-copy">
+              <span className="workbench-row-note">{time}</span>
+              <strong>{upcoming.title}</strong>
+              <span className="workbench-row-note">{upcoming.notes}</span>
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        ) : (
+          <p className="workbench-row-note">今天没有待执行的日程。</p>
+        )}
       </section>
 
       <section className="workbench-section" aria-labelledby="workbench-todos-heading">
         <div className="workbench-section-heading">
           <h2 id="workbench-todos-heading">今日待办</h2>
-          <button
-            type="button"
-            className="workbench-view-all"
-            onClick={() => setDetail({ kind: 'todos' })}
-          >
-            查看全部 <ChevronRight aria-hidden="true" />
-          </button>
+          {tasks.length > 0 && (
+            <button
+              type="button"
+              className="workbench-view-all"
+              onClick={() => setDetail({ kind: 'todos' })}
+            >
+              查看全部 <ChevronRight aria-hidden="true" />
+            </button>
+          )}
         </div>
-        <ul className="workbench-task-list">{taskRows(tasks.slice(0, 2), false)}</ul>
+        {tasks.length ? (
+          <ul className="workbench-task-list">{taskRows(tasks.slice(0, 2), false)}</ul>
+        ) : (
+          <p className="workbench-row-note">今天没有待办。</p>
+        )}
       </section>
 
       <section className="workbench-section" aria-labelledby="workbench-deadline-heading">
         <h2 id="workbench-deadline-heading">即将截止</h2>
-        <button
-          type="button"
-          className="workbench-deadline workbench-open"
-          onClick={() => setDetail({ kind: 'deadline' })}
-        >
-          <time
-            dateTime={dueDate}
-            aria-label={formatDate(dueDate)}
-            className="workbench-date-badge"
+        {deadline ? (
+          <button
+            type="button"
+            className="workbench-deadline workbench-open"
+            onClick={() => setDetail({ kind: 'deadline' })}
           >
-            <span>{Number(dueDate.slice(5, 7))} /</span>
-            <b>{dueDate.slice(-2)}</b>
-          </time>
-          <span className="workbench-row-copy">
-            <strong>{deadline.title}</strong>
-            <span className="workbench-row-note">还剩 {daysUntilDue} 天</span>
-          </span>
-          <ChevronRight aria-hidden="true" />
-        </button>
+            <time
+              dateTime={dueDate}
+              aria-label={formatDate(dueDate)}
+              className="workbench-date-badge"
+            >
+              <span>{Number(dueDate.slice(5, 7))} /</span>
+              <b>{dueDate.slice(-2)}</b>
+            </time>
+            <span className="workbench-row-copy">
+              <strong>{deadline.title}</strong>
+              <span className="workbench-row-note">
+                {daysUntilDue < 0
+                  ? `已逾期 ${-daysUntilDue} 天`
+                  : daysUntilDue === 0
+                    ? '今日截止'
+                    : `还剩 ${daysUntilDue} 天`}
+              </span>
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        ) : (
+          <p className="workbench-row-note">暂无截止任务。</p>
+        )}
       </section>
 
       <section className="workbench-section" aria-labelledby="workbench-project-heading">
         <h2 id="workbench-project-heading">正在推进</h2>
-        <div className="workbench-project">
-          <button
-            type="button"
-            className="workbench-open workbench-project-button"
-            onClick={() => setDetail({ kind: 'project' })}
-          >
-            <strong>{project.title}</strong>
-            <span className="workbench-row-note">{projectProgress}%</span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-          <progress
-            className="workbench-progress"
-            aria-label="一生一芯学习计划进度"
-            max={100}
-            value={projectProgress}
-          />
-        </div>
+        {project ? (
+          <div className="workbench-project">
+            <button
+              type="button"
+              className="workbench-open workbench-project-button"
+              onClick={() => setDetail({ kind: 'project' })}
+            >
+              <strong>{project.title}</strong>
+              <span className="workbench-row-note">{projectProgress}%</span>
+              <ChevronRight aria-hidden="true" />
+            </button>
+            <progress
+              className="workbench-progress"
+              aria-label={`${project.title}进度`}
+              max={100}
+              value={projectProgress}
+            />
+          </div>
+        ) : (
+          <p className="workbench-row-note">暂无进行中的项目。</p>
+        )}
       </section>
 
       {active && sheet && (

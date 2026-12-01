@@ -3,6 +3,7 @@ mod assistant;
 mod assistant_operations;
 mod assistant_tools;
 mod cloud_accounts;
+mod cloud_sync;
 mod schedule_completion;
 mod task_batch;
 mod task_schedules;
@@ -221,6 +222,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(accounts::Accounts::new(app.handle()).map_err(std::io::Error::other)?);
+            app.manage(cloud_sync::CloudSync::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -236,6 +238,10 @@ pub fn run() {
             cloud_accounts::cloud_link_status,
             cloud_accounts::cloud_link_preview,
             cloud_accounts::cloud_link_confirm,
+            cloud_sync::cloud_sync_status,
+            cloud_sync::cloud_sync_set_enabled,
+            cloud_sync::cloud_sync_authorize,
+            cloud_sync::cloud_sync_upload,
             cloud_accounts::cloud_link_cancel,
             workspace::workspace_read,
             workspace::workspace_write,

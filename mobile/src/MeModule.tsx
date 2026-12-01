@@ -34,6 +34,7 @@ import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
+import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { meLinks } from './navigation';
 import { openInstallPrompt, useInstallPrompt, useOfflineReady } from './platform';
 import {
@@ -236,10 +237,12 @@ export function MeHomePage({
   preferences,
   resolvedTheme,
   standalone,
+  workspace,
 }: {
   preferences: MobilePreferences;
   resolvedTheme: ResolvedTheme;
   standalone: boolean;
+  workspace: WorkspaceView;
 }) {
   const { state } = useCloudAccount();
   const profile = state.status === 'ready' ? state.profile : undefined;
@@ -261,7 +264,11 @@ export function MeHomePage({
             <strong>{profile?.display_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
             <span className="me-pill">{profile ? '已登录' : demo ? '本机体验' : '账户管理'}</span>
           </div>
-          <p>{profile ? `@${profile.account_name} · 暂未同步` : '演示空间 · 暂未同步'}</p>
+          <p>
+            {profile
+              ? `@${profile.account_name} · ${workspaceLabel(workspace)}`
+              : '演示空间 · 暂未同步'}
+          </p>
         </div>
         <ChevronRight className="me-row-chevron" aria-hidden="true" />
       </a>
@@ -290,7 +297,7 @@ export function MeHomePage({
           icon={<Database />}
           iconTone="mint"
           label="数据与同步"
-          value="未启用"
+          value={workspace.phase === 'demo' ? '未启用' : workspaceLabel(workspace)}
           href={meLinks['me-data']}
           chevron
         />
@@ -322,10 +329,11 @@ export function MeHomePage({
 /* -------------------------------------------------------------------------- */
 /* 图 2：个人资料                                                              */
 /* -------------------------------------------------------------------------- */
-export function ProfilePage() {
+export function ProfilePage({ workspace }: { workspace: WorkspaceView }) {
   const cloud = useCloudAccount();
   const [noticeSheet, setNoticeSheet] = useState<'avatar' | 'name' | null>(null);
-  if (cloud.state.status !== 'disabled') return <CloudAccountPage cloud={cloud} />;
+  if (cloud.state.status !== 'disabled')
+    return <CloudAccountPage cloud={cloud} workspace={workspace} />;
 
   return (
     <div className="me-page me-subpage">
@@ -407,7 +415,7 @@ const emailLinkLabels = {
   signup: { title: '确认邮箱验证链接', accept: '继续验证邮箱' },
 };
 
-function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
+function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace: WorkspaceView }) {
   const { state, notice } = cloud;
   const [form, setForm] = useState<AuthForm>('login');
   const [error, setError] = useState('');
@@ -648,7 +656,9 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
                 )}
               </SettingsGroup>
             )}
-            {(state.status === 'setup' || state.status === 'invite' || state.status === 'recovery') && (
+            {(state.status === 'setup' ||
+              state.status === 'invite' ||
+              state.status === 'recovery') && (
               <SettingsGroup>
                 <SettingsRow
                   icon={<Lock />}
@@ -671,7 +681,7 @@ function CloudAccountPage({ cloud }: { cloud: CloudAccount }) {
       <div className="me-profile-hero">
         <DefaultAvatar size="lg" key={avatar ?? profile.id} url={avatar} />
         <h2>{profile.display_name}</h2>
-        <p>云端账户 · 业务数据未同步</p>
+        <p>云端账户 · {workspaceLabel(workspace)}</p>
       </div>
       <SettingsGroup title="基本信息">
         <SettingsRow
@@ -1043,7 +1053,9 @@ export function AiSettingsPage() {
 /* -------------------------------------------------------------------------- */
 /* 图 5：数据与同步                                                            */
 /* -------------------------------------------------------------------------- */
-export function DataSyncPage() {
+export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
+  const demo = workspace.phase === 'demo';
+  const label = workspaceLabel(workspace);
   return (
     <div className="me-page me-subpage">
       <div className="me-status-banner">
@@ -1051,16 +1063,32 @@ export function DataSyncPage() {
           <Database />
         </span>
         <div className="me-banner-copy">
-          <strong>演示数据空间</strong>
-          <p>移动端目前使用独立测试数据</p>
+          <strong>{demo ? '演示数据空间' : '云端工作台'}</strong>
+          <p>
+            {demo
+              ? '登录后可查看已同步的 Windows 数据'
+              : workspace.syncedAt
+                ? `最近上传 ${new Date(workspace.syncedAt).toLocaleString('zh-CN')}`
+                : '在 Windows 设置中授权同步后，切换页面即可刷新。'}
+          </p>
         </div>
-        <span className="me-pill">未同步</span>
+        <span className="me-pill" role="status">
+          {demo ? '未同步' : label}
+        </span>
       </div>
 
       <SettingsGroup title="数据状态">
-        <SettingsRow icon={<Database />} label="数据来源" value="演示数据" />
-        <SettingsRow icon={<Monitor />} label="Windows 工作台" value="未连接" valueTone="muted" />
-        <SettingsRow icon={<Cloud />} label="云端同步" value="未启用" valueTone="muted" />
+        <SettingsRow
+          icon={<Database />}
+          label="数据来源"
+          value={demo ? '演示数据' : 'Windows 工作台'}
+        />
+        <SettingsRow
+          icon={<Cloud />}
+          label="云端同步"
+          value={demo ? '未启用' : label}
+          valueTone="muted"
+        />
       </SettingsGroup>
 
       <SettingsGroup title="备份与迁移">
@@ -1090,11 +1118,7 @@ export function DataSyncPage() {
         </div>
         <div className="me-info-copy">
           <strong>跨设备同步</strong>
-          <p>
-            未来可由你主动启用同步。
-            <br />
-            当前不会上传或覆盖桌面数据。
-          </p>
+          <p>在 Windows 编辑任务、日程和项目，在手机查看最近同步的记录。</p>
         </div>
       </div>
     </div>

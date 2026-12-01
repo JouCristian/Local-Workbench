@@ -244,6 +244,17 @@ function requireClient() {
   return client;
 }
 
+export async function readSyncedWorkspace(uid: string, signal: AbortSignal): Promise<unknown> {
+  const result = await requireClient()
+    .from('workbench_workspace_snapshots')
+    .select('revision,synced_at,workspace')
+    .eq('owner_id', uid)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (result.error) throw new Error('无法刷新云端工作台。');
+  return result.data;
+}
+
 function requirePassword(password: string) {
   if (password.length < 10 || password.length > 128) throw new Error('密码需为 10–128 位字符。');
 }

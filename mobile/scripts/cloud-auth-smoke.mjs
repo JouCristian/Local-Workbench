@@ -95,6 +95,13 @@ let lastRedirect;
 let refreshed = 0;
 let recoveryPassword = '';
 let cloudUnavailable = false;
+let workspaceRevision = 1;
+let workspaceTitle = 'Windows 同步任务';
+const occurrence = new Date();
+const localDay = `${occurrence.getFullYear()}-${String(occurrence.getMonth() + 1).padStart(2, '0')}-${String(occurrence.getDate()).padStart(2, '0')}`;
+const taskId = randomUUID();
+const scheduleId = randomUUID();
+const timestamp = occurrence.toISOString();
 
 try {
   await build({ build: { outDir: buildDir, emptyOutDir: false } });
@@ -160,6 +167,55 @@ try {
         return send(authUser(user));
       case '/auth/v1/logout':
         return route.fulfill({ status: 204, headers });
+      case '/rest/v1/workbench_workspace_snapshots': {
+        assert.equal(method, 'GET', 'the mobile client must never publish a workspace');
+        assert.equal(url.searchParams.get('owner_id'), `eq.${user?.id}`);
+        return send(
+          user === alice
+            ? [
+                {
+                  revision: workspaceRevision,
+                  synced_at: timestamp,
+                  workspace: {
+                    projects: [],
+                    stages: [],
+                    events: [],
+                    tasks: [
+                      {
+                        id: taskId,
+                        title: workspaceTitle,
+                        notes: '',
+                        status: 'todo',
+                        priority: 'medium',
+                        project_id: null,
+                        stage_id: null,
+                        due_date: localDay,
+                        due_time: null,
+                        created_at: timestamp,
+                        updated_at: timestamp,
+                      },
+                    ],
+                    schedules: [
+                      {
+                        id: scheduleId,
+                        title: `${workspaceTitle}日程`,
+                        notes: '',
+                        date: localDay,
+                        period: 'anytime',
+                        task_id: taskId,
+                        completed_at: null,
+                        start_time: null,
+                        end_time: null,
+                        created_at: timestamp,
+                        updated_at: timestamp,
+                      },
+                    ],
+                  },
+                },
+              ]
+            : [],
+        );
+      }
       case '/rest/v1/workbench_profiles': {
         if (!user) return send({ code: '42501' }, 401);
         if (method === 'POST') {
@@ -210,6 +266,20 @@ try {
     await page.locator('.me-profile-hero img').getAttribute('src'),
     profiles.get(alice.id).avatar_url,
   );
+  await page.getByRole('link', { name: '我的', exact: true }).click();
+  const tab = (name) =>
+    page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
+  await tab('工作台').click();
+  await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
+  assert.equal(await button(`标记完成：${workspaceTitle}`).count(), 0);
+  workspaceRevision++;
+  workspaceTitle = 'Windows 已更新任务';
+  await tab('日程').click();
+  await page
+    .getByRole('button', { name: `${workspaceTitle}日程 全天 / 未指定 · 未执行` })
+    .waitFor();
+  await tab('工作台').click();
+  await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('textbox', { name: '输入消息' }).fill('测试账户甲的会话');
   await button('发送消息').click();
@@ -234,6 +304,10 @@ try {
   cloudUnavailable = false;
   await login(bob.email, password);
   await page.getByRole('heading', { name: bob.display }).waitFor();
+  await page.getByRole('link', { name: '我的', exact: true }).click();
+  await tab('工作台').click();
+  await page.getByText('等待 Windows 首次同步', { exact: true }).first().waitFor();
+  assert.equal(await page.getByText(workspaceTitle, { exact: true }).count(), 0);
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
   assert.equal(await page.getByText('测试账户甲的会话', { exact: true }).count(), 0);

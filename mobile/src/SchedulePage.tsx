@@ -20,6 +20,7 @@ import {
   scheduleTime,
 } from '../../src/domain/dates';
 import type { CalendarEvent, Data, Schedule, Task } from '../../src/domain/model';
+import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
@@ -273,14 +274,18 @@ export function SchedulePage({
   today,
   active,
   demoUid,
+  workspace,
 }: {
   date: string;
   today: string;
   active: boolean;
   demoUid?: string;
+  workspace: WorkspaceView;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
-  const data = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
+  const demo = workspace.phase === 'demo';
+  const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
+  const data = demo ? sample : (workspace.data ?? emptyWorkspace);
   const marks = useMemo(() => dateMarks(data), [data]);
   const storageKey = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [completions, setCompletions] = useState(() => readScheduleCompletions(storageKey));
@@ -294,7 +299,7 @@ export function SchedulePage({
   }, [active, date]);
 
   function withCompletion(item: Schedule) {
-    return Object.hasOwn(completions, item.id)
+    return demo && Object.hasOwn(completions, item.id)
       ? { ...item, completed_at: completions[item.id] }
       : item;
   }
@@ -392,7 +397,7 @@ export function SchedulePage({
         <div className="schedule-summary">
           <div>
             <p>{dateLabel(date)}</p>
-            <span>演示数据</span>
+            <span role="status">{workspaceLabel(workspace)}</span>
           </div>
           <h2>
             {schedules.length} 项日程 · {deadlines.length} 项截止
@@ -458,9 +463,9 @@ export function SchedulePage({
               </span>
               <div>
                 <strong>当天没有安排</strong>
-                <p>可以切换日期查看演示安排。</p>
+                <p>{demo ? '可以切换日期查看演示安排。' : '可以切换日期查看其他安排。'}</p>
               </div>
-              {date !== sampleDate && (
+              {demo && date !== sampleDate && (
                 <a className="quiet-link" href={scheduleLink(sampleDate)}>
                   查看示例
                 </a>
@@ -512,7 +517,7 @@ export function SchedulePage({
             )}
           </dl>
           {open.item.notes && <p>{open.item.notes}</p>}
-          {detailItem && (
+          {demo && detailItem && (
             <button
               className="workbench-detail-button"
               type="button"
@@ -527,9 +532,19 @@ export function SchedulePage({
   );
 }
 
-export function ScheduleMonth({ date, today }: { date: string; today: string }) {
+export function ScheduleMonth({
+  date,
+  today,
+  workspace,
+}: {
+  date: string;
+  today: string;
+  workspace: WorkspaceView;
+}) {
   const [sampleDate] = useState(() => demoDate(today));
-  const marks = useMemo(() => dateMarks(scheduleDemo(sampleDate)), [sampleDate]);
+  const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
+  const data = workspace.phase === 'demo' ? sample : (workspace.data ?? emptyWorkspace);
+  const marks = useMemo(() => dateMarks(data), [data]);
   const [month, setMonth] = useState(() => `${date.slice(0, 7)}-01`);
   const first = startOfWeek(month);
   function offsetMonth(amount: number) {

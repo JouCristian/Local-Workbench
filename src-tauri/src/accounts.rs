@@ -687,7 +687,11 @@ pub async fn auth_login(
 }
 #[tauri::command]
 pub async fn auth_logout(app: tauri::AppHandle, session: String) -> Result<()> {
-    app.state::<Accounts>().logout(&app, &session).await
+    app.state::<Accounts>().logout(&app, &session).await?;
+    app.state::<crate::cloud_sync::CloudSync>()
+        .clear_session()
+        .await;
+    Ok(())
 }
 #[tauri::command]
 pub async fn auth_recover(

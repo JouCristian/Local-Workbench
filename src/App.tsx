@@ -11,6 +11,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Titlebar } from './components/Titlebar';
 import { AccountAvatar } from './components/AccountAvatar';
 import type { AccountProfile } from './data/session';
+import { useCloudSync } from './data/cloud-sync';
 import workbenchLogo from '../src-tauri/icons/source.svg';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
 import { ScheduleReview } from './components/ScheduleReview';
@@ -67,6 +68,7 @@ export default function App({
   onLogout: () => Promise<void>;
 }) {
   const { data, loading, error, toast, reload, report } = useStore();
+  const cloudSync = useCloudSync(loading ? undefined : data);
   const [page, setPage] = useState('dashboard'),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
@@ -439,6 +441,7 @@ export default function App({
                         {page === 'assistant' && <AssistantViewHost cache={assistantCache} />}
                         {page === 'settings' && (
                           <Settings
+                            cloudSync={cloudSync}
                             onAssistantSettings={() => {
                               assistant.setSettings(true);
                               navigate('assistant');
