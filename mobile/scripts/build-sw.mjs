@@ -20,6 +20,7 @@ export async function writeServiceWorker(
   const hash = createHash('sha256').update(worker);
   const versionedPaths = [
     ...precache,
+    '_headers',
     'security-check.html',
     'security-check.js',
     'privacy.html',

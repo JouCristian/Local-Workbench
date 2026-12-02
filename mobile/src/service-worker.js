@@ -1,10 +1,13 @@
 const cachedPaths = new Set(PRECACHE);
 const networkOnlyPaths = new Set([
   '/auth/callback',
+  '/security-check',
   '/security-check.html',
   '/security-check.js',
   '/privacy.html',
+  '/privacy',
   '/beta.html',
+  '/beta',
   '/site-info.css',
 ]);
 

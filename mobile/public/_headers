@@ -10,13 +10,23 @@
   Cache-Control: no-store
   Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'self' http://tauri.localhost https://tauri.localhost http://127.0.0.1:1420
 
+/security-check
+  Cache-Control: no-store
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://challenges.cloudflare.com; connect-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'self' http://tauri.localhost https://tauri.localhost http://127.0.0.1:1420
+
 /security-check.js
   Cache-Control: no-store
 
 /privacy.html
   Cache-Control: no-store
 
+/privacy
+  Cache-Control: no-store
+
 /beta.html
+  Cache-Control: no-store
+
+/beta
   Cache-Control: no-store
 
 /site-info.css
