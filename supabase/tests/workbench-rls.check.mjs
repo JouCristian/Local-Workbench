@@ -332,6 +332,21 @@ test('production Workbench SQL enforces PostgreSQL ACLs, AMR session limits, and
       { cloud_user_id: b, local_user_id: b, account_name: 'Bob', legacy_approved: false },
     ]);
 
+    // Hard deletion of a fixture Auth identity clears only its cloud profile and snapshot.
+    await db.exec('RESET ROLE');
+    await db.query('DELETE FROM auth.users WHERE id=$1', [newcomer]);
+    assert.deepEqual(await rows('SELECT id FROM public.workbench_profiles ORDER BY id'), [
+      { id: a },
+      { id: b },
+    ]);
+    await as('authenticated', newcomer);
+    assert.deepEqual(await rows(select), []);
+    await fails(publish, [newcomer, 0, writeNewcomer, document], '42501');
+    await as('authenticated', a);
+    assert.deepEqual(await rows(select), [
+      { owner_id: a, local_user_id: local, revision: 3, workspace: jcNextWorkspace },
+    ]);
+
     // 9. If an administrator revokes a legacy link_approval that already owns a non-matching local_user_id
     //    snapshot, that account is paused from both reading the legacy snapshot and creating a replacement one.
     await db.exec('RESET ROLE');

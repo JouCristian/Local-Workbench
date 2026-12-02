@@ -242,7 +242,7 @@ impl SyncState {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
                 scope: scope.to_owned(),
-                enabled: true,
+                enabled: false,
                 saved: None,
                 pending: None,
             }),
@@ -618,13 +618,15 @@ mod tests {
     fn recovery_acknowledges_only_the_pending_write() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = SyncState::load(dir.path(), "account-scope").unwrap();
-        assert!(state.enabled);
+        assert!(!state.enabled);
+        state.enabled = true;
         state.pending = Some(PendingWrite {
             write_id: "ours".into(),
             hash: "snapshot-hash".into(),
         });
         state.persist(dir.path()).unwrap();
         let mut state = SyncState::load(dir.path(), "account-scope").unwrap();
+        assert!(state.enabled);
 
         let receipt = |revision, write_id: &str| Receipt {
             revision,

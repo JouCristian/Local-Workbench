@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [{ "title": "Local Workbench", "width": 1380, "height": 920, "minWidth": 320, "minHeight": 360, "decorations": false }],
-    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'" }
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' asset: http://asset.localhost data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'; frame-src https://workbench.zoujunyispace.cn https://*.local-workbench-mobile.pages.dev" }
   },
   "bundle": {
     "active": true,

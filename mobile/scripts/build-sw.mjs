@@ -18,7 +18,15 @@ export async function writeServiceWorker(
   const releaseTag = /(<meta name="workbench-release" content=")[^"]+/;
   const html = (await readFile(htmlPath, 'utf8')).replace(releaseTag, '$1development');
   const hash = createHash('sha256').update(worker);
-  for (const path of precache) {
+  const versionedPaths = [
+    ...precache,
+    'security-check.html',
+    'security-check.js',
+    'privacy.html',
+    'beta.html',
+    'site-info.css',
+  ];
+  for (const path of versionedPaths) {
     hash.update(path).update(path === 'index.html' ? html : await readFile(join(distDir, path)));
   }
   const release = hash.digest('hex').slice(0, 16);

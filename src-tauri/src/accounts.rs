@@ -1302,11 +1302,14 @@ pub async fn auth_login(
     email: String,
     password: String,
     remember: bool,
+    captcha_token: Option<String>,
 ) -> Result<AuthOutcome> {
     let accounts = app.state::<Accounts>();
     accounts.ensure_signed_out_and_clean().await?;
     let cloud = Cloud::load()?;
-    let session = cloud.login_session(email, Zeroizing::new(password)).await?;
+    let session = cloud
+        .login_session(email, Zeroizing::new(password), captcha_token.as_deref())
+        .await?;
     let sync = app.state::<CloudSync>();
     accounts
         .complete_formal_session(&sync, &cloud, session, remember)
@@ -1314,20 +1317,30 @@ pub async fn auth_login(
 }
 
 #[tauri::command]
-pub async fn auth_register_start(app: tauri::AppHandle, email: String) -> Result<String> {
+pub async fn auth_register_start(
+    app: tauri::AppHandle,
+    email: String,
+    captcha_token: Option<String>,
+) -> Result<String> {
     let accounts = app.state::<Accounts>();
     accounts.ensure_signed_out_and_clean().await?;
     let cloud = Cloud::load()?;
-    let normalized = cloud.signup_start(&email).await?;
+    let normalized = cloud.signup_start(&email, captcha_token.as_deref()).await?;
     accounts.clear_pending_registration();
     Ok(normalized)
 }
 
 #[tauri::command]
-pub async fn auth_register_resend(app: tauri::AppHandle, email: String) -> Result<()> {
+pub async fn auth_register_resend(
+    app: tauri::AppHandle,
+    email: String,
+    captcha_token: Option<String>,
+) -> Result<()> {
     let accounts = app.state::<Accounts>();
     accounts.ensure_signed_out_and_clean().await?;
-    Cloud::load()?.signup_resend(&email).await
+    Cloud::load()?
+        .signup_resend(&email, captcha_token.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -1403,6 +1416,7 @@ pub async fn auth_register_complete(
     account_name: String,
     password: String,
     remember: bool,
+    captcha_token: Option<String>,
 ) -> Result<Login> {
     let password = Zeroizing::new(password);
     validate_password(&password)?;
@@ -1417,7 +1431,9 @@ pub async fn auth_register_complete(
         .await?;
 
     // 2. Establish a formal password-authenticated session and revoke the OTP registration session.
-    let formal = cloud.login_session(meta.email.clone(), password).await?;
+    let formal = cloud
+        .login_session(meta.email.clone(), password, captcha_token.as_deref())
+        .await?;
     if formal.user.id != meta.cloud_uid {
         return Err("注册验证身份不一致，请重新注册".into());
     }
@@ -1492,11 +1508,17 @@ pub async fn auth_register_cancel(app: tauri::AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn auth_password_reset_start(app: tauri::AppHandle, email: String) -> Result<String> {
+pub async fn auth_password_reset_start(
+    app: tauri::AppHandle,
+    email: String,
+    captcha_token: Option<String>,
+) -> Result<String> {
     let accounts = app.state::<Accounts>();
     accounts.ensure_signed_out_and_clean().await?;
     *accounts.reset_proof.lock().await = None;
-    Cloud::load()?.recover_start(&email).await
+    Cloud::load()?
+        .recover_start(&email, captcha_token.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -1531,6 +1553,7 @@ pub async fn auth_password_reset_complete(
     reset_id: String,
     new_password: String,
     remember: bool,
+    captcha_token: Option<String>,
 ) -> Result<AuthOutcome> {
     let new_password = Zeroizing::new(new_password);
     validate_password(&new_password)?;
@@ -1553,7 +1576,9 @@ pub async fn auth_password_reset_complete(
     cloud
         .update_user_password(&proof.access_token, &new_password, false)
         .await?;
-    let formal = cloud.login_session(proof.email, new_password).await?;
+    let formal = cloud
+        .login_session(proof.email, new_password, captcha_token.as_deref())
+        .await?;
     if formal.user.id != proof.cloud_uid {
         return Err("重置密码身份校验异常，请重新登录".into());
     }
@@ -1682,7 +1707,11 @@ pub async fn auth_update_profile(
 }
 
 #[tauri::command]
-pub async fn auth_change_password_start(app: tauri::AppHandle, session: String) -> Result<String> {
+pub async fn auth_change_password_start(
+    app: tauri::AppHandle,
+    session: String,
+    captcha_token: Option<String>,
+) -> Result<String> {
     let account = lease(&app, &session).await?;
     let accounts = app.state::<Accounts>();
     let _security = accounts.security.lock().await;
@@ -1692,7 +1721,9 @@ pub async fn auth_change_password_start(app: tauri::AppHandle, session: String) 
         .fetch_one(&mut conn)
         .await
         .map_err(|_| "未找到此账户的已验证邮箱".to_owned())?;
-    Cloud::load()?.recover_start(&email).await
+    Cloud::load()?
+        .recover_start(&email, captcha_token.as_deref())
+        .await
 }
 
 #[tauri::command]
@@ -1701,6 +1732,7 @@ pub async fn auth_change_password_complete(
     session: String,
     code: String,
     new_password: String,
+    captcha_token: Option<String>,
 ) -> Result<()> {
     let account = lease(&app, &session).await?;
     let accounts = app.state::<Accounts>();
@@ -1724,7 +1756,9 @@ pub async fn auth_change_password_complete(
     cloud
         .update_user_password(&recovery.access_token, &new_password, false)
         .await?;
-    let formal = cloud.login_session(email, new_password).await?;
+    let formal = cloud
+        .login_session(email, new_password, captcha_token.as_deref())
+        .await?;
     if formal.user.id != cloud_uid {
         return Err("新密码会话校验异常，请重新登录".into());
     }
@@ -1746,6 +1780,43 @@ pub async fn auth_change_password_complete(
             remember,
         )
         .await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn auth_delete_cloud_account(
+    app: tauri::AppHandle,
+    session: String,
+    password: String,
+    captcha_token: Option<String>,
+) -> Result<()> {
+    let account = lease(&app, &session).await?;
+    let accounts = app.state::<Accounts>();
+    let mut conn = accounts.registry().await?;
+    let (cloud_uid, email): (String, String) =
+        sqlx::query_as("SELECT cloud_uid, email FROM cloud_accounts WHERE local_uid=?")
+            .bind(&account.uid)
+            .fetch_one(&mut conn)
+            .await
+            .map_err(|_| "未找到当前账户的云端身份信息".to_owned())?;
+    let cloud = Cloud::load()?;
+    let fresh = cloud
+        .login_session(email, Zeroizing::new(password), captcha_token.as_deref())
+        .await?;
+    if !fresh.belongs_to(&cloud_uid) {
+        return Err("请重新验证当前账户后再试".into());
+    }
+    cloud
+        .delete_cloud_account(&fresh.access_token, &cloud_uid)
+        .await?;
+    let local_uid = account.uid.clone();
+    drop(account);
+    revoke_active_session(
+        &app,
+        &local_uid,
+        "云端账户已注销，此设备的工作空间文件保留。",
+    )
+    .await;
     Ok(())
 }
 

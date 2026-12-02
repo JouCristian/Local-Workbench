@@ -176,6 +176,13 @@ fn valid_publishable_key(key: &str) -> bool {
     })
 }
 
+fn with_captcha(mut body: Value, token: Option<&str>) -> Value {
+    if let Some(token) = token.filter(|token| !token.is_empty() && token.len() <= 2048) {
+        body["gotrue_meta_security"] = json!({ "captcha_token": token });
+    }
+    body
+}
+
 fn checked_config(origin: &str, key: &str) -> Option<(Url, String)> {
     let url = Url::parse(origin.trim()).ok()?;
     let project = url.host_str()?.strip_suffix(".supabase.co")?;
@@ -247,7 +254,11 @@ impl Cloud {
         request
     }
 
-    pub(crate) async fn signup_start(&self, raw_email: &str) -> Result<String> {
+    pub(crate) async fn signup_start(
+        &self,
+        raw_email: &str,
+        captcha_token: Option<&str>,
+    ) -> Result<String> {
         let email = normalize_email(raw_email)?;
         let bootstrap_secret = Zeroizing::new(format!(
             "Wb!{}{}",
@@ -256,10 +267,13 @@ impl Cloud {
         ));
         let response = send(
             self.request(reqwest::Method::POST, "/auth/v1/signup", None)
-                .json(&json!({
-                    "email": email,
-                    "password": bootstrap_secret.as_str(),
-                })),
+                .json(&with_captcha(
+                    json!({
+                        "email": email,
+                        "password": bootstrap_secret.as_str(),
+                    }),
+                    captcha_token,
+                )),
         )
         .await?;
         let status = response.status();
@@ -284,14 +298,21 @@ impl Cloud {
         Ok(email)
     }
 
-    pub(crate) async fn signup_resend(&self, raw_email: &str) -> Result<()> {
+    pub(crate) async fn signup_resend(
+        &self,
+        raw_email: &str,
+        captcha_token: Option<&str>,
+    ) -> Result<()> {
         let email = normalize_email(raw_email)?;
         let response = send(
             self.request(reqwest::Method::POST, "/auth/v1/resend", None)
-                .json(&json!({
-                    "type": "signup",
-                    "email": email,
-                })),
+                .json(&with_captcha(
+                    json!({
+                        "type": "signup",
+                        "email": email,
+                    }),
+                    captcha_token,
+                )),
         )
         .await?;
         let status = response.status();
@@ -302,11 +323,15 @@ impl Cloud {
         Ok(())
     }
 
-    pub(crate) async fn recover_start(&self, raw_email: &str) -> Result<String> {
+    pub(crate) async fn recover_start(
+        &self,
+        raw_email: &str,
+        captcha_token: Option<&str>,
+    ) -> Result<String> {
         let email = normalize_email(raw_email)?;
         let response = send(
             self.request(reqwest::Method::POST, "/auth/v1/recover", None)
-                .json(&json!({ "email": email })),
+                .json(&with_captcha(json!({ "email": email }), captcha_token)),
         )
         .await?;
         let status = response.status();
@@ -419,6 +444,7 @@ impl Cloud {
         &self,
         email: String,
         password: Zeroizing<String>,
+        captcha_token: Option<&str>,
     ) -> Result<CloudSession> {
         let email = normalize_email(&email)?;
         if password.is_empty() || password.len() > 256 {
@@ -430,7 +456,10 @@ impl Cloud {
                 "/auth/v1/token?grant_type=password",
                 None,
             )
-            .json(&json!({ "email": email, "password": password.as_str() })),
+            .json(&with_captcha(
+                json!({ "email": email, "password": password.as_str() }),
+                captcha_token,
+            )),
         )
         .await?;
         if !response.status().is_success() {
@@ -465,6 +494,32 @@ impl Cloud {
             return Ok(RefreshOutcome::Revoked);
         }
         read(response).await.map(RefreshOutcome::Valid)
+    }
+
+    pub(crate) async fn delete_cloud_account(&self, token: &str, uid: &str) -> Result<()> {
+        let response = send(
+            self.request(
+                reqwest::Method::POST,
+                "/functions/v1/workbench-delete-account",
+                Some(token),
+            )
+            .json(&json!({"confirm": "delete-cloud-account", "expectedUid": uid})),
+        )
+        .await?;
+        if response.status() == StatusCode::NO_CONTENT {
+            return Ok(());
+        }
+        let body: Value = response.json().await.unwrap_or_default();
+        Err(match body.get("code").and_then(Value::as_str) {
+            Some("paired_account_requires_manual_review") => {
+                "此账户已关联旧版工作空间，请通过隐私联系渠道申请注销"
+            }
+            Some("password_reauthentication_required" | "login_required") => {
+                "请重新验证当前账户后再试"
+            }
+            _ => "云端账户删除未完成，请稍后重试或通过隐私联系渠道处理",
+        }
+        .into())
     }
 
     pub(crate) async fn user(&self, token: &str) -> Result<CloudUser> {
@@ -700,6 +755,7 @@ fn auth_error_message(status: StatusCode, error: &Value, context: AuthContext) -
     }
     match code {
         "signup_disabled" => "当前暂未开放邮箱注册".into(),
+        "captcha_failed" => "人机验证失败，请重新验证后重试".into(),
         "email_not_confirmed" => "请先通过邮箱验证码完成验证，再登录".into(),
         "user_already_exists" | "email_exists" => {
             "该邮箱已注册账户，请直接登录或使用忘记密码".into()

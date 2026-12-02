@@ -9,6 +9,8 @@ import { build, preview } from 'vite';
 const project = 'https://workbench-fixture.supabase.co';
 process.env.VITE_SUPABASE_URL = project;
 process.env.VITE_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_fixture_only';
+process.env.VITE_WORKBENCH_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
+process.env.VITE_WORKBENCH_ACCOUNT_DELETION = '1';
 
 const useWebKit = process.argv.includes('--webkit');
 const temp = await realpath(tmpdir());
@@ -121,6 +123,21 @@ let workspaceRevision = 1;
 let workspaceTitle = 'Windows 同步任务';
 let lastIssuedSignupOtpToken = '';
 let lastIssuedRecoveryOtpToken = '';
+const usedChallengeTokens = new Set();
+let solveChallenge = true;
+
+async function installChallengeFixture(context) {
+  await context.route(
+    'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
+    (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.turnstile = { render: (container, options) => {
+        if (${solveChallenge}) options.callback('fixture-challenge-' + crypto.randomUUID());
+      }};`,
+      }),
+  );
+}
 
 const occurrence = new Date();
 const localDay = `${occurrence.getFullYear()}-${String(occurrence.getMonth() + 1).padStart(2, '0')}-${String(occurrence.getDate()).padStart(2, '0')}`;
@@ -151,6 +168,21 @@ try {
     if (cloudUnavailable)
       return send({ error_code: 'unexpected_failure', msg: 'fixture offline' }, 503);
 
+    const challengeRequired =
+      ['/auth/v1/signup', '/auth/v1/resend', '/auth/v1/recover'].includes(url.pathname) ||
+      (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password');
+    if (method === 'POST' && challengeRequired) {
+      const token = request.postDataJSON().gotrue_meta_security?.captcha_token;
+      if (
+        typeof token !== 'string' ||
+        !token.startsWith('fixture-challenge-') ||
+        usedChallengeTokens.has(token)
+      ) {
+        return send({ error_code: 'captcha_failed' }, 400);
+      }
+      usedChallengeTokens.add(token);
+    }
+
     const bearer = request.headers().authorization?.replace(/^Bearer /, '');
     const sessionId = bearer ? accessTokens.get(bearer) : undefined;
     const sess = sessionId ? sessions.get(sessionId) : undefined;
@@ -158,6 +190,19 @@ try {
     const user = activeSession ? usersById.get(activeSession.userId) : undefined;
 
     switch (url.pathname) {
+      case '/functions/v1/workbench-delete-account': {
+        const body = request.postDataJSON();
+        if (!user || !isPasswordSession(activeSession) || user.id !== body.expectedUid) {
+          return send({ code: 'password_reauthentication_required' }, 403);
+        }
+        assert.equal(body.confirm, 'delete-cloud-account');
+        users.delete(user.email);
+        usersById.delete(user.id);
+        profiles.delete(user.id);
+        for (const session of sessions.values())
+          if (session.userId === user.id) session.revoked = true;
+        return route.fulfill({ status: 204, headers });
+      }
       case '/auth/v1/signup': {
         if (forceRateLimitNextSend) {
           forceRateLimitNextSend = false;
@@ -428,6 +473,7 @@ try {
   }
 
   const context = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+  await installChallengeFixture(context);
   await context.route(`${project}/**`, routeAuth);
 
   const page = await context.newPage();
@@ -524,18 +570,19 @@ try {
 
   await page.goto(`${origin}/#/me/profile`);
   await page.getByRole('button', { name: /账户名称.*FixtureBob/ }).click();
-  const sheet = page.getByRole('dialog');
-  await sheet.getByLabel('账户名称').fill('FixtureAlice');
-  await sheet.getByRole('button', { name: '保存账户名称' }).click();
-  await sheet.getByRole('alert').getByText('该账户名称已被使用，请更换。').waitFor();
-  await sheet.getByLabel('账户名称').fill('  ＦixtureBob_2  ');
-  await sheet.getByRole('button', { name: '保存账户名称' }).click();
-  await sheet.waitFor({ state: 'hidden' });
+  const nameSheet = page.getByRole('dialog', { name: '修改账户名称' });
+  await nameSheet.getByLabel('账户名称').fill('FixtureAlice');
+  await nameSheet.getByRole('button', { name: '保存账户名称' }).click();
+  await nameSheet.getByRole('alert').getByText('该账户名称已被使用，请更换。').waitFor();
+  await nameSheet.getByLabel('账户名称').fill('  ＦixtureBob_2  ');
+  await nameSheet.getByRole('button', { name: '保存账户名称' }).click();
+  await nameSheet.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   assert(await page.locator('.me-cloud-uid').getByText(bob.id, { exact: true }).isVisible());
 
   // 3. Old device session + Password Change via Email OTP revokes old device upon reconnecting!
   const oldDeviceContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+  await installChallengeFixture(oldDeviceContext);
   await oldDeviceContext.route(`${project}/**`, routeAuth);
   const oldDevice = await oldDeviceContext.newPage();
   await oldDevice.goto(`${origin}/#/me/profile`);
@@ -547,6 +594,7 @@ try {
 
   // On primary device, Bob changes password via Email OTP
   await page.getByRole('button', { name: /修改密码.*邮箱验证/ }).click();
+  const sheet = page.getByRole('dialog', { name: '修改密码' });
   await sheet.getByRole('button', { name: '发送验证码' }).click();
   await sheet.getByLabel('邮箱验证码').fill('000000');
   const changedPassword = `${basePassword}-changed`;
@@ -697,6 +745,24 @@ try {
 
   await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
   assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
+  solveChallenge = false;
+  await reopened.getByRole('button', { name: '注销云端账户', exact: true }).click();
+  await reopened.getByLabel('当前密码', { exact: true }).fill(newPassword);
+  const confirmedBeforeCancel = usedChallengeTokens.size;
+  await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
+  await reopened
+    .getByRole('dialog', { name: '人机验证' })
+    .getByRole('button', { name: '取消' })
+    .click();
+  await reopened.getByRole('alert').getByText('验证已取消。').waitFor();
+  assert.equal(usedChallengeTokens.size, confirmedBeforeCancel);
+  assert(users.has(newEmail));
+  solveChallenge = true;
+  await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
+  await reopened.getByRole('button', { name: '登录', exact: true }).waitFor();
+  assert(!users.has(newEmail));
+  assert(users.has(alice.email));
+  assert(users.has(bob.email));
 
   const linkSignup = {
     id: randomUUID(),
@@ -724,6 +790,7 @@ try {
   ]) {
     const linkContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
     try {
+      await installChallengeFixture(linkContext);
       await linkContext.route(`${project}/**`, routeAuth);
       const linked = await linkContext.newPage();
       linked.setDefaultTimeout(15_000);
@@ -741,7 +808,7 @@ try {
   }
 
   console.log(
-    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email registration, OTP limits and replay, link compatibility, mid-signup resume, password recovery/revocation, single account name rename, and read-only sync`,
+    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email authentication, OTP and Turnstile, link compatibility, account deletion, session revocation, and read-only sync`,
   );
 } finally {
   await browser?.close();

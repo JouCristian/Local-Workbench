@@ -37,6 +37,7 @@ export default defineConfig({
     fs: {
       allow: [
         fromConfig('./'),
+        fromConfig('../src/data/auth-captcha.ts'),
         fromConfig('../src/domain/dates.ts'),
         fromConfig('../src/domain/model.ts'),
         fromConfig('../src/domain/records.ts'),

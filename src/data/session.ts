@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { requestAuthCaptcha } from './auth-captcha';
 
 export type AccountProfile = {
   uid: string;
@@ -67,30 +68,69 @@ export async function sessionInvoke<T>(
 export const accountApi = {
   bootstrap: () => invoke<AccountBootstrap>('auth_bootstrap'),
   revalidate: () => sessionInvoke<Revalidation>('auth_revalidate'),
-  login: (email: string, password: string, remember: boolean) =>
-    invoke<AuthOutcome>('auth_login', { email, password, remember }),
-  registerStart: (email: string) => invoke<string>('auth_register_start', { email }),
-  registerResend: (email: string) => invoke<void>('auth_register_resend', { email }),
+  login: async (email: string, password: string, remember: boolean) =>
+    invoke<AuthOutcome>('auth_login', {
+      email,
+      password,
+      remember,
+      captchaToken: await requestAuthCaptcha(),
+    }),
+  registerStart: async (email: string) =>
+    invoke<string>('auth_register_start', { email, captchaToken: await requestAuthCaptcha() }),
+  registerResend: async (email: string) =>
+    invoke<void>('auth_register_resend', { email, captchaToken: await requestAuthCaptcha() }),
   registerVerify: (email: string, code: string) =>
     invoke<PendingRegistration>('auth_register_verify', { email, code }),
   registerSetName: (accountName: string) =>
     invoke<PendingRegistration>('auth_register_set_name', { accountName }),
-  registerComplete: (accountName: string, password: string, remember: boolean) =>
-    invoke<Login>('auth_register_complete', { accountName, password, remember }),
+  registerComplete: async (accountName: string, password: string, remember: boolean) =>
+    invoke<Login>('auth_register_complete', {
+      accountName,
+      password,
+      remember,
+      captchaToken: await requestAuthCaptcha(),
+    }),
   completeProfile: (accountName: string, remember: boolean) =>
     invoke<Login>('auth_complete_profile', { accountName, remember }),
   registerCancel: () => invoke<void>('auth_register_cancel'),
-  passwordResetStart: (email: string) => invoke<string>('auth_password_reset_start', { email }),
+  passwordResetStart: async (email: string) =>
+    invoke<string>('auth_password_reset_start', {
+      email,
+      captchaToken: await requestAuthCaptcha(),
+    }),
   passwordResetVerify: (email: string, code: string) =>
     invoke<string>('auth_password_reset_verify', { email, code }),
-  passwordResetComplete: (resetId: string, newPassword: string, remember: boolean) =>
-    invoke<AuthOutcome>('auth_password_reset_complete', { resetId, newPassword, remember }),
+  passwordResetComplete: async (resetId: string, newPassword: string, remember: boolean) =>
+    invoke<AuthOutcome>('auth_password_reset_complete', {
+      resetId,
+      newPassword,
+      remember,
+      captchaToken: await requestAuthCaptcha(),
+    }),
   logout: () => sessionInvoke<void>('auth_logout'),
   profile: (name: string) => sessionInvoke<AccountProfile>('auth_update_profile', { name }),
   avatar: (data: string | null) => sessionInvoke<AccountProfile>('auth_avatar', { data }),
-  changePasswordStart: () => sessionInvoke<string>('auth_change_password_start'),
-  changePasswordComplete: (code: string, newPassword: string) =>
-    sessionInvoke<void>('auth_change_password_complete', { code, newPassword }),
+  changePasswordStart: async () =>
+    sessionInvoke<string>('auth_change_password_start', {
+      captchaToken: await requestAuthCaptcha(),
+    }),
+  changePasswordComplete: async (code: string, newPassword: string) =>
+    sessionInvoke<void>('auth_change_password_complete', {
+      code,
+      newPassword,
+      captchaToken: await requestAuthCaptcha(),
+    }),
+  deleteCloudAccount: async (password: string) => {
+    await sessionInvoke<void>('auth_delete_cloud_account', {
+      password,
+      captchaToken: await requestAuthCaptcha(),
+    });
+    window.dispatchEvent(
+      new CustomEvent('workbench:session-revoked', {
+        detail: '云端账户已注销，此设备的工作空间文件保留。',
+      }),
+    );
+  },
 };
 
 export function workspaceRead<T>(operation: string, values: unknown[] = []) {

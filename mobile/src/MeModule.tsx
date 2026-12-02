@@ -30,6 +30,7 @@ import {
   Smartphone,
   Sparkles,
   SquarePlus,
+  Trash2,
   User,
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
@@ -425,7 +426,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | null>(null);
+  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | 'delete' | null>(null);
   const [pwdChangeSent, setPwdChangeSent] = useState(false);
 
   useEffect(() => {
@@ -1161,7 +1162,9 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
             )}
           </>
         )}
-        <p className="me-page-footnote">未完成登录时，工作台与日程展示本机演示数据。</p>
+        <p className="me-page-footnote">
+          未完成登录时，工作台与日程展示本机演示数据。 <a href="/privacy.html">隐私政策</a>
+        </p>
       </div>
     );
   }
@@ -1216,6 +1219,17 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           disabled={busy}
           onClick={() => void run(cloud.logout)}
         />
+        {import.meta.env.VITE_WORKBENCH_ACCOUNT_DELETION === '1' && (
+          <SettingsRow
+            icon={<Trash2 />}
+            label="注销云端账户"
+            chevron
+            onClick={() => {
+              setError('');
+              setActiveSheet('delete');
+            }}
+          />
+        )}
       </SettingsGroup>
       {notice && (
         <p role="status" className="me-page-footnote">
@@ -1267,6 +1281,53 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
             )}
             <button type="submit" className="workbench-detail-button" disabled={busy}>
               保存账户名称
+            </button>
+          </form>
+        </MobileSheet>
+      )}
+
+      {activeSheet === 'delete' && (
+        <MobileSheet
+          title="注销云端账户"
+          onDismiss={() => {
+            if (!busy) setActiveSheet(null);
+          }}
+        >
+          <form
+            className="me-cloud-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const password = String(new FormData(event.currentTarget).get('password') ?? '');
+              void run(async () => {
+                await cloud.deleteAccount(password);
+                setFlow('login');
+                setRegEmail('');
+                setRegName('');
+                setRegStep('email');
+                setActiveSheet(null);
+              });
+            }}
+          >
+            <p className="me-sheet-text">
+              将永久删除云端账户、资料和同步快照。Windows 上的文件与备份保留。请输入当前密码确认。
+            </p>
+            <label>
+              当前密码
+              <input
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                maxLength={128}
+                required
+              />
+            </label>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              确认注销
             </button>
           </form>
         </MobileSheet>
@@ -1753,8 +1814,8 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
           <Monitor />
         </div>
         <div className="me-info-copy">
-          <strong>跨设备同步</strong>
-          <p>在 Windows 编辑任务、日程和项目，在手机查看最近同步的记录。</p>
+          <strong>单向同步</strong>
+          <p>在 Windows 授权并手动上传，在手机切换页面查看最新同步记录。</p>
         </div>
       </div>
     </div>
@@ -1881,12 +1942,15 @@ export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
         <h2>Local Workbench</h2>
         <p>让计划更清晰，让时间更自由。</p>
         <span className="me-about-pill">
-          移动端预览版 · <span>{versionLabel}</span>
+          {import.meta.env.VITE_WORKBENCH_TURNSTILE_SITE_KEY ? 'Public Beta' : '移动端预览版'} ·{' '}
+          <span>{versionLabel}</span>
         </span>
       </div>
 
       <SettingsGroup title="项目信息">
         <SettingsRow icon={<User />} label="开发者" value="JouCristian" />
+        <SettingsRow icon={<Info />} label="公测说明" href="/beta.html" chevron />
+        <SettingsRow icon={<Lock />} label="隐私政策" href="/privacy.html" chevron />
         <SettingsRow
           icon={<Github />}
           label="GitHub 项目"

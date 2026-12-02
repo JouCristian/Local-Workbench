@@ -1,4 +1,5 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
+import { requestAuthCaptcha } from '../../src/data/auth-captcha';
 import {
   createContext,
   useCallback,
@@ -208,6 +209,8 @@ function messageFor(error: { code?: string; status?: number; name?: string; mess
   switch (error.code) {
     case 'signup_disabled':
       return '当前暂未开放邮箱注册。';
+    case 'captcha_failed':
+      return '人机验证失败，请重新验证后重试。';
     case 'invalid_credentials':
       return '邮箱或密码不正确。';
     case 'email_not_confirmed':
@@ -383,6 +386,7 @@ export interface CloudAccount {
   completeLinkPassword(password: string): Promise<void>;
   updateAccountName(name: string): Promise<void>;
   setup(name: string): Promise<void>;
+  deleteAccount(password: string): Promise<void>;
   logout(): Promise<void>;
   finishLink(confirm: boolean, email?: string): Promise<void>;
   retry(): Promise<void>;
@@ -689,6 +693,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const result = await requireClient().auth.signInWithPassword({
         email: normalizedEmail,
         password,
+        options: { captchaToken: await requestAuthCaptcha() },
       });
       if (result.error) throw new Error(messageFor(result.error));
       if (!result.data.session || !isFormalPasswordJwt(result.data.session.access_token)) {
@@ -704,6 +709,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const result = await transient.auth.signUp({
         email: normalizedEmail,
         password: randomBootstrapPassword(),
+        options: { captchaToken: await requestAuthCaptcha() },
       });
       if (result.error) throw new Error(messageFor(result.error));
       if (Array.isArray(result.data.user?.identities) && result.data.user.identities.length === 0) {
@@ -721,6 +727,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const { error } = await transient.auth.resend({
         type: 'signup',
         email: normalizedEmail,
+        options: { captchaToken: await requestAuthCaptcha() },
       });
       if (error) throw new Error(messageFor(error));
       setNotice('验证码已重新发送，请查收邮件。');
@@ -787,6 +794,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
 
       if (!pending.passwordReady) {
         requirePassword(password);
+        const captchaToken = await requestAuthCaptcha();
         const updated = await requireClient().auth.updateUser({ password });
         if (updated.error && updated.error.code !== 'same_password') {
           throw new Error(messageFor(updated.error));
@@ -794,6 +802,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         const formal = await requireClient().auth.signInWithPassword({
           email: pending.email,
           password,
+          options: { captchaToken },
         });
         if (formal.error || !formal.data.session) {
           throw new Error(messageFor(formal.error ?? {}));
@@ -851,6 +860,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const transient = await getTransientClient();
       const { error } = await transient.auth.resetPasswordForEmail(normalizedEmail, {
         redirectTo: new URL('/auth/callback?mode=recovery', location.origin).href,
+        captchaToken: await requestAuthCaptcha(),
       });
       if (error) throw new Error(messageFor(error));
       return normalizedEmail;
@@ -882,6 +892,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         resetProof.current = null;
         throw new Error('验证码验证状态已过期，请重新获取验证码。');
       }
+      const captchaToken = await requestAuthCaptcha();
       const transient = await getTransientClient();
       const updated = await transient.auth.updateUser({ password });
       if (updated.error) throw new Error(messageFor(updated.error));
@@ -890,6 +901,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const formal = await requireClient().auth.signInWithPassword({
         email: proof.email,
         password,
+        options: { captchaToken },
       });
       if (formal.error || !formal.data.session) {
         throw new Error(messageFor(formal.error ?? {}));
@@ -909,6 +921,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const transient = await getTransientClient();
       const { error } = await transient.auth.resetPasswordForEmail(email, {
         redirectTo: new URL('/auth/callback?mode=recovery', location.origin).href,
+        captchaToken: await requestAuthCaptcha(),
       });
       if (error) throw new Error(messageFor(error));
       return email;
@@ -918,6 +931,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       requirePassword(newPassword);
       const otp = normalizeOtp(code);
       const currentProfile = state.profile;
+      const captchaToken = await requestAuthCaptcha();
       const transient = await getTransientClient();
       const verified = await transient.auth.verifyOtp({
         email: currentProfile.email,
@@ -935,6 +949,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const formal = await requireClient().auth.signInWithPassword({
         email: currentProfile.email,
         password: newPassword,
+        options: { captchaToken },
       });
       if (formal.error || !formal.data.session) {
         throw new Error(messageFor(formal.error ?? {}));
@@ -953,10 +968,14 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         throw new Error('当前不在邮件密码设置流程中。');
       }
       const email = state.email;
+      const captchaToken = await requestAuthCaptcha();
       const { error } = await requireClient().auth.updateUser({ password });
       if (error) throw new Error(messageFor(error));
-      setPendingPasswordLink(null);
-      const formal = await requireClient().auth.signInWithPassword({ email, password });
+      const formal = await requireClient().auth.signInWithPassword({
+        email,
+        password,
+        options: { captchaToken },
+      });
       if (formal.error || !formal.data.session) {
         throw new Error(messageFor(formal.error ?? {}));
       }
@@ -964,6 +983,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       if (revoke.error) {
         throw new Error('密码已设置，但未能撤销其他会话，请重试。');
       }
+      setPendingPasswordLink(null);
       setNotice('密码已更新，其他设备的登录状态已撤销。');
       await synchronize(formal.data.session);
     },
@@ -998,6 +1018,61 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const created = await profileInsert(data.user.id, normalized);
       if (created.error) throw new Error(messageFor(created.error));
       await retry();
+    },
+    async deleteAccount(password) {
+      if (state.status !== 'ready') throw new Error('请先登录账户。');
+      const { id, email } = state.profile;
+      const transient = await getTransientClient();
+      const verified = await transient.auth.signInWithPassword({
+        email,
+        password,
+        options: { captchaToken: await requestAuthCaptcha() },
+      });
+      if (verified.error) throw new Error(messageFor(verified.error));
+      const fresh = verified.data.session;
+      if (fresh?.user.id !== id || !isFormalPasswordJwt(fresh.access_token)) {
+        throw new Error('当前账户身份验证失败。');
+      }
+      try {
+        const result = await fetch(new URL('/functions/v1/workbench-delete-account', projectUrl), {
+          method: 'POST',
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${fresh.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ confirm: 'delete-cloud-account', expectedUid: id }),
+        });
+        if (result.status !== 204) {
+          const error = await result.json().catch(() => null);
+          throw new Error(
+            error?.code === 'paired_account_requires_manual_review'
+              ? '此账户已关联旧版工作空间，请通过隐私联系渠道申请注销。'
+              : '云端账户删除未完成，请稍后重试或通过隐私联系渠道处理。',
+          );
+        }
+      } finally {
+        await transient.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
+      ++generation.current;
+      setPendingPasswordLink(null);
+      writePendingRegistration(null);
+      resetProof.current = null;
+      await requireClient()
+        .auth.signOut({ scope: 'local' })
+        .catch(() => {});
+      try {
+        localStorage.removeItem(`workbench:cloud-auth:v1:${new URL(projectUrl).host}`);
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith('workbench:') && key.endsWith(`:cloud:${id}`)) {
+            localStorage.removeItem(key);
+          }
+        }
+      } catch {
+        // Browser storage may be unavailable. Supabase has already revoked the deleted account.
+      }
+      setState({ status: 'signed-out' });
+      setNotice('云端账户已注销。');
     },
     async logout() {
       ++generation.current;

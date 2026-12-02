@@ -10,6 +10,7 @@ import {
   LockKeyhole,
   LogOut,
   Mail,
+  Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import { AccountAvatar } from '../components/AccountAvatar';
@@ -22,7 +23,7 @@ import { formatDate } from '../presentation/view';
 
 const avatarFormats = 'image/png,image/jpeg,image/webp';
 const RESEND_COOLDOWN_SECONDS = 60;
-type Edit = 'username' | 'password';
+type Edit = 'username' | 'password' | 'delete';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -143,6 +144,60 @@ function AccountNameModal({
           </button>
           <button type="submit" className="primary" disabled={busy}>
             保存资料
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+function DeleteAccountModal({ close }: { close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const password = String(new FormData(event.currentTarget).get('password') ?? '');
+    setBusy(true);
+    setError('');
+    try {
+      await accountApi.deleteCloudAccount(password);
+      close();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="注销云端账户" close={close} busy={busy} className="profile-edit-modal" elastic>
+      <form className="modal-form" onSubmit={(event) => void submit(event)}>
+        <div className="modal-scroll profile-editor">
+          <p className="field-hint">
+            将永久删除云端账户、资料和同步快照。设备上的
+            SQLite、头像和导出备份仍保留。请输入当前密码确认。
+          </p>
+          <Field label="当前密码">
+            <input
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              maxLength={128}
+              required
+            />
+          </Field>
+          {error && (
+            <p role="alert" className="form-error">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer className="modal-footer">
+          <button type="button" onClick={close} disabled={busy}>
+            取消
+          </button>
+          <button type="submit" className="danger" disabled={busy}>
+            确认注销
           </button>
         </footer>
       </form>
@@ -423,6 +478,14 @@ export function Profile({
           icon={LockKeyhole}
           action={() => setEditor('password')}
         />
+        {import.meta.env.VITE_WORKBENCH_ACCOUNT_DELETION === '1' && (
+          <AccountRow
+            label="注销云端账户"
+            value=""
+            icon={Trash2}
+            action={() => setEditor('delete')}
+          />
+        )}
       </motion.section>
 
       <motion.div className="profile-actions" variants={entrance}>
@@ -467,6 +530,9 @@ export function Profile({
             close={() => setEditor(undefined)}
             notify={notify}
           />
+        )}
+        {editor === 'delete' && (
+          <DeleteAccountModal key="delete" close={() => setEditor(undefined)} />
         )}
         {logout && (
           <Confirm

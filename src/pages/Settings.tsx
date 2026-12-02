@@ -61,6 +61,7 @@ export function Settings({
   const [pending, setPending] = useState<Snapshot | null>(null),
     [working, setWorking] = useState(false),
     [result, setResult] = useState('');
+  const [syncConsent, setSyncConsent] = useState(false);
   const { refresh: refreshSync } = cloudSync;
   useEffect(() => {
     repository.directory().then(setDirectory).catch(report);
@@ -77,10 +78,12 @@ export function Settings({
       : syncStatus.phase === 'unlinked'
         ? '当前工作空间尚未绑定云端账户。'
         : syncStatus.phase === 'disabled'
-          ? '已暂停上传。云端保留上次同步的数据。'
+          ? syncStatus.synced_at
+            ? '已暂停上传。云端保留上次同步的数据。'
+            : '尚未授权上传此设备的工作台数据。'
           : syncStatus.synced_at
-            ? `最近同步 ${new Date(syncStatus.synced_at).toLocaleString('zh-CN')}`
-            : '已使用当前登录会话启用自动同步，等待首次上传。';
+            ? `最近同步 ${new Date(syncStatus.synced_at).toLocaleString('zh-CN')} · 手动上传`
+            : '已授权手动上传，点击「立即同步」上传当前数据。';
 
   async function exportFile(backup: boolean) {
     setWorking(true);
@@ -276,7 +279,10 @@ export function Settings({
                   aria-checked={syncStatus.enabled}
                   aria-describedby="cloud-sync-status"
                   disabled={cloudSync.busy}
-                  onClick={() => void cloudSync.setEnabled(!syncStatus.enabled)}
+                  onClick={() => {
+                    if (syncStatus.enabled) void cloudSync.setEnabled(false);
+                    else setSyncConsent(true);
+                  }}
                 >
                   {syncStatus.enabled ? '已开启' : '已关闭'}
                 </button>
@@ -390,8 +396,23 @@ export function Settings({
       </div>
 
       <AnimatePresence>
+        {syncConsent && (
+          <Confirm
+            key="sync-consent"
+            title="授权上传工作台数据"
+            message="开启后，点击「立即同步」会上传此设备的项目、任务、日程及特殊日期至云端。你可随时关闭授权。"
+            label="授权手动上传"
+            danger={false}
+            close={() => setSyncConsent(false)}
+            action={async () => {
+              if (!(await cloudSync.setEnabled(true)))
+                throw new Error('未能保存上传授权，请重试。');
+            }}
+          />
+        )}
         {pending && (
           <Confirm
+            key="restore-backup"
             title="确认导入数据"
             message={`将导入 ${pending.projects.length} 个项目、${pending.stages.length} 个阶段、${pending.tasks.length} 个任务、${pending.schedules.length} 条日程、${pending.events.length} 个事件。当前工作台数据将被完整替换，恢复前会在应用数据目录自动备份。外观设置保留。`}
             label="备份当前数据并导入"

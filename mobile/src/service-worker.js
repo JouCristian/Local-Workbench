@@ -1,4 +1,12 @@
 const cachedPaths = new Set(PRECACHE);
+const networkOnlyPaths = new Set([
+  '/auth/callback',
+  '/security-check.html',
+  '/security-check.js',
+  '/privacy.html',
+  '/beta.html',
+  '/site-info.css',
+]);
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -30,7 +38,7 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname === '/auth/callback') return;
+  if (networkOnlyPaths.has(url.pathname)) return;
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {

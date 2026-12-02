@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sessionInvoke } from './session';
-import type { Data } from '../domain/model';
 
 export type SyncStatus = {
   phase: 'unlinked' | 'unconfigured' | 'disabled' | 'ready';
@@ -8,7 +7,7 @@ export type SyncStatus = {
   synced_at: string | null;
 };
 
-export function useCloudSync(data: Data | undefined) {
+export function useCloudSync() {
   const [status, setStatus] = useState<SyncStatus>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -43,36 +42,6 @@ export function useCloudSync(data: Data | undefined) {
       mounted.current = false;
     };
   }, [refresh]);
-
-  const ready = status?.phase === 'ready';
-  const dataLoaded = data !== undefined;
-  useEffect(() => {
-    if (!ready || !dataLoaded) return;
-    let timer: number;
-    const update = () => {
-      if (!navigator.onLine) return;
-      if (running.current) {
-        timer = window.setTimeout(update, 700);
-      } else {
-        void upload();
-      }
-    };
-    timer = window.setTimeout(update, 700);
-    return () => window.clearTimeout(timer);
-  }, [ready, dataLoaded, data, upload]);
-
-  useEffect(() => {
-    if (!ready || !dataLoaded) return;
-    const retry = () => {
-      if (navigator.onLine) void upload();
-    };
-    const timer = window.setInterval(retry, 45_000);
-    window.addEventListener('online', retry);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('online', retry);
-    };
-  }, [ready, dataLoaded, upload]);
 
   return {
     status,

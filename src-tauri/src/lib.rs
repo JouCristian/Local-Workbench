@@ -249,6 +249,7 @@ pub fn run() {
             accounts::auth_update_profile,
             accounts::auth_change_password_start,
             accounts::auth_change_password_complete,
+            accounts::auth_delete_cloud_account,
             accounts::auth_avatar,
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_set_enabled,

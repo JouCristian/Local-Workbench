@@ -12,6 +12,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { chromium, devices, webkit } from 'playwright';
 
 const TEST_PUBLISHABLE_KEY = 'sb_publishable_local_e2e_fixture';
+const testDesktopCaptcha = process.env.WORKBENCH_TEST_DESKTOP_CAPTCHA === '1';
+const desktopCaptchaTokens = new Set();
 const tempBase = await realpath(tmpdir());
 const sandbox = await mkdtemp(join(tempBase, 'workbench-unified-e2e-'));
 const unmigratedDir = join(sandbox, 'unmigrated-data');
@@ -318,6 +320,12 @@ const supabaseServer = createServer(async (req, res) => {
         }
         refreshIndex.delete(body.refresh_token);
         return sendJson(200, mintSessionTokens(refSess));
+      }
+      if (testDesktopCaptcha && !req.headers.origin) {
+        const verification = body.gotrue_meta_security?.captcha_token;
+        if (!desktopCaptchaTokens.delete(verification)) {
+          return sendJson(400, { error_code: 'captcha_failed' });
+        }
       }
       const email = String(body.email ?? '')
         .trim()
@@ -730,6 +738,22 @@ async function startDesktop(dataDir, { offline = false } = {}) {
   assert(desktopBrowser, 'Windows WebView2 did not start.');
   page = desktopBrowser.contexts()[0].pages()[0];
   await page.waitForURL((url) => url.protocol !== 'about:', { waitUntil: 'domcontentloaded' });
+  if (testDesktopCaptcha) {
+    await page.route('https://workbench.zoujunyispace.cn/security-check.html?*', async (route) => {
+      const { searchParams } = new URL(route.request().url());
+      const token = `desktop-challenge-${randomUUID()}`;
+      desktopCaptchaTokens.add(token);
+      const message = JSON.stringify({
+        kind: 'workbench-turnstile',
+        requestId: searchParams.get('requestId'),
+        token,
+      });
+      await route.fulfill({
+        contentType: 'text/html',
+        body: `<script>parent.postMessage(${message}, ${JSON.stringify(searchParams.get('parentOrigin'))})</script>`,
+      });
+    });
+  }
   page.on('pageerror', (error) => pageIssues.push(error.message));
   if (offline) {
     await page.context().setOffline(true);
@@ -1028,7 +1052,7 @@ try {
     0,
   );
 
-  // Create task + schedule on Windows -> auto-syncs -> iPhone logs in & refreshes on tab switch!
+  // New accounts remain local until consent and an explicit upload.
   const aliceTaskId = randomUUID();
   const aliceInitialTitle = 'Alice 跨端同步任务 v1';
   await invoke('workspace_save', {
@@ -1049,7 +1073,26 @@ try {
       updated_at: stamp,
     },
   });
-  await invoke('cloud_sync_upload', { session: aliceBoot.token });
+  const beforeConsent = await invoke('cloud_sync_upload', { session: aliceBoot.token });
+  assert.equal(beforeConsent.phase, 'disabled');
+  await button('设置').click();
+  const syncSwitch = page.getByRole('switch', { name: '云端同步' });
+  assert.equal(await syncSwitch.getAttribute('aria-checked'), 'false');
+  await syncSwitch.click();
+  await button('授权手动上传').click();
+  await page.getByText('已授权手动上传，点击「立即同步」上传当前数据。').waitFor();
+  await page.waitForTimeout(900);
+  assert.equal(
+    (
+      await pg.query(
+        'SELECT owner_id FROM public.workbench_workspace_snapshots WHERE owner_id=$1',
+        [aliceUid],
+      )
+    ).rows.length,
+    0,
+  );
+  await button('立即同步').click();
+  await page.getByText(/最近同步.*手动上传/).waitFor();
 
   await iphone.getByLabel('邮箱', { exact: true }).fill(aliceEmail);
   await iphone.getByLabel('密码', { exact: true }).fill(alicePassword);
@@ -1245,11 +1288,18 @@ try {
 
   const secondPcAlice = (await invoke('auth_bootstrap')).login;
   assert.equal(secondPcAlice.profile.uid, aliceUid);
+  assert.equal(
+    (await invoke('cloud_sync_status', { session: secondPcAlice.token })).enabled,
+    false,
+  );
+  await button('设置').click();
+  await page.getByRole('switch', { name: '云端同步' }).click();
+  await button('授权手动上传').click();
+  await button('立即同步').waitFor();
   const emptyUploadAttempt = await call('cloud_sync_upload', { session: secondPcAlice.token });
   assert.equal(emptyUploadAttempt.ok, false);
   assert.match(emptyUploadAttempt.error, /空本地工作区已禁止上传/);
 
-  await button('设置').click();
   await button('立即同步').click();
   await page
     .getByRole('alert')

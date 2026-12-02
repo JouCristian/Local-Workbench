@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="stylesheet" href="/site-info.css" />
+    <title>隐私政策 · Local Workbench</title>
+  </head>
+  <body>
+    <main>
+      <nav aria-label="Local Workbench">
+        <a href="/">返回工作台</a><a href="/beta.html">公测说明</a>
+      </nav>
+      <img src="/icons/apple-touch-icon.png" width="56" height="56" alt="" />
+      <h1>隐私政策</h1>
+      <p>
+        本政策适用于 Local Workbench Public
+        Beta。项目由独立开发者邹俊毅维护。若要咨询隐私问题、查询数据或提出删除请求，请联系
+        <a href="mailto:484182908@qq.com">484182908@qq.com</a>。
+      </p>
+      <h2>账户与邮箱</h2>
+      <p>
+        邮箱用于验证身份、登录和重设密码。账户名称会显示在你使用的客户端。每个账户有独立的内部编号。Supabase
+        Auth 负责认证及会话管理。验证码邮件通过 Resend 东京区域发送。
+      </p>
+      <h2>本地保存与云端同步</h2>
+      <p>
+        Windows 在你当前设备的工作空间以 SQLite
+        保存项目、任务、日程和本地设置。浏览器可保存登录会话、界面偏好和演示数据。清理浏览器存储会清除相应设备上的这部分内容。
+      </p>
+      <p>
+        只有你在 Windows
+        授权并点击「立即同步」时，当前项目、阶段、任务及截止时间、日程和特殊日期才会上传到 Supabase
+        新加坡项目。iPhone 登录后可读取同步的快照。暂停上传时，已有快照会保留在云端。SQLite
+        文件、头像、附件、聊天及 AI 密钥留在各自的设备或功能中。
+      </p>
+      <h2>发信、人机验证与 AI</h2>
+      <p>
+        Cloudflare 提供站点分发以及 Turnstile
+        人机验证。认证和风控服务可处理必要的连接、浏览器、请求时间和错误信息，用于发信、限流、阻止滥用及排查故障。Windows
+        AI 功能会按你发起的请求、选用的附件和工具能力，将相应内容发给你配置的模型服务商。
+      </p>
+      <h2>导出、注销与删除</h2>
+      <p>
+        可在 Windows
+        的「数据与备份」导出工作台数据。可用的云端账户可从「个人资料」重新验证当前密码后注销，删除云端账户、资料和同步快照。已配对的旧工作空间先通过隐私邮箱核对归属，避免误删。设备上的
+        SQLite、头像和自行保存的备份可分别管理，与云端注销独立。
+      </p>
+      <p>
+        本项目使用 Supabase
+        Free。工作台没有为用户配置云端自动备份和定期恢复服务。项目目前未核定服务商备份和日志的具体留存期，也没有承诺备份恢复窗口。对留存或删除范围有疑问，可以通过上述邮箱咨询。
+      </p>
+    </main>
+  </body>
+</html>
