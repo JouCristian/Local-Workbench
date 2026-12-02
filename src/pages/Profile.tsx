@@ -235,7 +235,7 @@ function PasswordChangeModal({
                   name="code"
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={8}
+                  maxLength={6}
                   required
                 />
               </Field>

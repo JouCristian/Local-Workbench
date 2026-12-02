@@ -200,12 +200,14 @@ function normalizeEmail(input: string) {
 
 function normalizeOtp(input: string) {
   const code = input.trim();
-  if (!/^\d{6,8}$/.test(code)) throw new Error('请输入收到的数字验证码。');
+  if (!/^\d{6}$/.test(code)) throw new Error('请输入收到的 6 位数字验证码。');
   return code;
 }
 
 function messageFor(error: { code?: string; status?: number; name?: string; message?: string }) {
   switch (error.code) {
+    case 'signup_disabled':
+      return '当前暂未开放邮箱注册。';
     case 'invalid_credentials':
       return '邮箱或密码不正确。';
     case 'email_not_confirmed':
@@ -230,6 +232,7 @@ function messageFor(error: { code?: string; status?: number; name?: string; mess
     case '42501':
       return '当前会话无权执行此操作，请使用邮箱和密码重新登录。';
   }
+  if (error.message?.includes('workbench_signup_restricted')) return '此邮箱尚未获准参与注册测试。';
   if (error.message?.toLowerCase().includes('already registered')) {
     return '该邮箱已注册账户，请直接登录或使用忘记密码。';
   }

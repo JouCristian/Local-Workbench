@@ -669,7 +669,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
                 name="code"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                maxLength={8}
+                maxLength={6}
                 required
               />
             </label>
@@ -862,7 +862,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               name="code"
               inputMode="numeric"
               autoComplete="one-time-code"
-              maxLength={8}
+              maxLength={6}
               required
             />
           </label>
@@ -1319,7 +1319,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
                     name="code"
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    maxLength={8}
+                    maxLength={6}
                     required
                   />
                 </label>

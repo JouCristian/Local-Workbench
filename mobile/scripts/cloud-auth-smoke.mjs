@@ -165,6 +165,9 @@ try {
         }
         const body = request.postDataJSON();
         const email = String(body.email ?? '').toLowerCase();
+        if (email === 'outside-allowlist@example.test') {
+          return send({ error_code: 'hook_error', msg: 'workbench_signup_restricted' }, 403);
+        }
         const existing = users.get(email);
         if (existing?.confirmed) {
           // Simulate GoTrue obfuscated duplicate signup response (empty identities array).
@@ -431,6 +434,20 @@ try {
   page.setDefaultTimeout(15_000);
   const button = (text) => page.getByRole('button', { name: text, exact: true });
   const field = (text) => page.getByLabel(text, { exact: true });
+  const checkConsumedCode = async (email, token, type) => {
+    const status = await page.evaluate(
+      async ({ url, email, token, type }) =>
+        (
+          await fetch(`${url}/auth/v1/verify`, {
+            method: 'POST',
+            headers: { apikey: 'sb_publishable_fixture_only', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, token, type }),
+          })
+        ).status,
+      { url: project, email, token, type },
+    );
+    assert.equal(status, 400);
+  };
   async function login(email, secret) {
     await field('邮箱').fill(email);
     await field('密码').fill(secret);
@@ -582,6 +599,8 @@ try {
   await button('发送验证码').click();
   await field('邮箱验证码').fill('654321');
   await button('验证验证码').click();
+  await field('新密码').waitFor();
+  await checkConsumedCode(bob.email, '654321', 'recovery');
   const recoveredPassword = `${basePassword}-recovered`;
   await field('新密码').fill(recoveredPassword);
   await field('确认密码').fill(recoveredPassword);
@@ -593,6 +612,9 @@ try {
   const newEmail = 'newcomer@example.test';
   const newPassword = `New-${randomUUID()}`;
   await button('注册账户').click();
+  await field('邮箱').fill('outside-allowlist@example.test');
+  await button('发送验证码').click();
+  await page.getByRole('alert').getByText('此邮箱尚未获准参与注册测试。').waitFor();
   await field('邮箱').fill(alice.email);
   await button('发送验证码').click();
   await page
@@ -632,6 +654,7 @@ try {
   await field('邮箱验证码').fill('246810');
   await button('验证邮箱').click();
   await field('账户名称').waitFor();
+  await checkConsumedCode(newEmail, '246810', 'signup');
 
   // Direct API call with signup OTP JWT must be denied!
   const directOtpProfileInsert = await page.evaluate(
@@ -675,8 +698,50 @@ try {
   await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
   assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
 
+  const linkSignup = {
+    id: randomUUID(),
+    email: 'link-signup@example.test',
+    confirmed: true,
+  };
+  usersById.set(linkSignup.id, linkSignup);
+  for (const link of [
+    {
+      path: '/',
+      type: 'signup',
+      amr: 'otp',
+      recipient: linkSignup,
+      action: '继续验证邮箱',
+      nextField: '账户名称',
+    },
+    {
+      path: '/auth/callback?mode=recovery',
+      type: 'recovery',
+      amr: 'recovery',
+      recipient: bob,
+      action: '继续重置密码',
+      nextField: '新密码',
+    },
+  ]) {
+    const linkContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+    try {
+      await linkContext.route(`${project}/**`, routeAuth);
+      const linked = await linkContext.newPage();
+      linked.setDefaultTimeout(15_000);
+      const { access_token, refresh_token } = createSession(link.recipient, [link.amr]);
+      const url = new URL(link.path, origin);
+      url.hash = new URLSearchParams({ access_token, refresh_token, type: link.type }).toString();
+      await linked.goto(url.href);
+      await linked.getByLabel('接收邮件的邮箱', { exact: true }).fill(link.recipient.email);
+      await linked.getByRole('button', { name: link.action, exact: true }).click();
+      await linked.getByLabel(link.nextField, { exact: true }).waitFor();
+      assert.equal(new URL(linked.url()).hash, '#/me/profile');
+    } finally {
+      await linkContext.close();
+    }
+  }
+
   console.log(
-    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email registration, OTP limits, mid-signup resume, password recovery/revocation, single account name rename, and read-only sync`,
+    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email registration, OTP limits and replay, link compatibility, mid-signup resume, password recovery/revocation, single account name rename, and read-only sync`,
   );
 } finally {
   await browser?.close();

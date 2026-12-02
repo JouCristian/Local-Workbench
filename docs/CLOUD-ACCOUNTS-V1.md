@@ -24,13 +24,13 @@
 
 ---
 
-## 自定义 SMTP 与 Supabase Auth 邮件配置（公开注册前置条件）
+## 邮件验证码与受控注册
 
 Supabase 默认发信仅支持项目团队成员且每小时限额极低，开放普通用户邮箱注册与收码改密前，需在目标项目配置自定义 SMTP 与验证码邮件模板：
 
 ### 1. 自定义 SMTP 服务配置
 
-在 **Supabase Dashboard → Project Settings → Authentication → SMTP Settings** 启用 **Enable Custom SMTP**：
+在 **Supabase Dashboard → Authentication → Email → SMTP Settings** 核对 **Enable Custom SMTP**：
 
 - **推荐服务商**：Resend、阿里云邮件推送（DirectMail）、腾讯云 SES 或 Postmark（发往中国大陆邮箱建议核对国内投递率并完成独立发信子域备案/验证，如 `notify.zoujunyispace.cn`）。
 - **DNS 解析要求**：按邮件服务商指引为发信域名完整配置 **SPF**、**DKIM** 与 **DMARC** 记录，等待验证状态全部通过后再开启发信，避免验证码邮件进入垃圾箱。
@@ -48,28 +48,23 @@ Supabase 默认发信仅支持项目团队成员且每小时限额极低，开�
 - **Enable Email provider**：开启
 - **Confirm email**：**必须开启**（禁止未验证邮箱直接建立正式会话）
 - **Minimum password length**：`10`
-- **Email OTP Length**：`6` 位数字（客户端兼容 `6–8` 位数字验证码），**Email OTP Expiration** 建议 `600`–`900` 秒
-- **Enable Sign Ups**：在小范围发信测试及数据库迁移验证通过后开启
+- **Email OTP Length**：`6` 位数字，**Email OTP Expiration**：`600` 秒
+- **Enable Sign Ups**：生产迁移、注册 Hook 安装及准入验证完成前保持关闭
+
+验证码长度和有效期属于项目级 Auth 配置，有效期也影响 Supabase 邮件中的验证链接。校验、过期和单次消费由 Supabase Auth 执行，60 秒发送间隔也由服务端执行。
 
 ### 3. 邮件模板（包含 `{{ .Token }}` 数字验证码）
 
-在 **Authentication → Email Templates** 中，确保 **Confirm signup** 与 **Reset password** 模板正文显式展示 `{{ .Token }}`（若共用项目仍需兼顾网页链接回调，可同时保留附加链接，客户端优先引导输入 6 位验证码）：
+在 **Authentication → Email** 中设置以下模板。两份模板都用正式 Logo、`{{ .Token }}` 和标准 `{{ .ConfirmationURL }}`，兼容数字验证码及现有邮件跳转。
 
-```html
-<!-- Confirm signup（注册邮箱验证码） -->
-<h2>验证你的 Local Workbench 邮箱</h2>
-<p>你的邮箱注册验证码为：</p>
-<p style="font-size: 24px; font-weight: 700; letter-spacing: 4px;">{{ .Token }}</p>
-<p>请在桌面端或移动端注册界面输入该验证码以继续设置账户名称与密码。若非本人操作，请忽略此邮件。</p>
-```
+- **Confirm signup** 使用主题「Local Workbench · 验证邮箱」和 [注册邮件模板](../supabase/templates/confirmation.html)。
+- **Reset password** 使用主题「Local Workbench · 重设密码」和 [重设密码邮件模板](../supabase/templates/recovery.html)。
 
-```html
-<!-- Reset password（找回与修改密码验证码） -->
-<h2>Local Workbench 密码安全验证码</h2>
-<p>你正在重设或修改登录密码，本次验证码为：</p>
-<p style="font-size: 24px; font-weight: 700; letter-spacing: 4px;">{{ .Token }}</p>
-<p>验证通过并保存新密码后，其他已登录设备的续期会话将被撤销。若非本人操作，请忽略此邮件。</p>
-```
+### 4. 注册白名单
+
+[注册白名单迁移](../supabase/migrations/20261203000001_workbench_signup_allowlist.sql) 创建私有表和 `workbench_private.restrict_workbench_signup(jsonb)`。名单初始为空。将获准邮箱去掉首尾空格、转换为小写，再把其 UTF-8 字符串的 SHA-256 摘要登记到私有表。完整邮箱地址只由操作人员输入。客户端角色无权读取名单或调用 Hook。
+
+在 **Authentication → Hooks** 设置 **Before User Created**，选择 PostgreSQL 函数 `workbench_private.restrict_workbench_signup`。注册开关关闭时，先核对 Hook 绑定和角色权限。分别用名单内外地址验证允许和拒绝结果，再开启注册。已存在的账户仍走原密码登录流程。
 
 ---
 
@@ -99,14 +94,14 @@ npm --prefix mobile run test:cloud-auth -- --webkit
 ### 发布顺序
 
 1. **数据库备份与核验**：确认生产项目 `lctptnppavcyuobfgkkt` 最新备份可用，核对 `workbench_private.link_approvals` 中 `JouCristian` 的既有配对记录完好。
-2. **执行增量迁移**：按顺序确认历史迁移 `20261201000000_workbench_accounts.sql`、`20261202000000_workbench_sync.sql` 已就绪后，单独执行新增迁移 [`20261203000000_workbench_unified_email_accounts.sql`](../supabase/migrations/20261203000000_workbench_unified_email_accounts.sql)（包含完整事务，异常自动回滚，保留 `display_name` 兼容旧版缓存）。
-3. **配置 SMTP 与邮件模板**：配置自定义 SMTP 及上述包含 `{{ .Token }}` 的两份邮件模板，先用测试邮箱实测收码延迟、错误验证码拦截与重发限频。
-4. **开启注册并双端灰度验证**：先在本地新编译的 Windows 客户端验证 `JouCristian` 登录、原有工作空间无损打开与修订号递增同步，再用真实新邮箱跑通注册与双端登录。
+2. **执行增量迁移**：确认账户和同步历史迁移已登记，核对 dry-run 仅包含 [统一账户迁移](../supabase/migrations/20261203000000_workbench_unified_email_accounts.sql)和[注册白名单迁移](../supabase/migrations/20261203000001_workbench_signup_allowlist.sql)。保留既有快照、配对和 `display_name` 字段。
+3. **验证 Auth 配置**：备份即将修改的 Auth 字段，核验现有 SMTP，设置验证码和两份模板。注册保持关闭，先验证白名单和已有账户的登录与同步。
+4. **开启受控注册并双端灰度验证**：在隔离 Windows 目录和 HTTPS 预览中用获准邮箱验证注册、收信、重发间隔、过期、单次消费、密码重置、账户隔离和两端同步。
 5. **部署移动端 PWA**：确认实机验收无误后，将 `mobile/dist` 部署至 Cloudflare Pages（`https://workbench.zoujunyispace.cn`）。
 
 ### 回滚顺序
 
-1. **停止新注册（如需）**：在 Supabase Auth 暂时关闭 `Enable Sign Ups`，已注册及既有账户不受影响。
+1. **停止新注册（如需）**：先关闭 `Enable Sign Ups`。根据影响恢复先前的模板、验证码设置和 Hook 配置，保留既有 SMTP 和已注册账户。
 2. **前端与客户端回滚**：
    - 移动端切回 Cloudflare Pages 上一个已验证部署（`workbench_profiles.display_name` 与原有快照表结构均保留兼容）。
    - Windows 桌面端切回上一版可执行文件：`accounts.db` 保留原 6 列 `accounts` 表、原本地密码哈希与恢复码，`legacy-backups/accounts-before-unified-<local_uid>.db` 留有迁移前快照，`workspaces/<local_uid>/workbench.db`、`cloud-link-v1.json` 与 `cloud-sync-v1.json` 均可直接被旧版读取。

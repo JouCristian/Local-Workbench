@@ -118,8 +118,8 @@ pub(crate) fn normalize_email(input: &str) -> Result<String> {
 
 pub(crate) fn validate_otp(code: &str) -> Result<String> {
     let trimmed = code.trim();
-    if !(6..=8).contains(&trimmed.len()) || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
-        return Err("请输入收到的数字验证码".into());
+    if trimmed.len() != 6 || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("请输入收到的 6 位数字验证码".into());
     }
     Ok(trimmed.to_owned())
 }
@@ -699,6 +699,7 @@ fn auth_error_message(status: StatusCode, error: &Value, context: AuthContext) -
         return "云端认证服务暂不可用，请稍后重试".into();
     }
     match code {
+        "signup_disabled" => "当前暂未开放邮箱注册".into(),
         "email_not_confirmed" => "请先通过邮箱验证码完成验证，再登录".into(),
         "user_already_exists" | "email_exists" => {
             "该邮箱已注册账户，请直接登录或使用忘记密码".into()
@@ -708,6 +709,7 @@ fn auth_error_message(status: StatusCode, error: &Value, context: AuthContext) -
         }
         "same_password" => "请输入与当前密码不同的新密码".into(),
         "weak_password" => "密码不符合安全要求，请使用至少 10 位更复杂的密码".into(),
+        _ if msg.contains("workbench_signup_restricted") => "此邮箱尚未获准参与注册测试".into(),
         _ if msg.to_ascii_lowercase().contains("already registered") => {
             "该邮箱已注册账户，请直接登录或使用忘记密码".into()
         }
@@ -842,6 +844,22 @@ fn persist_link_atomic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_code_requires_six_ascii_digits() {
+        assert_eq!(validate_otp(" 001234 ").unwrap(), "001234");
+        for invalid in [
+            "",
+            "12345",
+            "1234567",
+            "12345678",
+            "１２３４５６",
+            "12 345",
+            "123a56",
+        ] {
+            assert!(validate_otp(invalid).is_err());
+        }
+    }
 
     #[test]
     fn config_rejects_secret_keys_redirects_and_untrusted_hosts() {

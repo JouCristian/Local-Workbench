@@ -603,7 +603,7 @@ export function Welcome({
                         name="code"
                         inputMode="numeric"
                         autoComplete="one-time-code"
-                        maxLength={8}
+                        maxLength={6}
                         placeholder="邮箱验证码"
                         aria-label="邮箱验证码"
                         disabled={!expanded || !showOtpField}

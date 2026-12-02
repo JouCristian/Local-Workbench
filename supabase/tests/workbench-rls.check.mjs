@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -17,6 +18,7 @@ test('production Workbench SQL enforces PostgreSQL ACLs, AMR session limits, and
     await db.exec(`
       CREATE ROLE anon;
       CREATE ROLE authenticated;
+      CREATE ROLE supabase_auth_admin;
       CREATE SCHEMA auth;
       CREATE TABLE auth.users(id uuid PRIMARY KEY, email_confirmed_at timestamptz);
       CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
@@ -110,6 +112,40 @@ test('production Workbench SQL enforces PostgreSQL ACLs, AMR session limits, and
       ),
     );
     assert.deepEqual(await rows('SELECT value FROM public.site_fixture'), [{ value: 'preserved' }]);
+
+    await db.exec(
+      await readFile(
+        new URL('../migrations/20261203000001_workbench_signup_allowlist.sql', import.meta.url),
+        'utf8',
+      ),
+    );
+    const signupHook = 'SELECT workbench_private.restrict_workbench_signup($1::jsonb) AS decision';
+    const signup = (email) => [JSON.stringify({ user: { email } })];
+    const denied = { error: { http_code: 403, message: 'workbench_signup_restricted' } };
+    const testEmail = 'fixture.123@qq.com';
+
+    await as('supabase_auth_admin');
+    assert.deepEqual((await rows(signupHook, signup(testEmail)))[0].decision, denied);
+    await fails('SELECT * FROM workbench_private.signup_email_allowlist', [], '42501');
+    await db.exec('RESET ROLE');
+    await db.query('INSERT INTO workbench_private.signup_email_allowlist VALUES ($1)', [
+      createHash('sha256').update(testEmail).digest('hex'),
+    ]);
+    await as('supabase_auth_admin');
+    assert.deepEqual((await rows(signupHook, signup(' Fixture.123@QQ.COM ')))[0].decision, {});
+    for (const email of [
+      'fixture.124@qq.com',
+      'fixture.123+tag@qq.com',
+      'fixture.123@example.test',
+      null,
+    ]) {
+      assert.deepEqual((await rows(signupHook, signup(email)))[0].decision, denied);
+    }
+    await as('authenticated', a);
+    await fails(signupHook, signup(testEmail), '42501');
+    await fails('SELECT * FROM workbench_private.signup_email_allowlist', [], '42501');
+    await as('anon');
+    await fails(signupHook, signup(testEmail), '42501');
 
     // 1. Anonymous & unverified callers remain completely blocked.
     await as('anon');

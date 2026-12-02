@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>重设你的密码 · Local Workbench</title>
+  </head>
+  <body
+    style="
+      margin: 0;
+      background-color: #f3f4f6;
+      color: #17181b;
+      font-family:
+        -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    "
+  >
+    <div
+      style="
+        display: none;
+        max-height: 0;
+        max-width: 0;
+        overflow: hidden;
+        opacity: 0;
+        mso-hide: all;
+      "
+    >
+      输入验证码，重设你的 Local Workbench 登录密码。
+    </div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f3f4f6">
+      <tr>
+        <td align="center" style="padding: 32px 12px">
+          <!--[if mso]><table role="presentation" width="520" cellspacing="0" cellpadding="0"><tr><td><![endif]-->
+          <table
+            role="presentation"
+            width="100%"
+            cellspacing="0"
+            cellpadding="0"
+            bgcolor="#ffffff"
+            style="max-width: 520px; border: 1px solid #e1e4e8; border-radius: 20px"
+          >
+            <tr>
+              <td style="padding: 28px 24px 30px">
+                <table role="presentation" cellspacing="0" cellpadding="0">
+                  <tr>
+                    <td width="48" valign="middle" style="padding-right: 10px">
+                      <img
+                        src="https://workbench.zoujunyispace.cn/icons/apple-touch-icon.png"
+                        width="44"
+                        height="44"
+                        alt=""
+                        style="
+                          display: block;
+                          border: 0;
+                          border-radius: 11px;
+                          background-color: #ffffff;
+                        "
+                      />
+                    </td>
+                    <td
+                      valign="middle"
+                      style="font-size: 16px; line-height: 22px; font-weight: 700; color: #17181b"
+                    >
+                      Local Workbench
+                    </td>
+                  </tr>
+                </table>
+                <h1
+                  style="
+                    margin: 26px 0 10px;
+                    font-size: 26px;
+                    line-height: 1.35;
+                    letter-spacing: -0.02em;
+                    color: #17181b;
+                  "
+                >
+                  重设你的密码
+                </h1>
+                <p style="margin: 0 0 22px; color: #4b5563; font-size: 15px; line-height: 1.65">
+                  请在 Local Workbench 的密码重置界面输入下面的验证码，再设置新密码。
+                </p>
+                <table
+                  role="presentation"
+                  width="100%"
+                  cellspacing="0"
+                  cellpadding="0"
+                  bgcolor="#f3f4f6"
+                  style="border-radius: 12px"
+                >
+                  <tr>
+                    <td align="center" style="padding: 20px 12px">
+                      <div style="font-size: 12px; font-weight: 600; color: #4b5563">
+                        邮箱验证码
+                      </div>
+                      <div
+                        dir="ltr"
+                        style="
+                          margin: 7px 0;
+                          font-family: Consolas, Menlo, monospace;
+                          font-size: 32px;
+                          line-height: 1.35;
+                          letter-spacing: 0.16em;
+                          font-weight: 700;
+                          color: #17181b;
+                        "
+                      >
+                        {{ .Token }}
+                      </div>
+                      <div style="font-size: 12px; line-height: 1.5; color: #4b5563">
+                        10 分钟内有效，仅可使用一次
+                      </div>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin: 20px 0 0; font-size: 14px; line-height: 1.6">
+                  <a
+                    href="{{ .ConfirmationURL }}"
+                    style="color: #1d4ed8; text-decoration: underline"
+                    >通过邮件链接重设密码</a
+                  >
+                </p>
+                <p
+                  style="
+                    margin: 24px 0 0;
+                    padding-top: 17px;
+                    border-top: 1px solid #e1e4e8;
+                    color: #596270;
+                    font-size: 13px;
+                    line-height: 1.6;
+                  "
+                >
+                  如果你没有发起这次请求，可以忽略此邮件。请勿向他人透露验证码。
+                </p>
+              </td>
+            </tr>
+          </table>
+          <!--[if mso]></td></tr></table><![endif]-->
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>
