@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App';
@@ -9,6 +9,7 @@ import { accountEntranceMs, appleEase, quickFadeMs, useMotionMode } from './comp
 import {
   accountApi,
   attachSession,
+  hasAttachedSession,
   type AccountBootstrap,
   type AccountProfile,
   type Login,
@@ -36,20 +37,61 @@ export function AccountGate() {
   const mode = useMotionMode();
   const handoffSeconds = mode === 'full' ? 0.28 : mode === 'fade' ? quickFadeMs / 1000 : 0;
   const reloading = useRef(false);
+  const freshLogin = useRef(false);
+  const revalidating = useRef(false);
   const covered =
     leaving || !!pendingLogin || (!!profile && !workspaceEntrance) || (!bootstrap && !error);
-  const enter = (login: Login) => {
+
+  const enter = useCallback((login: Login, fresh: boolean) => {
+    freshLogin.current = fresh;
     attachSession(login.token);
     setProfile(login.profile);
-  };
+  }, []);
+
+  const expireToWelcome = useCallback((notice: string) => {
+    attachSession(null);
+    freshLogin.current = false;
+    setPendingLogin(undefined);
+    setWorkspaceEntrance(undefined);
+    setProfile(undefined);
+    setBootstrap((current) =>
+      current
+        ? {
+            ...current,
+            login: null,
+            session_notice: notice,
+          }
+        : current,
+    );
+  }, []);
+
+  const checkOnlineSession = useCallback(async () => {
+    if (!hasAttachedSession() || !navigator.onLine || revalidating.current) return;
+    revalidating.current = true;
+    try {
+      const result = await accountApi.revalidate();
+      if (!result.valid) {
+        expireToWelcome(result.notice ?? '登录状态已失效，请重新登录');
+      } else if (result.profile) {
+        setProfile(result.profile);
+      }
+    } catch {
+      // Keep local workspace accessible on transient errors; explicit revocations return valid=false.
+    } finally {
+      revalidating.current = false;
+    }
+  }, [expireToWelcome]);
+
   useLayoutEffect(() => {
     sessionStorage.removeItem(logoutHandoff);
   }, []);
+
   useLayoutEffect(() => {
     if (workspaceEntrance && workspaceEntrance !== 'settled' && workspaceEntrance !== mode) {
       setWorkspaceEntrance('settled');
     }
   }, [workspaceEntrance, mode]);
+
   useEffect(() => {
     let active = true;
     setError('');
@@ -58,7 +100,7 @@ export function AccountGate() {
       .then((result) => {
         if (!active) return;
         setBootstrap(result);
-        if (result.login) enter(result.login);
+        if (result.login) enter(result.login, false);
       })
       .catch((error) => {
         if (active) setError(errorMessage(error));
@@ -66,7 +108,30 @@ export function AccountGate() {
     return () => {
       active = false;
     };
-  }, [visit]);
+  }, [visit, enter]);
+
+  useEffect(() => {
+    if (!profile) return;
+    if (!freshLogin.current && navigator.onLine) {
+      void checkOnlineSession();
+    }
+    const onReconnect = () => void checkOnlineSession();
+    const onRevoked = (event: Event) => {
+      const detail =
+        event instanceof CustomEvent && typeof event.detail === 'string'
+          ? event.detail
+          : '登录状态已失效，请重新登录';
+      expireToWelcome(detail);
+    };
+    window.addEventListener('online', onReconnect);
+    window.addEventListener('focus', onReconnect);
+    window.addEventListener('workbench:session-revoked', onRevoked);
+    return () => {
+      window.removeEventListener('online', onReconnect);
+      window.removeEventListener('focus', onReconnect);
+      window.removeEventListener('workbench:session-revoked', onRevoked);
+    };
+  }, [profile?.uid, checkOnlineSession, expireToWelcome]);
 
   async function logout() {
     await accountApi.logout();
@@ -78,7 +143,6 @@ export function AccountGate() {
     if (leaving) {
       if (reloading.current) return;
       reloading.current = true;
-      // Match the WebView's clear color and the next document's first paint to this cover.
       const color = getComputedStyle(document.documentElement)
         .getPropertyValue('--account-cover')
         .trim();
@@ -90,7 +154,7 @@ export function AccountGate() {
       sessionStorage.setItem(logoutHandoff, '1');
       requestAnimationFrame(() => requestAnimationFrame(() => window.location.reload()));
     } else if (pendingLogin) {
-      enter(pendingLogin);
+      enter(pendingLogin, true);
       setPendingLogin(undefined);
     }
   }

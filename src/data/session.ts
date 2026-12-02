@@ -2,37 +2,40 @@ import { invoke } from '@tauri-apps/api/core';
 
 export type AccountProfile = {
   uid: string;
+  cloud_uid: string;
+  email: string;
   username: string;
   display_name: string;
   created_at: string;
   avatar: string | null;
 };
+
 export type Login = { token: string; profile: AccountProfile };
-export type AccountBootstrap = {
-  login: Login | null;
-  legacy_pending: boolean;
-  setup_username: string | null;
-};
-export type Registration = {
-  login: Login;
-  recovery_codes: string[];
-  migration_backup: string | null;
-};
 
-export type CloudLink = {
-  local_user_id: string;
-  cloud_user_id: string;
-  account_name: string;
-  linked_at: string;
-};
-
-export type CloudLinkStatus = { configured: boolean; link: CloudLink | null };
-export type CloudLinkPreview = {
-  cloud_user_id: string;
-  account_name: string;
+export type PendingRegistration = {
   email: string;
-  local_display_name: string;
-  confirmation: string | null;
+  account_name: string | null;
+  password_ready: boolean;
+};
+
+export type AccountBootstrap = {
+  configured: boolean;
+  login: Login | null;
+  blocking_notice: string | null;
+  session_notice: string | null;
+  pending_registration: PendingRegistration | null;
+};
+
+export type AuthOutcome = {
+  status: 'authenticated' | 'needs_account_name';
+  login: Login | null;
+  email: string | null;
+};
+
+export type Revalidation = {
+  valid: boolean;
+  profile: AccountProfile | null;
+  notice: string | null;
 };
 
 let session: string | null = null;
@@ -41,32 +44,53 @@ export function attachSession(token: string | null) {
   session = token;
 }
 
-export function sessionInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+export function hasAttachedSession() {
+  return session !== null;
+}
+
+export async function sessionInvoke<T>(
+  command: string,
+  args: Record<string, unknown> = {},
+): Promise<T> {
   if (!session) return Promise.reject(new Error('请先登录'));
-  return invoke<T>(command, { ...args, session });
+  try {
+    return await invoke<T>(command, { ...args, session });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('登录会话已失效')) {
+      window.dispatchEvent(new CustomEvent('workbench:session-revoked', { detail: message }));
+    }
+    throw error;
+  }
 }
 
 export const accountApi = {
   bootstrap: () => invoke<AccountBootstrap>('auth_bootstrap'),
-  login: (username: string, password: string, remember: boolean) =>
-    invoke<Login>('auth_login', { username, password, remember }),
-  register: (username: string, password: string) =>
-    invoke<Registration>('auth_register', { username, password }),
-  recover: (username: string, code: string, password: string) =>
-    invoke<string[]>('auth_recover', { username, code, password }),
+  revalidate: () => sessionInvoke<Revalidation>('auth_revalidate'),
+  login: (email: string, password: string, remember: boolean) =>
+    invoke<AuthOutcome>('auth_login', { email, password, remember }),
+  registerStart: (email: string) => invoke<string>('auth_register_start', { email }),
+  registerResend: (email: string) => invoke<void>('auth_register_resend', { email }),
+  registerVerify: (email: string, code: string) =>
+    invoke<PendingRegistration>('auth_register_verify', { email, code }),
+  registerSetName: (accountName: string) =>
+    invoke<PendingRegistration>('auth_register_set_name', { accountName }),
+  registerComplete: (accountName: string, password: string, remember: boolean) =>
+    invoke<Login>('auth_register_complete', { accountName, password, remember }),
+  completeProfile: (accountName: string, remember: boolean) =>
+    invoke<Login>('auth_complete_profile', { accountName, remember }),
+  registerCancel: () => invoke<void>('auth_register_cancel'),
+  passwordResetStart: (email: string) => invoke<string>('auth_password_reset_start', { email }),
+  passwordResetVerify: (email: string, code: string) =>
+    invoke<string>('auth_password_reset_verify', { email, code }),
+  passwordResetComplete: (resetId: string, newPassword: string, remember: boolean) =>
+    invoke<AuthOutcome>('auth_password_reset_complete', { resetId, newPassword, remember }),
   logout: () => sessionInvoke<void>('auth_logout'),
-  profile: (name: string, displayName: string) =>
-    sessionInvoke<AccountProfile>('auth_update_profile', { name, displayName }),
+  profile: (name: string) => sessionInvoke<AccountProfile>('auth_update_profile', { name }),
   avatar: (data: string | null) => sessionInvoke<AccountProfile>('auth_avatar', { data }),
-  changePassword: (oldPassword: string, newPassword: string) =>
-    sessionInvoke<void>('auth_change_password', { oldPassword, newPassword }),
-  rotateCodes: (password: string) => sessionInvoke<string[]>('auth_rotate_codes', { password }),
-  cloudLinkStatus: () => sessionInvoke<CloudLinkStatus>('cloud_link_status'),
-  cloudLinkPreview: (localPassword: string, email: string, cloudPassword: string) =>
-    sessionInvoke<CloudLinkPreview>('cloud_link_preview', { localPassword, email, cloudPassword }),
-  confirmCloudLink: (confirmation: string) =>
-    sessionInvoke<CloudLink>('cloud_link_confirm', { confirmation }),
-  cancelCloudLink: () => sessionInvoke<void>('cloud_link_cancel'),
+  changePasswordStart: () => sessionInvoke<string>('auth_change_password_start'),
+  changePasswordComplete: (code: string, newPassword: string) =>
+    sessionInvoke<void>('auth_change_password_complete', { code, newPassword }),
 };
 
 export function workspaceRead<T>(operation: string, values: unknown[] = []) {

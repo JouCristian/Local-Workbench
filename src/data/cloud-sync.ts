@@ -3,7 +3,7 @@ import { sessionInvoke } from './session';
 import type { Data } from '../domain/model';
 
 export type SyncStatus = {
-  phase: 'unlinked' | 'unconfigured' | 'disabled' | 'needs_authorization' | 'ready';
+  phase: 'unlinked' | 'unconfigured' | 'disabled' | 'ready';
   enabled: boolean;
   synced_at: string | null;
 };
@@ -21,8 +21,8 @@ export function useCloudSync(data: Data | undefined) {
     setBusy(true);
     setError('');
     try {
-      const status = await work();
-      if (mounted.current) setStatus(status);
+      const next = await work();
+      if (mounted.current) setStatus(next);
       return true;
     } catch (error) {
       if (mounted.current) setError(error instanceof Error ? error.message : String(error));
@@ -82,7 +82,5 @@ export function useCloudSync(data: Data | undefined) {
     upload,
     setEnabled: (enabled: boolean) =>
       run(() => sessionInvoke('cloud_sync_set_enabled', { enabled })),
-    authorize: (email: string, password: string) =>
-      run(() => sessionInvoke('cloud_sync_authorize', { email, password })),
   };
 }

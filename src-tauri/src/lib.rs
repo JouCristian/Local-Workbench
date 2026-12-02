@@ -209,16 +209,22 @@ async fn replace_rows(
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .manage(assistant::Requests::default())
-        .manage(assistant::voice::VoiceState::default())
-        .manage(cloud_accounts::PendingLink::default())
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .manage(assistant::voice::VoiceState::default());
+    #[cfg(debug_assertions)]
+    let isolated_test_sandbox = std::env::var_os("WORKBENCH_TEST_DATA_DIR").is_some();
+    #[cfg(not(debug_assertions))]
+    let isolated_test_sandbox = false;
+    if !isolated_test_sandbox {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(accounts::Accounts::new(app.handle()).map_err(std::io::Error::other)?);
@@ -227,22 +233,26 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             accounts::auth_bootstrap,
-            accounts::auth_register,
+            accounts::auth_revalidate,
             accounts::auth_login,
+            accounts::auth_register_start,
+            accounts::auth_register_resend,
+            accounts::auth_register_verify,
+            accounts::auth_register_set_name,
+            accounts::auth_register_complete,
+            accounts::auth_complete_profile,
+            accounts::auth_register_cancel,
+            accounts::auth_password_reset_start,
+            accounts::auth_password_reset_verify,
+            accounts::auth_password_reset_complete,
             accounts::auth_logout,
-            accounts::auth_recover,
             accounts::auth_update_profile,
-            accounts::auth_change_password,
-            accounts::auth_rotate_codes,
+            accounts::auth_change_password_start,
+            accounts::auth_change_password_complete,
             accounts::auth_avatar,
-            cloud_accounts::cloud_link_status,
-            cloud_accounts::cloud_link_preview,
-            cloud_accounts::cloud_link_confirm,
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_set_enabled,
-            cloud_sync::cloud_sync_authorize,
             cloud_sync::cloud_sync_upload,
-            cloud_accounts::cloud_link_cancel,
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_save,

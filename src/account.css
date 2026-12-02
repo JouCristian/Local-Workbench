@@ -258,8 +258,11 @@
 .profile-row > svg {
   color: var(--text-2);
 }
-.profile-page .profile-row:hover {
+.profile-page .profile-row:not(.profile-row-static):hover {
   background: color-mix(in srgb, var(--primary-tint) 58%, transparent);
+}
+.profile-page .profile-row-static {
+  cursor: default;
 }
 .profile-row-value {
   justify-self: end;

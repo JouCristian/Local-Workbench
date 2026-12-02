@@ -1,13 +1,29 @@
 import assert from 'node:assert/strict';
-import { preview } from 'vite';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { build, preview } from 'vite';
 import { chromium, devices, webkit } from 'playwright';
 import { checkAssistant } from './assistant-smoke.mjs';
 import { checkAssistantKeyboard } from './assistant-keyboard-smoke.mjs';
+import { writeServiceWorker } from './build-sw.mjs';
 
 const useWebKit = process.argv.includes('--webkit');
+let demoBuildDir, tempRoot;
+if (!process.env.WORKBENCH_TEST_ORIGIN) {
+  process.env.VITE_SUPABASE_URL = '';
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY = '';
+  tempRoot = await realpath(tmpdir());
+  demoBuildDir = await mkdtemp(join(tempRoot, 'workbench-pwa-demo-'));
+  await build({ build: { outDir: demoBuildDir, emptyOutDir: false } });
+  await writeServiceWorker(demoBuildDir);
+}
 const server = process.env.WORKBENCH_TEST_ORIGIN
   ? undefined
-  : await preview({ preview: { host: '127.0.0.1', port: 4179 } });
+  : await preview({
+      build: { outDir: demoBuildDir },
+      preview: { host: '127.0.0.1', port: 0 },
+    });
 const origin =
   process.env.WORKBENCH_TEST_ORIGIN ?? `http://127.0.0.1:${server.httpServer.address().port}`;
 let browser;
@@ -714,5 +730,16 @@ try {
   );
 } finally {
   await browser?.close();
-  if (server) await new Promise((resolve) => server.httpServer.close(resolve));
+  if (server) {
+    server.httpServer.closeAllConnections();
+    await new Promise((resolve) => server.httpServer.close(resolve));
+  }
+  if (
+    demoBuildDir &&
+    tempRoot &&
+    dirname(demoBuildDir) === tempRoot &&
+    basename(demoBuildDir).startsWith('workbench-pwa-demo-')
+  ) {
+    await rm(demoBuildDir, { recursive: true, force: true });
+  }
 }

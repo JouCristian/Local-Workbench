@@ -1,87 +1,89 @@
-# Local Workbench 云端账户 v1
+# Local Workbench 跨端统一邮箱账户与同步说明
 
-## 身份与存储
+## 身份、工作空间与存储模型
 
-| 职责                           | 存储                                                                                                | 标识                                           |
-| ------------------------------ | --------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| Windows 本地认证及资料         | `accounts.db`。沿用用户名的规范化索引、Argon2id 和随机盐。记住登录的凭据仍由 Windows 凭据管理器保存 | 原有 `accounts.uid`                            |
-| Windows 任务、项目、日程及头像 | `workspaces/<local_user_id>/`，继续由当前本地会话访问                                               | `local_user_id`                                |
-| 邮箱与云端密码                 | Supabase Auth                                                                                       | Supabase `auth.users.id`                       |
-| 云端资料                       | `public.workbench_profiles`                                                                         | `cloud_user_id`，与 `auth.users.id` 一致       |
-| 管理员批准                     | `workbench_private.link_approvals`                                                                  | 唯一的 `local_user_id` 与 `cloud_user_id` 配对 |
-| 已确认的本机关联               | 当前工作空间内 `cloud-link-v1.json`，原子写入，禁止覆盖冲突                                         | 已确认的 UUID 对                               |
+| 职责                           | 存储位置                                                                                  | 唯一标识与归属规则                                                                          |
+| ------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| 统一邮箱与密码认证             | Supabase Auth (`auth.users`)                                                              | 不可变的云端 `cloud_user_id`（`auth.users.id`）                                             |
+| 唯一账户名称与资料             | `public.workbench_profiles`                                                               | `id = cloud_user_id`；单一可修改 `account_name`（同时兼容同步 `display_name` 供旧缓存读取） |
+| 旧版工作空间配对保护           | `workbench_private.link_approvals`                                                        | 仅管理员可写；保留 `JouCristian` 等已完成核验的 `(cloud_user_id, local_user_id)` 唯一映射   |
+| Windows 本地账户映射与记住登录 | `accounts.db`（保留 6 列 `accounts` 兼容回退，新增 `cloud_accounts`）+ Windows 凭据管理器 | 记住登录凭据与同步续期令牌存入系统凭据管理器（30 天离线有效期，回网自动重验）               |
+| Windows 业务数据与本地头像     | `workspaces/<local_user_id>/workbench.db`、`avatar.png`                                   | 新账户默认 `local_user_id = cloud_user_id`；`JouCristian` 沿用已确认的原 `local_user_id`    |
+| 本机配对与同步游标             | `workspaces/<local_user_id>/cloud-link-v1.json`、`cloud-sync-v1.json`                     | 原子写入，禁止覆盖冲突；空本地库在发现云端已有快照时禁止覆盖                                |
+| 云端工作台快照                 | `public.workbench_workspace_snapshots`                                                    | Windows 单向条件版本上传（上限 8 MB），iPhone 切页与回到前台只读刷新                        |
 
-现有 `accounts.db` 和业务库的结构无需迁移。绑定过程中仅读取当前账户的显示名称，用户确认后将该名称写入自己的云端资料，再保存本机关联。工作空间、头像文件、本地密码及恢复码继续由 Windows 管理。本机关联记录可离线读取。PWA 从云端读取资料，并按云端 UUID 隔离本机演示聊天、任务标记和日程标记。工作台和日程仍使用演示数据。
+### 权限边界与会话隔离
 
-## Supabase 配置
+1. **正式会话要求密码认证（AMR 校验）**：`20261203000000_workbench_unified_email_accounts.sql` 通过 `workbench_private.password_authenticated()` 校验 JWT `amr` 必须包含 `password`，并显式拒绝 `otp`、`recovery`、`invite`、`magiclink` 等临时验证会话。只完成邮箱验证码校验的调用方即使直接访问 PostgREST，也无法读取个人资料、读取工作台快照或发布同步数据。
+2. **注册流程**：依次完成「输入邮箱 → 校验邮箱数字验证码 → 校验并保存唯一账户名称 → 设置密码 → 用密码建立正式会话并吊销验证码会话」。不使用通用免密 OTP 登录代替注册；已注册确认的邮箱拒绝重复创建账户；验证码通过后中途关闭窗口或浏览器，重开可恢复未完成的名称/密码步骤。
+3. **密码找回与修改**：「忘记密码」与登录态「修改密码」均向已验证邮箱发送一次性数字验证码，校验通过并更新密码后，立即以新密码建立正式会话并调用 `logout?scope=others` 撤销其他设备的续期令牌。其他设备在离线期内可继续访问本机已有 SQLite，联网重验后自动失效并要求重新登录。
+4. **单一账户名称**：桌面端与移动端统一展示并编辑 `account_name`（NFKC 规范化，`3–32` 位英文字母、数字、`_` 或 `-`，首字符为字母或数字，不区分大小写唯一，保留系统名及 `joucristian` 专属保护）。改名不改变 `cloud_user_id`、`local_user_id` 或同步快照归属；数据库保留 `display_name` 列并由触发器自动同步，避免旧版 PWA 缓存失效。
+5. **保护现有 `JouCristian` 与未迁移旧数据**：
+   - 已配对的 `JouCristian` 登录时，核对云端 `link_approvals` 与本机 `cloud-link-v1.json` 一致后，自动备份 `accounts.db` 至 `legacy-backups/`，直接打开原 `workspaces/<local_user_id>/` 并延续原有 `cloud-sync-v1.json` 同步版本号，保留原 `password_hash`、恢复码记录与 `avatar.png`。
+   - 严禁按邮箱字符串或账户名称猜测旧工作空间归属。若检测到根目录存在未迁移的 v0.1 `workbench.db`、同名的未配对旧本地账户、或云端/本机映射不一致，客户端将停在明确提示页，不创建替代新库，完整保留旧版回退能力。
 
-1. 先确认项目引用、所属组织、是否承载个人网站，以及可用备份。优先使用独立项目。共用项目时，`auth.users` 及邮件、Site URL 和重定向设置是项目级资源，修改前需核对个人网站的流程。本迁移仅创建 Workbench 前缀的对象和私有 schema，不调整其他业务的表、策略或用户。
-2. 在经批准的目标上应用 [`20261201000000_workbench_accounts.sql`](../supabase/migrations/20261201000000_workbench_accounts.sql)。迁移包含事务，遇到同名对象会失败并回滚。共用项目时只执行该文件，避免将未知迁移一起推入项目。
-3. 受控上线阶段关闭公开注册和匿名登录，启用邮箱登录和邮箱确认，密码最短设为 10。生产 Site URL 为 `https://workbench.zoujunyispace.cn`，允许同源的 `/auth/callback?mode=invite`、`/auth/callback?mode=signup`、`/auth/callback?mode=recovery` 三条回调。开发回调只在独立开发项目添加。共用项目保留现有 Site URL 和既有回调，除非另行评估和获批。
-4. Supabase 免费项目的默认邮件服务只向组织成员发送邮件，项目限额为每小时两封。它使用标准验证链接，并要求管理员从「Authentication → Users → Add user → Send invitation」邀请测试者。PWA 接受 Supabase 验证邮件后的重定向，清除地址栏里的登录材料，向 Auth 校验身份，并让用户输入收信邮箱核对账户后才保存会话。邀请与重置可在 Safari 完成，设置密码后也可以在独立 PWA 或桌面端登录。启用自有 SMTP 后可使用下列自定义模板，令牌放在 URL fragment，页面会在用户点击「继续」后才消费一次性令牌。 [Supabase 邮件服务](https://supabase.com/docs/guides/auth/auth-smtp) · [邮件模板](https://supabase.com/docs/guides/auth/auth-email-templates)
+---
 
-   ```html
-   <!-- Invite -->
-   <a href="{{ .SiteURL }}/auth/callback?mode=invite#token_hash={{ .TokenHash }}">接受邀请</a>
-   <!-- Confirm signup -->
-   <a href="{{ .SiteURL }}/auth/callback?mode=signup#token_hash={{ .TokenHash }}">验证邮箱</a>
-   <!-- Reset password -->
-   <a href="{{ .SiteURL }}/auth/callback?mode=recovery#token_hash={{ .TokenHash }}">重置密码</a>
-   ```
+## 自定义 SMTP 与 Supabase Auth 邮件配置（公开注册前置条件）
 
-   共用项目先验证网站的邮件模板兼容性。若模板有分支能力，限定 Workbench 流程使用上面的链接，并保留网站原有内容。回调支持 Supabase 的 PKCE `code`，但 PKCE 需要发起请求时浏览器中的验证码，不能作为跨浏览器或独立 PWA 邮件交接的唯一方案。关停回调页上的第三方分析收集，检查邮件跟踪没有重写或记录一次性片段。
+Supabase 默认发信仅支持项目团队成员且每小时限额极低，开放普通用户邮箱注册与收码改密前，需在目标项目配置自定义 SMTP 与验证码邮件模板：
 
-5. 将移动端 `.env.example` 复制成 `mobile/.env.local` 并填写公开项目 URL 和 `sb_publishable_…`。桌面端从进程环境读取根目录 `.env.example` 中列出的两个值，在 Tauri 编译时注入。两个客户端使用同一个项目。应用拒绝 `sb_secret_…`、旧式 JWT 和非 Supabase HTTPS 主机。数据库管理密码和管理员密钥仅留在受控部署环境。
-6. PWA 会话由 Supabase SDK 按项目在浏览器存储。它续签访问令牌并在退出时清理本机副本，认证请求不走 Service Worker 缓存。已运行的同源脚本拥有浏览器存储权限。保留 HTTPS，审查同源脚本和新增依赖。移动端头像仅展示该 Supabase 项目公开 Storage 中的 HTTPS 图片，头像为空时显示默认图标。桌面端关联只在确认过程保留短期访问令牌，后续本地使用无需云端会话。
+### 1. 自定义 SMTP 服务配置
 
-## 首次关联现有账户
+在 **Supabase Dashboard → Project Settings → Authentication → SMTP Settings** 启用 **Enable Custom SMTP**：
 
-1. 管理员邀请要关联的真实邮箱。用户打开邮件完成验证，设置登录密码后选择一个临时账户名称。`JouCristian` 为旧账户保留，管理员批准后才分配给已核对的云端身份。完成以上操作后，从移动端「我的 → 个人资料」取得云端 UID。
-2. 在 Windows 正常登录原账户，从「个人资料」复制原本地 UID。用「关联云端账户」验证本地密码和已确认的邮箱，核对双方身份。当前无批准时预览会要求管理员确认。
-3. 管理员须通过受控渠道核对这两个 UID 和已验证邮箱。获得用户批准后，在明确目标项目上用事务写入配对，再将同一个云端资料的 `account_name` 更名为 `JouCristian`。以下命令是人工审批模板。在执行前将三个占位符替换为经核验的值。重复运行匹配的配对无副作用，冲突会回滚。
+- **推荐服务商**：Resend、阿里云邮件推送（DirectMail）、腾讯云 SES 或 Postmark（发往中国大陆邮箱建议核对国内投递率并完成独立发信子域备案/验证，如 `notify.zoujunyispace.cn`）。
+- **DNS 解析要求**：按邮件服务商指引为发信域名完整配置 **SPF**、**DKIM** 与 **DMARC** 记录，等待验证状态全部通过后再开启发信，避免验证码邮件进入垃圾箱。
+- **SMTP 参数**：
+  - `Sender email`：`no-reply@<已验证发信域名>`
+  - `Sender name`：`Local Workbench`
+  - `Host` / `Port`：服务商提供的 TLS/STARTTLS 端口（通常为 `465` 或 `587`）
+  - `Username` / `Password`：SMTP 专用 API Key 或发信凭据（仅在 Supabase 控制台安全录入，切勿写入前端或代码仓库）
+  - `Minimum interval per user`：`60` 秒（与客户端 60 秒重发冷却一致）
 
-   ```sql
-   BEGIN;
-   DO $workbench$
-   DECLARE
-     cloud_id uuid := '<核对过的云端 UID>';
-     local_id uuid := '<核对过的 Windows 本地 UID>';
-     verified_email text := '<核对过的云端邮箱>';
-   BEGIN
-     IF NOT EXISTS (
-       SELECT 1 FROM auth.users u WHERE u.id = cloud_id
-       AND u.email = verified_email AND u.email_confirmed_at IS NOT NULL
-     ) THEN RAISE EXCEPTION 'Cloud identity was not verified'; END IF;
+### 2. Authentication 基础设置
 
-     INSERT INTO workbench_private.link_approvals(cloud_user_id, local_user_id, reserved_account_name)
-       VALUES (cloud_id, local_id, 'joucristian') ON CONFLICT (cloud_user_id) DO NOTHING;
-     IF NOT EXISTS (
-       SELECT 1 FROM workbench_private.link_approvals a
-       WHERE a.cloud_user_id = cloud_id AND a.local_user_id = local_id
-       AND a.reserved_account_name = 'joucristian'
-     ) THEN RAISE EXCEPTION 'Link approval conflicts'; END IF;
+在 **Authentication → Providers → Email** 与 **Auth Settings** 核对：
 
-     UPDATE public.workbench_profiles p SET account_name = 'JouCristian' WHERE p.id = cloud_id;
-     IF NOT FOUND THEN RAISE EXCEPTION 'Complete cloud profile registration first'; END IF;
-   END;
-   $workbench$;
-   COMMIT;
-   ```
+- **Enable Email provider**：开启
+- **Confirm email**：**必须开启**（禁止未验证邮箱直接建立正式会话）
+- **Minimum password length**：`10`
+- **Email OTP Length**：`6` 位数字（客户端兼容 `6–8` 位数字验证码），**Email OTP Expiration** 建议 `600`–`900` 秒
+- **Enable Sign Ups**：在小范围发信测试及数据库迁移验证通过后开启
 
-4. 返回桌面端重新验证，核对「本地 UID」「云端 UID」「云端邮箱」和显示名称，再点击「确认关联」。客户端在提交时重新读取批准。若账户或批准变化，重新检查预览。PWA 重新登录或刷新资料后可见当前 Windows 显示名称。任务、日程和项目持续显示演示数据。
+### 3. 邮件模板（包含 `{{ .Token }}` 数字验证码）
 
-## 验收与发布顺序
+在 **Authentication → Email Templates** 中，确保 **Confirm signup** 与 **Reset password** 模板正文显式展示 `{{ .Token }}`（若共用项目仍需兼顾网页链接回调，可同时保留附加链接，客户端优先引导输入 6 位验证码）：
 
-工作台同步使用单独的迁移 `20261202000000_workbench_sync.sql`，应在账户迁移之后部署。Windows 从「设置 → 数据与备份 → 云端同步」授权后，以只读 SQLite 事务读取项目、阶段、任务（含截止时间）、日程和特殊日期。授权令牌由 Windows 凭据管理器保管，按平台项目与两端账户隔离。
+```html
+<!-- Confirm signup（注册邮箱验证码） -->
+<h2>验证你的 Local Workbench 邮箱</h2>
+<p>你的邮箱注册验证码为：</p>
+<p style="font-size: 24px; font-weight: 700; letter-spacing: 4px;">{{ .Token }}</p>
+<p>请在桌面端或移动端注册界面输入该验证码以继续设置账户名称与密码。若非本人操作，请忽略此邮件。</p>
+```
 
-已关联工作区的同步开关默认开启，首次授权后随本地更改上传，联网后重试。每个云端账户只读自己的快照。Windows 使用版本条件更新，遇到其他版本暂停上传。关闭同步清除这台设备的同步授权，已上传的数据保留在云端。单份快照上限为 8 MB。
+```html
+<!-- Reset password（找回与修改密码验证码） -->
+<h2>Local Workbench 密码安全验证码</h2>
+<p>你正在重设或修改登录密码，本次验证码为：</p>
+<p style="font-size: 24px; font-weight: 700; letter-spacing: 4px;">{{ .Token }}</p>
+<p>验证通过并保存新密码后，其他已登录设备的续期会话将被撤销。若非本人操作，请忽略此邮件。</p>
+```
 
-手机在切换页面与回到前台时刷新快照。本轮仅支持从 Windows 上传以及移动端查看，首次上传前显示等待状态。账号密码、头像、聊天、附件、API 密钥和设备偏好不进入同步快照。
+---
+
+## 环境变量与本地构建
+
+1. 移动端：将 `mobile/.env.example` 复制为 `mobile/.env.local`，填写 `VITE_SUPABASE_URL` 与 `VITE_SUPABASE_PUBLISHABLE_KEY`（`sb_publishable_...`）。
+2. Windows 桌面端：编译前在当前终端进程设置 `WORKBENCH_SUPABASE_URL` 与 `WORKBENCH_SUPABASE_PUBLISHABLE_KEY`（与移动端指向同一 Supabase 项目）。客户端拒绝 `sb_secret_...` 和非受信任主机。
 
 ```powershell
-npm test
 npm run test:cloud-rls
-npm run tauri build -- --debug --no-bundle
+npm test
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+npm run build
+cargo build --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
 npm run test:accounts
 npm --prefix mobile run build
 npm --prefix mobile test
@@ -90,10 +92,22 @@ npm --prefix mobile run test:cloud-auth
 npm --prefix mobile run test:cloud-auth -- --webkit
 ```
 
-本地 SQL 测试在临时 PostgreSQL 中执行同一份迁移，使用 Supabase 等价的匿名和登录角色验证两账户隔离、未经验证的用户、保留名称、不可变 UID 及管理员批准。获得批准并在隔离 Supabase 项目完成迁移后，再用两组已验证的测试账户运行 `npm --prefix mobile run test:cloud-rls-live`。向该进程传入 `VITE_SUPABASE_URL`、`VITE_SUPABASE_PUBLISHABLE_KEY`、`WORKBENCH_RLS_A_EMAIL`、`WORKBENCH_RLS_A_PASSWORD`、`WORKBENCH_RLS_B_EMAIL`、`WORKBENCH_RLS_B_PASSWORD`。该测试只使用两组测试账户与公开密钥。
+---
 
-预发布需核对实际收信、无效和重复链接、会话续期和退出，再用 iPhone Safari 与主屏幕独立 PWA 检查登录及冷启动。通过中国大陆网络在实际设备上访问 Supabase Auth，检查登录和令牌续期。记录延迟和错误类别，避免采集请求载荷和身份凭据。若直连存在问题先评估代理的令牌处理、缓存与源站约束。通过这一步并获用户确认后，再用 Cloudflare Pages 的现有项目发布生产构建。
+## 生产发布顺序与安全回滚
 
-## 回滚
+### 发布顺序
 
-切回上一个已验证的 Cloudflare Pages 部署，并保留 Auth 与 Workbench 表供后续恢复。桌面端可回退到原版本，本地登录和业务库仍可使用。若需停止首次认领，优先撤销新关联审批和应用入口，保留既有账号及用户数据。需要回滚已完成的个别关联时，由管理员先核对两端 UUID，备份该用户的关联文件和对应云端记录，再按批准的范围处理。保留个人网站的 Auth 配置和数据表。
+1. **数据库备份与核验**：确认生产项目 `lctptnppavcyuobfgkkt` 最新备份可用，核对 `workbench_private.link_approvals` 中 `JouCristian` 的既有配对记录完好。
+2. **执行增量迁移**：按顺序确认历史迁移 `20261201000000_workbench_accounts.sql`、`20261202000000_workbench_sync.sql` 已就绪后，单独执行新增迁移 [`20261203000000_workbench_unified_email_accounts.sql`](../supabase/migrations/20261203000000_workbench_unified_email_accounts.sql)（包含完整事务，异常自动回滚，保留 `display_name` 兼容旧版缓存）。
+3. **配置 SMTP 与邮件模板**：配置自定义 SMTP 及上述包含 `{{ .Token }}` 的两份邮件模板，先用测试邮箱实测收码延迟、错误验证码拦截与重发限频。
+4. **开启注册并双端灰度验证**：先在本地新编译的 Windows 客户端验证 `JouCristian` 登录、原有工作空间无损打开与修订号递增同步，再用真实新邮箱跑通注册与双端登录。
+5. **部署移动端 PWA**：确认实机验收无误后，将 `mobile/dist` 部署至 Cloudflare Pages（`https://workbench.zoujunyispace.cn`）。
+
+### 回滚顺序
+
+1. **停止新注册（如需）**：在 Supabase Auth 暂时关闭 `Enable Sign Ups`，已注册及既有账户不受影响。
+2. **前端与客户端回滚**：
+   - 移动端切回 Cloudflare Pages 上一个已验证部署（`workbench_profiles.display_name` 与原有快照表结构均保留兼容）。
+   - Windows 桌面端切回上一版可执行文件：`accounts.db` 保留原 6 列 `accounts` 表、原本地密码哈希与恢复码，`legacy-backups/accounts-before-unified-<local_uid>.db` 留有迁移前快照，`workspaces/<local_uid>/workbench.db`、`cloud-link-v1.json` 与 `cloud-sync-v1.json` 均可直接被旧版读取。
+3. **数据库策略回滚（仅在确有必要时）**：在事务中恢复 `workbench_profiles` 与 `workbench_publish_workspace` 的 v1/v2 策略定义，切勿删除 `workbench_profiles`、`link_approvals` 或 `workbench_workspace_snapshots` 表数据。

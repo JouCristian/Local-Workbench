@@ -1,69 +1,51 @@
-use crate::accounts::{self, Result, Session};
+use crate::accounts::Result;
 use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::json;
-use std::{
-    io::Write,
-    path::Path,
-    time::{Duration, Instant},
-};
-use tauri::Manager;
-use tokio::sync::Mutex;
+use serde_json::{json, Value};
+use std::{io::Write, path::Path, time::Duration};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-const LINK_NAME: &str = "cloud-link-v1.json";
-const PROOF_TTL: Duration = Duration::from_secs(180);
+pub(crate) const LINK_NAME: &str = "cloud-link-v1.json";
 
-#[derive(Clone, Deserialize, Serialize)]
+const RESERVED_NAMES: &[&str] = &[
+    "admin",
+    "administrator",
+    "root",
+    "support",
+    "system",
+    "workbench",
+    "localworkbench",
+];
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct CloudLink {
     pub(crate) local_user_id: String,
     pub(crate) cloud_user_id: String,
-    account_name: String,
-    linked_at: String,
+    pub(crate) account_name: String,
+    pub(crate) linked_at: String,
 }
 
-#[derive(Serialize)]
-pub struct CloudStatus {
-    configured: bool,
-    link: Option<CloudLink>,
-}
-
-#[derive(Serialize)]
-pub struct LinkPreview {
-    cloud_user_id: String,
-    account_name: String,
-    email: String,
-    local_display_name: String,
-    confirmation: Option<String>,
-}
-
-#[derive(Default)]
-pub struct PendingLink(Mutex<Option<Proof>>);
-
-struct Proof {
-    key: String,
-    local_uid: String,
-    session_digest: String,
-    cloud_uid: String,
-    cloud_email: String,
-    cloud_account_name: String,
-    display_name: String,
-    expires: Instant,
-    token: Zeroizing<String>,
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct WorkspaceIdentity {
+    pub(crate) cloud_user_id: String,
+    pub(crate) local_user_id: String,
+    pub(crate) account_name: String,
+    pub(crate) legacy_approved: bool,
 }
 
 pub(crate) struct Cloud {
     url: Url,
-    key: &'static str,
+    key: String,
     client: Client,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub(crate) struct CloudUser {
     pub(crate) id: String,
-    email: Option<String>,
-    email_confirmed_at: Option<String>,
+    pub(crate) email: Option<String>,
+    pub(crate) email_confirmed_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -73,7 +55,12 @@ pub(crate) struct CloudSession {
     #[serde(deserialize_with = "secret_string")]
     pub(crate) refresh_token: Zeroizing<String>,
     pub(crate) expires_in: u64,
-    user: CloudUser,
+    pub(crate) user: CloudUser,
+}
+
+pub(crate) enum RefreshOutcome {
+    Valid(CloudSession),
+    Revoked,
 }
 
 impl CloudSession {
@@ -100,15 +87,97 @@ struct Approval {
     cloud_user_id: String,
 }
 
-pub(crate) fn config() -> Option<(Url, &'static str)> {
+#[derive(Deserialize)]
+struct SignupResponse {
+    identities: Option<Vec<Value>>,
+    session: Option<Value>,
+}
+
+pub(crate) fn normalize_email(input: &str) -> Result<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 254
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("请输入有效的邮箱地址".into());
+    }
+    let Some((local, domain)) = trimmed.split_once('@') else {
+        return Err("请输入有效的邮箱地址".into());
+    };
+    if local.is_empty()
+        || domain.len() < 3
+        || domain.contains('@')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || !domain.contains('.')
+    {
+        return Err("请输入有效的邮箱地址".into());
+    }
+    Ok(trimmed.to_ascii_lowercase())
+}
+
+pub(crate) fn validate_otp(code: &str) -> Result<String> {
+    let trimmed = code.trim();
+    if !(6..=8).contains(&trimmed.len()) || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("请输入收到的数字验证码".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(crate) fn normalize_account_name(
+    input: &str,
+    allow_joucristian: bool,
+) -> Result<(String, String)> {
+    let name: String = input.trim().nfkc().collect();
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return Err(
+            "账户名称需为 3–32 位英文字母、数字、连字符或下划线，并以字母或数字开头".into(),
+        );
+    };
+    let len = name.chars().count();
+    if !(3..=32).contains(&len)
+        || !first.is_ascii_alphanumeric()
+        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(
+            "账户名称需为 3–32 位英文字母、数字、连字符或下划线，并以字母或数字开头".into(),
+        );
+    }
+    let key = name.to_ascii_lowercase();
+    if RESERVED_NAMES.contains(&key.as_str()) || (!allow_joucristian && key == "joucristian") {
+        return Err("此账户名称已保留，请更换".into());
+    }
+    Ok((name, key))
+}
+
+pub(crate) fn config() -> Option<(Url, String)> {
+    #[cfg(debug_assertions)]
+    if std::env::var_os("WORKBENCH_TEST_DATA_DIR").is_some() {
+        if let (Ok(origin), Ok(key)) = (
+            std::env::var("WORKBENCH_TEST_SUPABASE_URL"),
+            std::env::var("WORKBENCH_TEST_SUPABASE_PUBLISHABLE_KEY"),
+        ) {
+            return checked_test_config(&origin, &key);
+        }
+    }
     checked_config(
         option_env!("WORKBENCH_SUPABASE_URL")?,
         option_env!("WORKBENCH_SUPABASE_PUBLISHABLE_KEY")?,
     )
 }
 
-fn checked_config(origin: &str, key: &'static str) -> Option<(Url, &'static str)> {
-    let url = Url::parse(origin).ok()?;
+fn valid_publishable_key(key: &str) -> bool {
+    key.strip_prefix("sb_publishable_").is_some_and(|value| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || v == b'_' || v == b'-')
+    })
+}
+
+fn checked_config(origin: &str, key: &str) -> Option<(Url, String)> {
+    let url = Url::parse(origin.trim()).ok()?;
     let project = url.host_str()?.strip_suffix(".supabase.co")?;
     if url.scheme() != "https"
         || url.port().is_some()
@@ -121,16 +190,30 @@ fn checked_config(origin: &str, key: &'static str) -> Option<(Url, &'static str)
         || !project
             .bytes()
             .all(|v| v.is_ascii_lowercase() || v.is_ascii_digit() || v == b'-')
-        || !key.strip_prefix("sb_publishable_").is_some_and(|value| {
-            !value.is_empty()
-                && value
-                    .bytes()
-                    .all(|v| v.is_ascii_alphanumeric() || v == b'_' || v == b'-')
-        })
+        || !valid_publishable_key(key.trim())
     {
         return None;
     }
-    Some((url, key))
+    Some((url, key.trim().to_owned()))
+}
+
+#[cfg(debug_assertions)]
+fn checked_test_config(origin: &str, key: &str) -> Option<(Url, String)> {
+    let url = Url::parse(origin.trim()).ok()?;
+    let host = url.host_str()?;
+    if url.scheme() != "http"
+        || !matches!(host, "127.0.0.1" | "localhost")
+        || url.port().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !valid_publishable_key(key.trim())
+    {
+        return None;
+    }
+    Some((url, key.trim().to_owned()))
 }
 
 impl Cloud {
@@ -144,6 +227,10 @@ impl Cloud {
         Ok(Self { url, key, client })
     }
 
+    pub(crate) fn origin(&self) -> &Url {
+        &self.url
+    }
+
     pub(crate) fn request(
         &self,
         method: reqwest::Method,
@@ -153,15 +240,179 @@ impl Cloud {
         let mut request = self
             .client
             .request(method, self.url.join(path).expect("static Supabase path"))
-            .header("apikey", self.key);
+            .header("apikey", &self.key);
         if let Some(token) = token {
             request = request.bearer_auth(token);
         }
         request
     }
 
-    async fn login(&self, email: String, password: Zeroizing<String>) -> Result<Zeroizing<String>> {
-        Ok(self.login_session(email, password).await?.access_token)
+    pub(crate) async fn signup_start(&self, raw_email: &str) -> Result<String> {
+        let email = normalize_email(raw_email)?;
+        let bootstrap_secret = Zeroizing::new(format!(
+            "Wb!{}{}",
+            Uuid::new_v4().simple(),
+            Uuid::new_v4().simple()
+        ));
+        let response = send(
+            self.request(reqwest::Method::POST, "/auth/v1/signup", None)
+                .json(&json!({
+                    "email": email,
+                    "password": bootstrap_secret.as_str(),
+                })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(auth_error_message(status, &error, AuthContext::Signup));
+        }
+        let body: SignupResponse = response
+            .json()
+            .await
+            .map_err(|_| "无法读取云端注册响应".to_owned())?;
+        if body
+            .identities
+            .as_ref()
+            .is_some_and(|identities| identities.is_empty())
+        {
+            return Err("该邮箱已注册账户，请直接登录或使用忘记密码".into());
+        }
+        if body.session.is_some() {
+            return Err("云端未启用邮箱验证码确认，请检查认证配置".into());
+        }
+        Ok(email)
+    }
+
+    pub(crate) async fn signup_resend(&self, raw_email: &str) -> Result<()> {
+        let email = normalize_email(raw_email)?;
+        let response = send(
+            self.request(reqwest::Method::POST, "/auth/v1/resend", None)
+                .json(&json!({
+                    "type": "signup",
+                    "email": email,
+                })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(auth_error_message(status, &error, AuthContext::OtpSend));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn recover_start(&self, raw_email: &str) -> Result<String> {
+        let email = normalize_email(raw_email)?;
+        let response = send(
+            self.request(reqwest::Method::POST, "/auth/v1/recover", None)
+                .json(&json!({ "email": email })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(auth_error_message(status, &error, AuthContext::OtpSend));
+        }
+        Ok(email)
+    }
+
+    pub(crate) async fn verify_otp(
+        &self,
+        raw_email: &str,
+        raw_code: &str,
+        kind: &str,
+    ) -> Result<CloudSession> {
+        let email = normalize_email(raw_email)?;
+        let code = validate_otp(raw_code)?;
+        let response = send(
+            self.request(reqwest::Method::POST, "/auth/v1/verify", None)
+                .json(&json!({
+                    "type": kind,
+                    "email": email,
+                    "token": code,
+                })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(auth_error_message(status, &error, AuthContext::OtpVerify));
+        }
+        let session: CloudSession = response
+            .json()
+            .await
+            .map_err(|_| "无法读取邮箱验证响应".to_owned())?;
+        if Uuid::parse_str(&session.user.id).is_err()
+            || session.user.email.is_none()
+            || session.user.email_confirmed_at.is_none()
+        {
+            return Err("邮箱尚未完成验证，请重试".into());
+        }
+        Ok(session)
+    }
+
+    pub(crate) async fn check_account_name(&self, token: &str, candidate: &str) -> Result<String> {
+        let (normalized, _) = normalize_account_name(candidate, false)?;
+        let response = send(
+            self.request(
+                reqwest::Method::POST,
+                "/rest/v1/rpc/workbench_check_account_name",
+                Some(token),
+            )
+            .json(&json!({ "candidate": normalized })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(profile_error_message(status, &error));
+        }
+        response
+            .json::<String>()
+            .await
+            .map_err(|_| "无法读取账户名称校验结果".into())
+    }
+
+    pub(crate) async fn update_user_password(
+        &self,
+        token: &str,
+        password: &str,
+        allow_same: bool,
+    ) -> Result<()> {
+        let response = send(
+            self.request(reqwest::Method::PUT, "/auth/v1/user", Some(token))
+                .json(&json!({ "password": password })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            if allow_same
+                && error.get("error_code").and_then(|v| v.as_str()) == Some("same_password")
+            {
+                return Ok(());
+            }
+            return Err(auth_error_message(
+                status,
+                &error,
+                AuthContext::PasswordUpdate,
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn logout_others(&self, token: &str) -> Result<()> {
+        let response = send(self.request(
+            reqwest::Method::POST,
+            "/auth/v1/logout?scope=others",
+            Some(token),
+        ))
+        .await?;
+        if !response.status().is_success() {
+            return Err("密码已更新，但未能撤销其他设备的登录状态，请重试".into());
+        }
+        Ok(())
     }
 
     pub(crate) async fn login_session(
@@ -169,8 +420,9 @@ impl Cloud {
         email: String,
         password: Zeroizing<String>,
     ) -> Result<CloudSession> {
-        if email.len() > 320 || password.len() > 512 {
-            return Err("请核对邮箱或云端密码".into());
+        let email = normalize_email(&email)?;
+        if password.is_empty() || password.len() > 256 {
+            return Err("邮箱或密码不正确".into());
         }
         let response = send(
             self.request(
@@ -178,57 +430,53 @@ impl Cloud {
                 "/auth/v1/token?grant_type=password",
                 None,
             )
-            .json(&json!({"email": email.trim(), "password": password.as_str()})),
+            .json(&json!({ "email": email, "password": password.as_str() })),
         )
         .await?;
         if !response.status().is_success() {
             let status = response.status();
-            let error = response
-                .json::<serde_json::Value>()
-                .await
-                .unwrap_or_default();
-            return Err(if error.get("error_code").and_then(|code| code.as_str())
-                == Some("email_not_confirmed")
-            {
-                "请先在邮箱中确认云端身份"
-            } else if status == StatusCode::TOO_MANY_REQUESTS {
-                "请求过于频繁，请稍后重试"
-            } else if status.is_server_error() {
-                "云端认证服务暂不可用"
-            } else {
-                "云端邮箱或密码不正确"
-            }
-            .into());
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(auth_error_message(status, &error, AuthContext::Login));
         }
-        read(response).await
+        let session: CloudSession = read(response).await?;
+        if Uuid::parse_str(&session.user.id).is_err()
+            || session.user.email.is_none()
+            || session.user.email_confirmed_at.is_none()
+        {
+            return Err("请先验证邮箱后再登录".into());
+        }
+        Ok(session)
     }
 
-    pub(crate) async fn refresh_session(
-        &self,
-        refresh_token: &str,
-    ) -> Result<Option<CloudSession>> {
+    pub(crate) async fn refresh_session(&self, refresh_token: &str) -> Result<RefreshOutcome> {
         let response = send(
             self.request(
                 reqwest::Method::POST,
                 "/auth/v1/token?grant_type=refresh_token",
                 None,
             )
-            .json(&json!({"refresh_token": refresh_token})),
+            .json(&json!({ "refresh_token": refresh_token })),
         )
         .await?;
         if matches!(
             response.status(),
             StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
         ) {
-            return Ok(None);
+            return Ok(RefreshOutcome::Revoked);
         }
-        read(response).await.map(Some)
+        read(response).await.map(RefreshOutcome::Valid)
     }
 
     pub(crate) async fn user(&self, token: &str) -> Result<CloudUser> {
-        let user: CloudUser =
-            read(send(self.request(reqwest::Method::GET, "/auth/v1/user", Some(token))).await?)
-                .await?;
+        let response =
+            send(self.request(reqwest::Method::GET, "/auth/v1/user", Some(token))).await?;
+        if matches!(
+            response.status(),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+        ) {
+            return Err(crate::accounts::SESSION_EXPIRED.into());
+        }
+        let user: CloudUser = read(response).await?;
         if Uuid::parse_str(&user.id).is_err()
             || user.email_confirmed_at.is_none()
             || user.email.is_none()
@@ -238,7 +486,90 @@ impl Cloud {
         Ok(user)
     }
 
-    async fn profile(&self, token: &str, uid: &str) -> Result<CloudProfile> {
+    pub(crate) async fn workspace_identity(
+        &self,
+        token: &str,
+        uid: &str,
+    ) -> Result<Option<WorkspaceIdentity>> {
+        let response = send(
+            self.request(
+                reqwest::Method::POST,
+                "/rest/v1/rpc/workbench_workspace_identity",
+                Some(token),
+            )
+            .json(&json!({})),
+        )
+        .await?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return self.fallback_workspace_identity(token, uid).await;
+        }
+        if !response.status().is_success() {
+            let status = response.status();
+            let error = response.json::<Value>().await.unwrap_or_default();
+            if error.get("code").and_then(|v| v.as_str()) == Some("PGRST202") {
+                return self.fallback_workspace_identity(token, uid).await;
+            }
+            return Err(
+                if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                    "当前会话无权读取工作空间归属，请使用密码重新登录".into()
+                } else if error.get("message").and_then(|v| v.as_str())
+                    == Some("workbench_workspace_mapping_conflict")
+                {
+                    "云端工作空间归属与历史快照不一致，已暂停登录以保护数据".into()
+                } else {
+                    "云端服务未能读取账户配置，请稍后重试".into()
+                },
+            );
+        }
+        let rows: Vec<WorkspaceIdentity> = response
+            .json()
+            .await
+            .map_err(|_| "无法读取工作空间身份响应".to_owned())?;
+        match rows.as_slice() {
+            [] => Ok(None),
+            [item] if item.cloud_user_id == uid && Uuid::parse_str(&item.local_user_id).is_ok() => {
+                Ok(Some(item.clone()))
+            }
+            _ => Err("云端返回了不一致的工作空间身份，已暂停登录".into()),
+        }
+    }
+
+    async fn fallback_workspace_identity(
+        &self,
+        token: &str,
+        uid: &str,
+    ) -> Result<Option<WorkspaceIdentity>> {
+        let Some(profile) = self.find_profile(token, uid).await? else {
+            return Ok(None);
+        };
+        let approvals: Vec<Approval> = read(
+            send(
+                self.request(
+                    reqwest::Method::POST,
+                    "/rest/v1/rpc/workbench_link_approval",
+                    Some(token),
+                )
+                .json(&json!({})),
+            )
+            .await?,
+        )
+        .await?;
+        let (local_user_id, legacy_approved) = match approvals.as_slice() {
+            [] => (uid.to_owned(), false),
+            [pair] if pair.cloud_user_id == uid && Uuid::parse_str(&pair.local_user_id).is_ok() => {
+                (pair.local_user_id.clone(), true)
+            }
+            _ => return Err("云端身份批准记录存在冲突，请联系管理员".into()),
+        };
+        Ok(Some(WorkspaceIdentity {
+            cloud_user_id: uid.to_owned(),
+            local_user_id,
+            account_name: profile.account_name,
+            legacy_approved,
+        }))
+    }
+
+    async fn find_profile(&self, token: &str, uid: &str) -> Result<Option<CloudProfile>> {
         let filter = format!("eq.{uid}");
         let rows: Vec<CloudProfile> = read(
             send(
@@ -252,54 +583,160 @@ impl Cloud {
             .await?,
         )
         .await?;
-        rows.into_iter()
-            .find(|row| row.id == uid)
-            .ok_or_else(|| "请先在移动端完成云端资料登记".into())
+        Ok(rows.into_iter().find(|row| row.id == uid))
     }
 
-    pub(crate) async fn approval(
+    pub(crate) async fn create_or_get_profile(
         &self,
         token: &str,
-        local_uid: &str,
-        cloud_uid: &str,
-    ) -> Result<bool> {
-        let approvals: Vec<Approval> = read(
-            send(
-                self.request(
-                    reqwest::Method::POST,
-                    "/rest/v1/rpc/workbench_link_approval",
-                    Some(token),
-                )
-                .json(&json!({})),
+        uid: &str,
+        raw_name: &str,
+    ) -> Result<String> {
+        let (name, _) = normalize_account_name(raw_name, false)?;
+        let response = send(
+            self.request(
+                reqwest::Method::POST,
+                "/rest/v1/workbench_profiles",
+                Some(token),
             )
-            .await?,
+            .header("Prefer", "return=representation")
+            .query(&[("select", "id,account_name")])
+            .json(&json!({
+                "id": uid,
+                "account_name": name,
+                "display_name": name,
+            })),
         )
         .await?;
-        approved_pair(&approvals, local_uid, cloud_uid)
+        let status = response.status();
+        if status.is_success() {
+            let rows: Vec<CloudProfile> = response
+                .json()
+                .await
+                .map_err(|_| "无法读取云端资料响应".to_owned())?;
+            return rows
+                .into_iter()
+                .find(|row| row.id == uid)
+                .map(|row| row.account_name)
+                .ok_or_else(|| "云端未返回创建的资料记录".into());
+        }
+        let error = response.json::<Value>().await.unwrap_or_default();
+        if error.get("code").and_then(|v| v.as_str()) == Some("23505") {
+            if let Some(existing) = self.find_profile(token, uid).await? {
+                return Ok(existing.account_name);
+            }
+        }
+        Err(profile_error_message(status, &error))
     }
 
-    async fn confirm_profile(
+    pub(crate) async fn rename_profile(
         &self,
         token: &str,
-        local_uid: &str,
-        cloud_uid: &str,
-        account_name: &str,
-        display_name: &str,
-    ) -> Result<()> {
-        let rows: Vec<Approval> = read(send(self.request(reqwest::Method::POST, "/rest/v1/rpc/workbench_confirm_link", Some(token))
-            .json(&json!({"expected_local_id": local_uid, "expected_name": account_name, "new_display_name": display_name}))).await?).await?;
-        if !approved_pair(&rows, local_uid, cloud_uid)? {
-            return Err("云端批准已变化，请重新验证身份".into());
+        uid: &str,
+        raw_name: &str,
+        allow_joucristian: bool,
+    ) -> Result<String> {
+        let (name, _) = normalize_account_name(raw_name, allow_joucristian)?;
+        let filter = format!("eq.{uid}");
+        let response = send(
+            self.request(
+                reqwest::Method::PATCH,
+                "/rest/v1/workbench_profiles",
+                Some(token),
+            )
+            .header("Prefer", "return=representation")
+            .query(&[("id", filter.as_str()), ("select", "id,account_name")])
+            .json(&json!({
+                "account_name": name,
+                "display_name": name,
+            })),
+        )
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let error = response.json::<Value>().await.unwrap_or_default();
+            return Err(profile_error_message(status, &error));
         }
-        Ok(())
+        let rows: Vec<CloudProfile> = response
+            .json()
+            .await
+            .map_err(|_| "无法读取云端资料更新结果".to_owned())?;
+        rows.into_iter()
+            .find(|row| row.id == uid)
+            .map(|row| row.account_name)
+            .ok_or_else(|| "云端未能更新账户名称，请重新登录后重试".into())
     }
 }
 
-fn approved_pair(approvals: &[Approval], local_uid: &str, cloud_uid: &str) -> Result<bool> {
-    match approvals {
-        [] => Ok(false),
-        [pair] if pair.local_user_id == local_uid && pair.cloud_user_id == cloud_uid => Ok(true),
-        _ => Err("云端身份已批准给其他本地账户，请联系管理员".into()),
+#[derive(Copy, Clone)]
+enum AuthContext {
+    Login,
+    Signup,
+    OtpSend,
+    OtpVerify,
+    PasswordUpdate,
+}
+
+fn auth_error_message(status: StatusCode, error: &Value, context: AuthContext) -> String {
+    let code = error
+        .get("error_code")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let msg = error
+        .get("msg")
+        .or_else(|| error.get("message"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if status == StatusCode::TOO_MANY_REQUESTS || code == "over_email_send_rate_limit" {
+        return match context {
+            AuthContext::OtpSend | AuthContext::Signup => "验证码发送过于频繁，请稍后再试",
+            AuthContext::OtpVerify => "验证尝试过于频繁，请稍后重试",
+            _ => "请求过于频繁，请稍后重试",
+        }
+        .into();
+    }
+    if status.is_server_error() {
+        return "云端认证服务暂不可用，请稍后重试".into();
+    }
+    match code {
+        "email_not_confirmed" => "请先通过邮箱验证码完成验证，再登录".into(),
+        "user_already_exists" | "email_exists" => {
+            "该邮箱已注册账户，请直接登录或使用忘记密码".into()
+        }
+        "otp_expired" | "otp_disabled" | "flow_state_expired" => {
+            "验证码错误或已过期，请核对后重试或重新发送".into()
+        }
+        "same_password" => "请输入与当前密码不同的新密码".into(),
+        "weak_password" => "密码不符合安全要求，请使用至少 10 位更复杂的密码".into(),
+        _ if msg.to_ascii_lowercase().contains("already registered") => {
+            "该邮箱已注册账户，请直接登录或使用忘记密码".into()
+        }
+        _ => match context {
+            AuthContext::Login => "邮箱或密码不正确".into(),
+            AuthContext::Signup => "无法发起邮箱注册，请检查邮箱地址后重试".into(),
+            AuthContext::OtpSend => "无法发送邮箱验证码，请稍后重试".into(),
+            AuthContext::OtpVerify => "验证码错误或已过期，请核对后重试或重新发送".into(),
+            AuthContext::PasswordUpdate => {
+                if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                    "邮箱验证已过期，请重新获取验证码".into()
+                } else {
+                    "无法更新密码，请检查密码格式后重试".into()
+                }
+            }
+        },
+    }
+}
+
+fn profile_error_message(status: StatusCode, error: &Value) -> String {
+    match error.get("code").and_then(|v| v.as_str()) {
+        Some("23505") => "该账户名称已被使用，请更换".into(),
+        Some("23514") => "此账户名称不可用或已保留，请更换".into(),
+        Some("42501") => "验证状态已过期或无权执行此操作，请重新验证".into(),
+        _ if status == StatusCode::TOO_MANY_REQUESTS => "请求过于频繁，请稍后重试".into(),
+        _ if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
+            "验证状态已过期，请重新登录或重新验证邮箱".into()
+        }
+        _ => "云端资料操作未完成，请稍后重试".into(),
     }
 }
 
@@ -315,7 +752,7 @@ pub(crate) async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
         .error_for_status()
         .map_err(|error| match error.status() {
             Some(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
-                "云端验证已过期或无权关联，请重新验证"
+                "云端验证已过期或无权访问，请重新登录"
             }
             _ => "云端服务未能完成操作，请核对部署配置或稍后重试",
         })?;
@@ -325,190 +762,81 @@ pub(crate) async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
         .map_err(|_| "无法读取云端账户响应".into())
 }
 
-pub(crate) fn read_link(dir: &Path, local_uid: &str) -> Result<Option<CloudLink>> {
-    let bytes = match std::fs::read(dir.join(LINK_NAME)) {
+pub(crate) fn read_any_link(file: &Path) -> Result<Option<CloudLink>> {
+    let bytes = match std::fs::read(file) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("无法读取本地云端关联".into()),
     };
     let link: CloudLink = serde_json::from_slice(&bytes).map_err(|_| "本地云端关联记录无法读取")?;
-    if link.local_user_id != local_uid || Uuid::parse_str(&link.cloud_user_id).is_err() {
-        return Err("本地云端关联记录与账户不符，已暂停关联".into());
+    if Uuid::parse_str(&link.local_user_id).is_err()
+        || Uuid::parse_str(&link.cloud_user_id).is_err()
+    {
+        return Err("本地云端关联记录格式无效，已暂停打开以保护数据".into());
     }
     Ok(Some(link))
 }
 
-fn matching_link(dir: &Path, local_uid: &str, cloud_uid: &str) -> Result<Option<CloudLink>> {
-    let existing = read_link(dir, local_uid)?;
-    if existing
-        .as_ref()
-        .is_some_and(|v| v.cloud_user_id != cloud_uid)
-    {
-        return Err("本地账户已关联其他云端身份".into());
+pub(crate) fn read_link(dir: &Path, local_uid: &str) -> Result<Option<CloudLink>> {
+    let Some(link) = read_any_link(&dir.join(LINK_NAME))? else {
+        return Ok(None);
+    };
+    if link.local_user_id != local_uid {
+        return Err("本地云端关联记录与账户目录不符，已暂停打开以保护数据".into());
     }
-    Ok(existing)
+    Ok(Some(link))
 }
 
-fn write_link(dir: &Path, link: CloudLink) -> Result<CloudLink> {
-    if let Some(link) = matching_link(dir, &link.local_user_id, &link.cloud_user_id)? {
-        return Ok(link);
+pub(crate) fn write_or_update_link(dir: &Path, link: CloudLink) -> Result<CloudLink> {
+    if let Some(existing) = read_link(dir, &link.local_user_id)? {
+        if existing.cloud_user_id != link.cloud_user_id {
+            return Err("本地工作空间已关联其他云端身份，已暂停操作以保护数据".into());
+        }
+        if existing.account_name == link.account_name {
+            return Ok(existing);
+        }
+        let updated = CloudLink {
+            account_name: link.account_name,
+            linked_at: existing.linked_at,
+            ..existing
+        };
+        return persist_link_atomic(dir, updated, true);
     }
-    let message = "云端资料已确认，但无法保存本机关联。可检查本机存储后重试";
+    persist_link_atomic(dir, link, false)
+}
+
+fn persist_link_atomic(
+    dir: &Path,
+    link: CloudLink,
+    allow_replace_same_pair: bool,
+) -> Result<CloudLink> {
+    let message = "无法保存本机工作空间关联记录，请检查本机存储后重试";
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|_| message)?;
     serde_json::to_writer(&mut file, &link).map_err(|_| message)?;
     file.flush().map_err(|_| message)?;
     file.as_file().sync_all().map_err(|_| message)?;
-    match file.persist_noclobber(dir.join(LINK_NAME)) {
+    let target = dir.join(LINK_NAME);
+    if allow_replace_same_pair {
+        if let Some(existing) = read_link(dir, &link.local_user_id)? {
+            if existing.cloud_user_id != link.cloud_user_id {
+                return Err("本地工作空间已关联其他云端身份，已暂停操作以保护数据".into());
+            }
+        }
+        file.persist(target).map_err(|_| message)?;
+        return Ok(link);
+    }
+    match file.persist_noclobber(&target) {
         Ok(_) => Ok(link),
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            matching_link(dir, &link.local_user_id, &link.cloud_user_id)?
-                .ok_or_else(|| message.into())
+            let existing =
+                read_link(dir, &link.local_user_id)?.ok_or_else(|| message.to_owned())?;
+            if existing.cloud_user_id != link.cloud_user_id {
+                return Err("本地工作空间已关联其他云端身份，已暂停操作以保护数据".into());
+            }
+            Ok(existing)
         }
         Err(_) => Err(message.into()),
     }
-}
-
-#[tauri::command]
-pub async fn cloud_link_status(app: tauri::AppHandle, session: String) -> Result<CloudStatus> {
-    let account = accounts::lease(&app, &session).await?;
-    Ok(CloudStatus {
-        configured: config().is_some(),
-        link: read_link(&account.dir, &account.uid)?,
-    })
-}
-
-#[tauri::command]
-pub async fn cloud_link_preview(
-    app: tauri::AppHandle,
-    session: String,
-    local_password: String,
-    email: String,
-    cloud_password: String,
-) -> Result<LinkPreview> {
-    let cloud_password = Zeroizing::new(cloud_password);
-    let cloud = Cloud::load()?;
-    let account = accounts::lease(&app, &session).await?;
-    let pending = app.state::<PendingLink>();
-    let mut slot = pending.0.lock().await;
-    *slot = None;
-    accounts::verify_for_cloud_link(&app, &account, local_password).await?;
-    let token = cloud.login(email, cloud_password).await?;
-    let user = cloud.user(&token).await?;
-    matching_link(&account.dir, &account.uid, &user.id)?;
-    let profile = cloud.profile(&token, &user.id).await?;
-    let approved = cloud.approval(&token, &account.uid, &user.id).await?;
-    let display_name = accounts::cloud_link_display_name(&app, &account).await?;
-    let email = user.email.unwrap_or_default();
-    let confirmation = if approved {
-        let key = Uuid::new_v4().to_string();
-        *slot = Some(Proof {
-            key: key.clone(),
-            local_uid: account.uid.clone(),
-            session_digest: accounts::digest(&session),
-            cloud_uid: user.id.clone(),
-            cloud_email: email.clone(),
-            cloud_account_name: profile.account_name.clone(),
-            display_name: display_name.clone(),
-            expires: Instant::now() + PROOF_TTL,
-            token,
-        });
-        let cleanup = app.clone();
-        let expires_key = key.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(PROOF_TTL).await;
-            let pending = cleanup.state::<PendingLink>();
-            let mut slot = pending.0.lock().await;
-            if slot.as_ref().is_some_and(|proof| proof.key == expires_key) {
-                *slot = None;
-            }
-        });
-        Some(key)
-    } else {
-        None
-    };
-    Ok(LinkPreview {
-        cloud_user_id: user.id,
-        account_name: profile.account_name,
-        email,
-        local_display_name: display_name,
-        confirmation,
-    })
-}
-
-fn belongs(proof: &Proof, account: &Session, session: &str) -> bool {
-    proof.local_uid == account.uid && proof.session_digest == accounts::digest(session)
-}
-
-#[tauri::command]
-pub async fn cloud_link_cancel(app: tauri::AppHandle, session: String) -> Result<()> {
-    let account = accounts::lease(&app, &session).await?;
-    let pending = app.state::<PendingLink>();
-    let mut slot = pending.0.lock().await;
-    if slot
-        .as_ref()
-        .is_some_and(|proof| belongs(proof, &account, &session))
-    {
-        *slot = None;
-    }
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn cloud_link_confirm(
-    app: tauri::AppHandle,
-    session: String,
-    confirmation: String,
-) -> Result<CloudLink> {
-    let account = accounts::lease(&app, &session).await?;
-    let pending = app.state::<PendingLink>();
-    let mut slot = pending.0.lock().await;
-    if !slot
-        .as_ref()
-        .is_some_and(|proof| proof.key == confirmation && belongs(proof, &account, &session))
-    {
-        return Err("关联确认已失效，请重新验证身份".into());
-    }
-    let proof = slot.take().expect("checked pending proof");
-    if proof.expires <= Instant::now() {
-        return Err("关联确认已过期，请重新验证身份".into());
-    }
-    let cloud = Cloud::load()?;
-    let user = cloud.user(&proof.token).await?;
-    if user.id != proof.cloud_uid
-        || user.email.as_deref() != Some(proof.cloud_email.as_str())
-        || !cloud.approval(&proof.token, &account.uid, &user.id).await?
-    {
-        return Err("云端关联批准已变化，请联系管理员".into());
-    }
-    let profile = cloud.profile(&proof.token, &user.id).await?;
-    if profile.account_name != proof.cloud_account_name {
-        return Err("云端账户名称已变化，请重新检查关联预览".into());
-    }
-    if let Some(link) = matching_link(&account.dir, &account.uid, &proof.cloud_uid)? {
-        return Ok(link);
-    }
-    let display_name = accounts::cloud_link_display_name(&app, &account).await?;
-    if display_name != proof.display_name {
-        return Err("本地显示名称已变化，请重新检查关联预览".into());
-    }
-    cloud
-        .confirm_profile(
-            &proof.token,
-            &account.uid,
-            &user.id,
-            &profile.account_name,
-            &display_name,
-        )
-        .await?;
-    write_link(
-        &account.dir,
-        CloudLink {
-            local_user_id: account.uid.clone(),
-            cloud_user_id: user.id,
-            account_name: profile.account_name,
-            linked_at: chrono::Utc::now().to_rfc3339(),
-        },
-    )
 }
 
 #[cfg(test)]
@@ -532,7 +860,24 @@ mod tests {
     }
 
     #[test]
-    fn sidecar_is_idempotent_and_never_overwrites_a_conflict() {
+    fn account_name_normalization_enforces_rules_and_reservations() {
+        assert_eq!(
+            normalize_account_name("  Ａlice_01  ", false).unwrap(),
+            ("Alice_01".into(), "alice_01".into())
+        );
+        assert!(normalize_account_name("Admin", false).is_err());
+        assert!(normalize_account_name("JouCristian", false).is_err());
+        assert_eq!(
+            normalize_account_name("JouCristian", true).unwrap().0,
+            "JouCristian"
+        );
+        assert!(normalize_account_name("_leading", false).is_err());
+        assert!(normalize_account_name("ab", false).is_err());
+        assert!(normalize_account_name("has.dot", false).is_err());
+    }
+
+    #[test]
+    fn sidecar_is_idempotent_updates_rename_safely_and_never_overwrites_a_conflict() {
         let dir = tempfile::tempdir().unwrap();
         let local_uid = Uuid::new_v4().to_string();
         let cloud_uid = Uuid::new_v4().to_string();
@@ -542,23 +887,34 @@ mod tests {
         let first = CloudLink {
             local_user_id: local_uid.clone(),
             cloud_user_id: cloud_uid.clone(),
-            account_name: "test-account".into(),
+            account_name: "TestAccount".into(),
             linked_at: "original".into(),
         };
-        write_link(dir.path(), first.clone()).unwrap();
+        write_or_update_link(dir.path(), first.clone()).unwrap();
         let second = CloudLink {
             linked_at: "retry".into(),
             ..first.clone()
         };
         assert_eq!(
-            write_link(dir.path(), second).unwrap().linked_at,
+            write_or_update_link(dir.path(), second).unwrap().linked_at,
             "original"
         );
+        let renamed = CloudLink {
+            account_name: "RenamedAccount".into(),
+            linked_at: "later".into(),
+            ..first.clone()
+        };
+        let after_rename = write_or_update_link(dir.path(), renamed).unwrap();
+        assert_eq!(after_rename.account_name, "RenamedAccount");
+        assert_eq!(after_rename.linked_at, "original");
+        assert_eq!(after_rename.local_user_id, local_uid);
+        assert_eq!(after_rename.cloud_user_id, cloud_uid);
+
         let conflict = CloudLink {
             cloud_user_id: Uuid::new_v4().to_string(),
             ..first
         };
-        assert!(write_link(dir.path(), conflict).is_err());
+        assert!(write_or_update_link(dir.path(), conflict).is_err());
         assert!(read_link(dir.path(), &Uuid::new_v4().to_string()).is_err());
         assert_eq!(
             read_link(dir.path(), &local_uid)
@@ -571,20 +927,5 @@ mod tests {
             std::fs::read(marker).unwrap(),
             b"business database unchanged"
         );
-    }
-
-    #[test]
-    fn only_the_approved_pair_is_usable() {
-        let approval = Approval {
-            local_user_id: "local-a".into(),
-            cloud_user_id: "cloud-a".into(),
-        };
-        assert!(!approved_pair(&[], "local-a", "cloud-a").unwrap());
-        assert!(approved_pair(&[approval], "local-a", "cloud-a").unwrap());
-        let conflict = Approval {
-            local_user_id: "local-b".into(),
-            cloud_user_id: "cloud-a".into(),
-        };
-        assert!(approved_pair(&[conflict], "local-a", "cloud-a").is_err());
     }
 }

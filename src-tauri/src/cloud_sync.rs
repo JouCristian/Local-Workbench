@@ -1,6 +1,6 @@
 use crate::accounts::{self, Result, Session};
-use crate::cloud_accounts::{self, Cloud, CloudLink, CloudSession};
-use reqwest::{Method, StatusCode};
+use crate::cloud_accounts::{self, Cloud, CloudLink, RefreshOutcome};
+use reqwest::{Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,21 +17,150 @@ use zeroize::Zeroizing;
 
 const STATE_FILE: &str = "cloud-sync-v1.json";
 const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
-const CONFLICT: &str = "云端已有其他版本，已暂停上传以保护数据";
+pub(crate) const CONFLICT: &str = "云端已有其他版本，已暂停上传以保护数据";
+pub(crate) const EMPTY_REMOTE_PROTECTED: &str =
+    "检测到云端已有工作台快照，空本地工作区已禁止上传，避免覆盖云端数据";
 
 #[derive(Default)]
 pub struct CloudSync(Mutex<Option<ActiveAuth>>);
+
+struct ActiveAuth {
+    scope: String,
+    local_uid: String,
+    cloud_uid: String,
+    access: Option<Zeroizing<String>>,
+    refresh: Zeroizing<String>,
+    refresh_after: Instant,
+    remember: bool,
+}
 
 impl CloudSync {
     pub async fn clear_session(&self) {
         *self.0.lock().await = None;
     }
-}
 
-struct ActiveAuth {
-    scope: String,
-    access: Zeroizing<String>,
-    refresh_after: Instant,
+    pub(crate) async fn set_session(
+        &self,
+        root: &Path,
+        origin: &Url,
+        local_uid: &str,
+        cloud_uid: &str,
+        access: Option<Zeroizing<String>>,
+        refresh: Zeroizing<String>,
+        expires_in: u64,
+        remember: bool,
+    ) {
+        let scope = compute_scope(root, origin, local_uid, cloud_uid);
+        let refresh_after = if access.is_some() && expires_in > 60 {
+            Instant::now() + Duration::from_secs(expires_in.saturating_sub(60).min(3600))
+        } else {
+            Instant::now()
+        };
+        *self.0.lock().await = Some(ActiveAuth {
+            scope,
+            local_uid: local_uid.to_owned(),
+            cloud_uid: cloud_uid.to_owned(),
+            access,
+            refresh,
+            refresh_after,
+            remember,
+        });
+    }
+
+    pub(crate) async fn force_refresh_session(
+        &self,
+        app: &tauri::AppHandle,
+        account: &Session,
+        cloud: &Cloud,
+        cloud_uid: &str,
+    ) -> Result<RefreshOutcome> {
+        let scope = compute_scope(&account.root, cloud.origin(), &account.uid, cloud_uid);
+        let mut guard = self.0.lock().await;
+        let Some(current) = guard.as_mut() else {
+            return Ok(RefreshOutcome::Revoked);
+        };
+        if current.scope != scope
+            || current.local_uid != account.uid
+            || current.cloud_uid != cloud_uid
+        {
+            *guard = None;
+            return Ok(RefreshOutcome::Revoked);
+        }
+        match cloud.refresh_session(&current.refresh).await? {
+            RefreshOutcome::Revoked => {
+                *guard = None;
+                Ok(RefreshOutcome::Revoked)
+            }
+            RefreshOutcome::Valid(session) => {
+                if !session.belongs_to(cloud_uid) {
+                    *guard = None;
+                    return Ok(RefreshOutcome::Revoked);
+                }
+                if current.remember {
+                    accounts::persist_rotated_refresh(app, &account.uid, &session.refresh_token)
+                        .await?;
+                }
+                current.access = Some(session.access_token.clone());
+                current.refresh = session.refresh_token.clone();
+                current.refresh_after = Instant::now()
+                    + Duration::from_secs(session.expires_in.saturating_sub(60).min(3600));
+                Ok(RefreshOutcome::Valid(session))
+            }
+        }
+    }
+
+    pub(crate) async fn ensure_access_token(
+        &self,
+        app: &tauri::AppHandle,
+        account: &Session,
+        cloud: &Cloud,
+        cloud_uid: &str,
+    ) -> Result<Zeroizing<String>> {
+        let scope = compute_scope(&account.root, cloud.origin(), &account.uid, cloud_uid);
+        {
+            let guard = self.0.lock().await;
+            if let Some(current) = guard.as_ref() {
+                if current.scope == scope
+                    && current.local_uid == account.uid
+                    && current.cloud_uid == cloud_uid
+                    && current.refresh_after > Instant::now()
+                {
+                    if let Some(access) = current.access.as_ref() {
+                        return Ok(access.clone());
+                    }
+                }
+            }
+        }
+        match self
+            .force_refresh_session(app, account, cloud, cloud_uid)
+            .await?
+        {
+            RefreshOutcome::Valid(session) => Ok(session.access_token),
+            RefreshOutcome::Revoked => {
+                account.mark_ended();
+                Err(accounts::SESSION_EXPIRED.into())
+            }
+        }
+    }
+
+    pub(crate) async fn invalidate_cached_access(&self, local_uid: &str) {
+        let mut guard = self.0.lock().await;
+        if let Some(current) = guard.as_mut().filter(|c| c.local_uid == local_uid) {
+            current.access = None;
+            current.refresh_after = Instant::now();
+        }
+    }
+
+    pub(crate) async fn current_access_for_logout(
+        &self,
+        local_uid: &str,
+    ) -> Option<Zeroizing<String>> {
+        let guard = self.0.lock().await;
+        guard
+            .as_ref()
+            .filter(|c| c.local_uid == local_uid)
+            .and_then(|c| c.access.clone())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -75,22 +204,26 @@ struct Target {
     scope: String,
 }
 
+pub(crate) fn compute_scope(root: &Path, origin: &Url, local_uid: &str, cloud_uid: &str) -> String {
+    format!(
+        "{:x}",
+        Sha256::digest(format!(
+            "{}\n{}\n{}\n{}",
+            root.display(),
+            origin,
+            local_uid,
+            cloud_uid
+        ))
+    )
+}
+
 fn target(account: &Session) -> Result<Option<Target>> {
     let Some((origin, _)) = cloud_accounts::config() else {
         return Ok(None);
     };
     Ok(
         cloud_accounts::read_link(&account.dir, &account.uid)?.map(|link| Target {
-            scope: format!(
-                "{:x}",
-                Sha256::digest(format!(
-                    "{}\n{}\n{}\n{}",
-                    account.root.display(),
-                    origin,
-                    account.uid,
-                    link.cloud_user_id
-                ))
-            ),
+            scope: compute_scope(&account.root, &origin, &account.uid, &link.cloud_user_id),
             link,
         }),
     )
@@ -103,7 +236,7 @@ impl SyncState {
             Ok(bytes) => {
                 let state: Self = serde_json::from_slice(&bytes).map_err(|_| error)?;
                 if state.scope != scope {
-                    return Err("同步记录与当前云端身份不符".into());
+                    return Err("同步记录与当前云端身份不符，已暂停同步以保护数据".into());
                 }
                 Ok(state)
             }
@@ -158,70 +291,6 @@ impl SyncState {
     }
 }
 
-fn credential(target: &Target) -> Result<keyring::Entry> {
-    keyring::Entry::new("org.localworkbench.desktop.cloud-sync", &target.scope)
-        .map_err(|_| "无法打开 Windows 凭据管理器".into())
-}
-
-fn load_refresh(entry: &keyring::Entry) -> Result<Option<Zeroizing<String>>> {
-    match entry.get_password() {
-        Ok(value) => Ok(Some(Zeroizing::new(value))),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("无法读取云端同步授权".into()),
-    }
-}
-
-fn clear_refresh(entry: &keyring::Entry) -> Result<()> {
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("无法清除云端同步授权".into()),
-    }
-}
-
-fn save_auth(
-    entry: &keyring::Entry,
-    target: &Target,
-    session: CloudSession,
-    cache: &mut Option<ActiveAuth>,
-) -> Result<()> {
-    entry
-        .set_password(&session.refresh_token)
-        .map_err(|_| "无法保存云端同步授权")?;
-    *cache = Some(ActiveAuth {
-        scope: target.scope.clone(),
-        access: session.access_token,
-        refresh_after: Instant::now()
-            + Duration::from_secs(session.expires_in.saturating_sub(60).min(3600)),
-    });
-    Ok(())
-}
-
-async fn access(
-    cloud: &Cloud,
-    entry: &keyring::Entry,
-    target: &Target,
-    refresh: &str,
-    cache: &mut Option<ActiveAuth>,
-) -> Result<bool> {
-    if cache
-        .as_ref()
-        .is_some_and(|value| value.scope == target.scope && value.refresh_after > Instant::now())
-    {
-        return Ok(true);
-    }
-    *cache = None;
-    let Some(session) = cloud.refresh_session(refresh).await? else {
-        clear_refresh(entry)?;
-        return Ok(false);
-    };
-    if !session.belongs_to(&target.link.cloud_user_id) {
-        clear_refresh(entry)?;
-        return Err("云端同步授权与本机关联不符".into());
-    }
-    save_auth(entry, target, session, cache)?;
-    Ok(true)
-}
-
 fn unavailable() -> SyncStatus {
     SyncStatus {
         phase: if cloud_accounts::config().is_some() {
@@ -234,6 +303,34 @@ fn unavailable() -> SyncStatus {
     }
 }
 
+pub(crate) fn is_empty_document(document: &Value) -> bool {
+    ["projects", "stages", "tasks", "schedules", "events"]
+        .iter()
+        .all(|table| {
+            document
+                .get(*table)
+                .and_then(Value::as_array)
+                .is_some_and(Vec::is_empty)
+        })
+}
+
+fn should_block_empty_overwrite(
+    state: &SyncState,
+    remote: Option<&Receipt>,
+    document: &Value,
+) -> bool {
+    let Some(remote_receipt) = remote else {
+        return false;
+    };
+    if remote_receipt.revision <= 0 || state.saved.is_some() || !is_empty_document(document) {
+        return false;
+    }
+    // Allow recovering our own committed initial write if only the HTTP receipt was lost.
+    !state.pending.as_ref().is_some_and(|pending| {
+        remote_receipt.revision == 1 && remote_receipt.write_id == pending.write_id
+    })
+}
+
 #[tauri::command]
 pub async fn cloud_sync_status(app: tauri::AppHandle, session: String) -> Result<SyncStatus> {
     let account = accounts::lease(&app, &session).await?;
@@ -241,13 +338,7 @@ pub async fn cloud_sync_status(app: tauri::AppHandle, session: String) -> Result
         return Ok(unavailable());
     };
     let state = SyncState::load(&account.dir, &target.scope)?;
-    let phase = if !state.enabled {
-        "disabled"
-    } else if load_refresh(&credential(&target)?)?.is_some() {
-        "ready"
-    } else {
-        "needs_authorization"
-    };
+    let phase = if state.enabled { "ready" } else { "disabled" };
     Ok(state.status(phase))
 }
 
@@ -261,53 +352,10 @@ pub async fn cloud_sync_set_enabled(
     let Some(target) = target(&account)? else {
         return Ok(unavailable());
     };
-    let service = app.state::<CloudSync>();
-    let mut cache = service.0.lock().await;
     let mut state = SyncState::load(&account.dir, &target.scope)?;
     state.enabled = enabled;
     state.persist(&account.dir)?;
-    let entry = credential(&target)?;
-    if !enabled {
-        *cache = None;
-        clear_refresh(&entry)?;
-        return Ok(state.status("disabled"));
-    }
-    Ok(state.status(if load_refresh(&entry)?.is_some() {
-        "ready"
-    } else {
-        "needs_authorization"
-    }))
-}
-
-#[tauri::command]
-pub async fn cloud_sync_authorize(
-    app: tauri::AppHandle,
-    session: String,
-    email: String,
-    password: String,
-) -> Result<SyncStatus> {
-    let password = Zeroizing::new(password);
-    let account = accounts::lease(&app, &session).await?;
-    let target = target(&account)?.ok_or("请先关联云端账户")?;
-    let service = app.state::<CloudSync>();
-    let mut ended = account.cancellation();
-    tokio::select! {
-        biased;
-        _ = ended.wait_for(|ended| *ended) => Err("本地账户已退出".into()),
-        result = async {
-            let mut cache = service.0.lock().await;
-            let state = SyncState::load(&account.dir, &target.scope)?;
-            if !state.enabled { return Ok(state.status("disabled")); }
-            let cloud = Cloud::load()?;
-            let session = cloud.login_session(email, password).await?;
-            let user = cloud.user(&session.access_token).await?;
-            if user.id != target.link.cloud_user_id || !cloud.approval(&session.access_token, &account.uid, &user.id).await? {
-                return Err("请选择已完成关联且获批准的云端账户".into());
-            }
-            save_auth(&credential(&target)?, &target, session, &mut cache)?;
-            Ok(state.status("ready"))
-        } => result,
-    }
+    Ok(state.status(if enabled { "ready" } else { "disabled" }))
 }
 
 async fn local_document(dir: &Path) -> Result<(Value, String)> {
@@ -325,34 +373,30 @@ async fn local_document(dir: &Path) -> Result<(Value, String)> {
     Ok((document, hash))
 }
 
-async fn upload(account: &Session, service: &CloudSync) -> Result<SyncStatus> {
+async fn upload(
+    app: &tauri::AppHandle,
+    account: &Session,
+    service: &CloudSync,
+) -> Result<SyncStatus> {
     let Some(target) = target(account)? else {
         return Ok(unavailable());
     };
-    let mut cache = service.0.lock().await;
     let mut state = SyncState::load(&account.dir, &target.scope)?;
     if !state.enabled {
         return Ok(state.status("disabled"));
     }
-    let entry = credential(&target)?;
-    let Some(refresh) = load_refresh(&entry)? else {
-        return Ok(state.status("needs_authorization"));
-    };
     let (document, hash) = local_document(&account.dir).await?;
     let cloud = Cloud::load()?;
-    if !access(&cloud, &entry, &target, &refresh, &mut cache).await? {
-        return Ok(state.status("needs_authorization"));
-    }
-    let token = &cache
-        .as_ref()
-        .expect("validated cloud sync authorization")
-        .access;
-    let response = cloud_accounts::send(
+    let mut token = service
+        .ensure_access_token(app, account, &cloud, &target.link.cloud_user_id)
+        .await?;
+
+    let mut response = cloud_accounts::send(
         cloud
             .request(
                 Method::GET,
                 "/rest/v1/workbench_workspace_snapshots",
-                Some(token),
+                Some(&token),
             )
             .query(&[
                 ("owner_id", format!("eq.{}", target.link.cloud_user_id)),
@@ -361,13 +405,30 @@ async fn upload(account: &Session, service: &CloudSync) -> Result<SyncStatus> {
     )
     .await?;
     if response.status() == StatusCode::UNAUTHORIZED {
-        *cache = None;
-        clear_refresh(&entry)?;
-        return Ok(state.status("needs_authorization"));
+        service.invalidate_cached_access(&account.uid).await;
+        token = service
+            .ensure_access_token(app, account, &cloud, &target.link.cloud_user_id)
+            .await?;
+        response = cloud_accounts::send(
+            cloud
+                .request(
+                    Method::GET,
+                    "/rest/v1/workbench_workspace_snapshots",
+                    Some(&token),
+                )
+                .query(&[
+                    ("owner_id", format!("eq.{}", target.link.cloud_user_id)),
+                    ("select", "revision,write_id,synced_at".into()),
+                ]),
+        )
+        .await?;
     }
     let mut remote: Vec<Receipt> = cloud_accounts::read(response).await?;
     if remote.len() > 1 {
         return Err(CONFLICT.into());
+    }
+    if should_block_empty_overwrite(&state, remote.first(), &document) {
+        return Err(EMPTY_REMOTE_PROTECTED.into());
     }
     let remote_revision = remote.first().map_or(0, |receipt| receipt.revision);
     if remote_revision != state.revision() {
@@ -394,19 +455,34 @@ async fn upload(account: &Session, service: &CloudSync) -> Result<SyncStatus> {
         state.persist(&account.dir)?;
     }
     let pending = state.pending.as_ref().expect("recorded pending upload");
-    let response = cloud_accounts::send(cloud.request(Method::POST, "/rest/v1/rpc/workbench_publish_workspace", Some(token))
-        .json(&json!({ "source_id": target.link.local_user_id, "base_revision": state.revision(), "submission_id": pending.write_id, "document": document }))).await?;
+    let response = cloud_accounts::send(
+        cloud
+            .request(
+                Method::POST,
+                "/rest/v1/rpc/workbench_publish_workspace",
+                Some(&token),
+            )
+            .json(&json!({
+                "source_id": target.link.local_user_id,
+                "base_revision": state.revision(),
+                "submission_id": pending.write_id,
+                "document": document,
+            })),
+    )
+    .await?;
     if !response.status().is_success() {
         let status = response.status();
         if status == StatusCode::UNAUTHORIZED {
-            *cache = None;
-            clear_refresh(&entry)?;
-            return Ok(state.status("needs_authorization"));
+            service.invalidate_cached_access(&account.uid).await;
+            let _ = service
+                .ensure_access_token(app, account, &cloud, &target.link.cloud_user_id)
+                .await?;
+            return Err("云端会话已刷新，请重试同步".into());
         }
         let body: Value = response.json().await.unwrap_or_default();
         return Err(match body["code"].as_str() {
             Some("40001") => CONFLICT,
-            Some("42501") => "当前账户的同步审批已失效",
+            Some("42501") => "当前会话无权同步该工作空间，请使用密码重新登录",
             Some("23514") => "云端拒绝了数据格式或大小，请检查本地数据",
             _ => "无法上传到云端，请检查网络和同步服务",
         }
@@ -424,13 +500,28 @@ async fn upload(account: &Session, service: &CloudSync) -> Result<SyncStatus> {
 #[tauri::command]
 pub async fn cloud_sync_upload(app: tauri::AppHandle, session: String) -> Result<SyncStatus> {
     let account = accounts::lease(&app, &session).await?;
+    let local_uid = account.uid.clone();
     let service = app.state::<CloudSync>();
     let mut ended = account.cancellation();
-    tokio::select! {
+    let outcome = tokio::select! {
         biased;
+        result = upload(&app, &account, &service) => result,
         _ = ended.wait_for(|ended| *ended) => Err("本地账户已退出".into()),
-        result = upload(&account, &service) => result,
+    };
+    drop(account);
+    if outcome
+        .as_ref()
+        .err()
+        .is_some_and(|e| e == accounts::SESSION_EXPIRED)
+    {
+        accounts::revoke_active_session(
+            &app,
+            &local_uid,
+            "登录状态已失效或已在其他设备更新密码，请重新登录",
+        )
+        .await;
     }
+    outcome
 }
 
 #[cfg(test)]
@@ -467,8 +558,60 @@ mod tests {
             assert_eq!(document[table], json!([]));
         }
         assert_eq!(document.as_object().unwrap().len(), 5);
+        assert!(!is_empty_document(&document));
         assert_ne!(hash, other_hash);
         assert_eq!(hash, local_document(selected.path()).await.unwrap().1);
+    }
+
+    #[test]
+    fn empty_local_workspace_never_overwrites_existing_remote_snapshot_on_new_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = json!({
+            "projects": [],
+            "stages": [],
+            "tasks": [],
+            "schedules": [],
+            "events": [],
+        });
+        let non_empty = json!({
+            "projects": [],
+            "stages": [],
+            "tasks": [{"id": "t1"}],
+            "schedules": [],
+            "events": [],
+        });
+        assert!(is_empty_document(&empty));
+        assert!(!is_empty_document(&non_empty));
+
+        let fresh_state = SyncState::load(dir.path(), "account-scope").unwrap();
+        let remote = Receipt {
+            revision: 1,
+            write_id: "existing-cloud-write".into(),
+            synced_at: "2026-12-02T00:00:00Z".into(),
+        };
+        assert!(should_block_empty_overwrite(
+            &fresh_state,
+            Some(&remote),
+            &empty
+        ));
+        assert!(!should_block_empty_overwrite(&fresh_state, None, &empty));
+        assert!(!should_block_empty_overwrite(
+            &fresh_state,
+            Some(&remote),
+            &non_empty
+        ));
+
+        // If our own device committed revision 1 and lost the receipt, recovery is still permitted.
+        let mut own_pending = SyncState::load(dir.path(), "account-scope").unwrap();
+        own_pending.pending = Some(PendingWrite {
+            write_id: "existing-cloud-write".into(),
+            hash: "empty-hash".into(),
+        });
+        assert!(!should_block_empty_overwrite(
+            &own_pending,
+            Some(&remote),
+            &empty
+        ));
     }
 
     #[test]

@@ -15,62 +15,82 @@ const temp = await realpath(tmpdir());
 const buildDir = await mkdtemp(join(temp, 'workbench-cloud-fixture-'));
 let server, browser;
 
-const password = randomUUID();
+const basePassword = `Pass-${randomUUID()}`;
 const alice = {
   id: randomUUID(),
   email: 'fixture-a@example.test',
   name: 'FixtureAlice',
-  display: '测试账户甲',
+  password: basePassword,
+  confirmed: true,
 };
 const bob = {
   id: randomUUID(),
   email: 'fixture-b@example.test',
   name: 'FixtureBob',
-  display: '测试账户乙',
-};
-const newcomer = {
-  id: randomUUID(),
-  email: 'fixture-new@example.test',
-  name: 'FixtureNew',
-  display: 'FixtureNew',
+  password: basePassword,
+  confirmed: true,
 };
 const unverified = {
   id: randomUUID(),
   email: 'fixture-unverified@example.test',
   name: 'FixturePending',
-  display: '未验证',
+  password: basePassword,
+  confirmed: false,
 };
-const users = [alice, bob, newcomer, unverified];
+
+const users = new Map([
+  [alice.email, alice],
+  [bob.email, bob],
+  [unverified.email, unverified],
+]);
+const usersById = new Map([
+  [alice.id, alice],
+  [bob.id, bob],
+  [unverified.id, unverified],
+]);
 const profiles = new Map(
   [alice, bob].map((user) => [
     user.id,
     {
       id: user.id,
       account_name: user.name,
-      display_name: user.display,
+      display_name: user.name,
       avatar_url: user === alice ? `${project}/storage/v1/object/public/fixture/avatar.png` : null,
     },
   ]),
 );
-const used = new Set();
-const issued = new Map();
-const refreshTokens = new Map();
+
+const otpCodes = new Map(); // key `${type}:${email}` -> { code, expired }
+const sessions = new Map(); // sessionId -> { id, userId, amr, revoked }
+const accessTokens = new Map(); // accessToken -> sessionId
+const refreshTokens = new Map(); // refreshToken -> sessionId
+
 const json64 = (json) => Buffer.from(JSON.stringify(json)).toString('base64url');
+
 function authUser(user) {
   return {
     id: user.id,
     email: user.email,
-    email_confirmed_at: user === unverified ? null : '2026-12-01T00:00:00Z',
+    email_confirmed_at: user.confirmed ? '2026-12-01T00:00:00Z' : null,
     aud: 'authenticated',
     app_metadata: {},
     user_metadata: {},
   };
 }
-function issue(user) {
-  const access_token = `${json64({ alg: 'HS256' })}.${json64({ sub: user.id, exp: Date.now() / 1000 + 3600, jti: randomUUID() })}.fixture`;
+
+function mintTokensForSession(sess) {
+  const user = usersById.get(sess.userId);
+  const access_token = `${json64({ alg: 'HS256' })}.${json64({
+    sub: user.id,
+    role: 'authenticated',
+    session_id: sess.id,
+    amr: sess.amr.map((method) => ({ method, timestamp: Math.floor(Date.now() / 1000) })),
+    exp: Math.floor(Date.now() / 1000) + 3600,
+    jti: randomUUID(),
+  })}.fixture`;
   const refresh_token = randomUUID();
-  issued.set(access_token, user);
-  refreshTokens.set(refresh_token, user);
+  accessTokens.set(access_token, sess.id);
+  refreshTokens.set(refresh_token, sess.id);
   return {
     access_token,
     refresh_token,
@@ -80,23 +100,28 @@ function issue(user) {
   };
 }
 
-function providerEmailRedirect(redirect, type, user) {
-  const session = issue(user);
-  const url = new URL(redirect);
-  url.hash = new URLSearchParams({
-    type,
-    access_token: session.access_token,
-    refresh_token: session.refresh_token,
-  }).toString();
-  return url.href;
+function createSession(user, amr = ['password']) {
+  const sess = { id: randomUUID(), userId: user.id, amr, revoked: false };
+  sessions.set(sess.id, sess);
+  return mintTokensForSession(sess);
 }
 
-let lastRedirect;
+function isPasswordSession(sess) {
+  return (
+    Boolean(sess && !sess.revoked) &&
+    sess.amr.includes('password') &&
+    !sess.amr.some((m) => ['otp', 'recovery', 'invite', 'magiclink'].includes(m))
+  );
+}
+
 let refreshed = 0;
-let recoveryPassword = '';
 let cloudUnavailable = false;
+let forceRateLimitNextSend = false;
 let workspaceRevision = 1;
 let workspaceTitle = 'Windows 同步任务';
+let lastIssuedSignupOtpToken = '';
+let lastIssuedRecoveryOtpToken = '';
+
 const occurrence = new Date();
 const localDay = `${occurrence.getFullYear()}-${String(occurrence.getMonth() + 1).padStart(2, '0')}-${String(occurrence.getDate()).padStart(2, '0')}`;
 const taskId = randomUUID();
@@ -107,11 +132,11 @@ try {
   await build({ build: { outDir: buildDir, emptyOutDir: false } });
   server = await preview({
     build: { outDir: buildDir },
-    preview: { host: '127.0.0.1', port: 4196 },
+    preview: { host: '127.0.0.1', port: 0 },
   });
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = useWebKit ? await webkit.launch() : await chromium.launch({ channel: 'msedge' });
-  const context = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+
   async function routeAuth(route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -125,51 +150,175 @@ try {
     if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (cloudUnavailable)
       return send({ error_code: 'unexpected_failure', msg: 'fixture offline' }, 503);
+
     const bearer = request.headers().authorization?.replace(/^Bearer /, '');
-    const user = issued.get(bearer);
+    const sessionId = bearer ? accessTokens.get(bearer) : undefined;
+    const sess = sessionId ? sessions.get(sessionId) : undefined;
+    const activeSession = sess && !sess.revoked ? sess : undefined;
+    const user = activeSession ? usersById.get(activeSession.userId) : undefined;
+
     switch (url.pathname) {
-      case '/auth/v1/token': {
-        const body = request.postDataJSON();
-        if (url.searchParams.get('grant_type') === 'refresh_token') {
-          const refreshUser = refreshTokens.get(body.refresh_token);
-          if (!refreshUser) return send({ error_code: 'refresh_token_not_found' }, 400);
-          refreshed += 1;
-          return send(issue(refreshUser));
+      case '/auth/v1/signup': {
+        if (forceRateLimitNextSend) {
+          forceRateLimitNextSend = false;
+          return send({ error_code: 'over_email_send_rate_limit' }, 429);
         }
-        const signingIn = users.find((fixture) => fixture.email === body.email);
-        if (!signingIn || body.password !== password)
-          return send({ error_code: 'invalid_credentials' }, 400);
-        if (signingIn === unverified) return send({ error_code: 'email_not_confirmed' }, 400);
-        return send(issue(signingIn));
+        const body = request.postDataJSON();
+        const email = String(body.email ?? '').toLowerCase();
+        const existing = users.get(email);
+        if (existing?.confirmed) {
+          // Simulate GoTrue obfuscated duplicate signup response (empty identities array).
+          return send({
+            id: randomUUID(),
+            email,
+            identities: [],
+            session: null,
+          });
+        }
+        const pendingUser = existing ?? {
+          id: randomUUID(),
+          email,
+          name: '',
+          password: String(body.password ?? ''),
+          confirmed: false,
+        };
+        users.set(email, pendingUser);
+        usersById.set(pendingUser.id, pendingUser);
+        otpCodes.set(`signup:${email}`, { code: '246810', expired: false });
+        return send({
+          id: pendingUser.id,
+          email,
+          identities: [{ id: pendingUser.id, provider: 'email' }],
+          session: null,
+        });
+      }
+      case '/auth/v1/resend': {
+        if (forceRateLimitNextSend) {
+          forceRateLimitNextSend = false;
+          return send({ error_code: 'over_email_send_rate_limit' }, 429);
+        }
+        const body = request.postDataJSON();
+        const email = String(body.email ?? '').toLowerCase();
+        otpCodes.set(`signup:${email}`, { code: '135790', expired: false });
+        return send({});
       }
       case '/auth/v1/recover': {
+        if (forceRateLimitNextSend) {
+          forceRateLimitNextSend = false;
+          return send({ error_code: 'over_email_send_rate_limit' }, 429);
+        }
         const body = request.postDataJSON();
-        assert.equal(body.email, bob.email);
-        assert.equal(
-          body.code_challenge ?? null,
-          null,
-          'standard recovery links must work across browser storage',
-        );
-        lastRedirect = url.searchParams.get('redirect_to');
+        const email = String(body.email ?? '').toLowerCase();
+        if (users.get(email)?.confirmed) {
+          otpCodes.set(`recovery:${email}`, { code: '654321', expired: false });
+        }
         return send({});
       }
       case '/auth/v1/verify': {
         const body = request.postDataJSON();
-        const account =
-          body.token_hash === 'fixture-signup' && body.type === 'email' ? newcomer : undefined;
-        if (!account || used.has(body.token_hash)) return send({ error_code: 'otp_expired' }, 400);
-        used.add(body.token_hash);
-        return send(issue(account));
+        const email = String(body.email ?? '').toLowerCase();
+        const type = String(body.type ?? '');
+        const entry = otpCodes.get(`${type}:${email}`);
+        const target = users.get(email);
+        if (!entry || !target || entry.expired || entry.code !== body.token) {
+          return send({ error_code: 'otp_expired' }, 400);
+        }
+        otpCodes.delete(`${type}:${email}`);
+        target.confirmed = true;
+        const issued = createSession(target, [type === 'recovery' ? 'recovery' : 'otp']);
+        if (type === 'recovery') lastIssuedRecoveryOtpToken = issued.access_token;
+        else lastIssuedSignupOtpToken = issued.access_token;
+        return send(issued);
       }
-      case '/auth/v1/user':
-        if (!user) return send({ error_code: 'bad_jwt' }, 401);
-        if (method === 'PUT') recoveryPassword = request.postDataJSON().password;
+      case '/auth/v1/token': {
+        const body = request.postDataJSON();
+        if (url.searchParams.get('grant_type') === 'refresh_token') {
+          const refSessId = refreshTokens.get(body.refresh_token);
+          const refSess = refSessId ? sessions.get(refSessId) : undefined;
+          if (!refSess || refSess.revoked) {
+            return send({ error_code: 'refresh_token_not_found' }, 400);
+          }
+          refreshTokens.delete(body.refresh_token);
+          refreshed += 1;
+          return send(mintTokensForSession(refSess));
+        }
+        const email = String(body.email ?? '').toLowerCase();
+        const signingIn = users.get(email);
+        if (!signingIn || body.password !== signingIn.password) {
+          return send({ error_code: 'invalid_credentials' }, 400);
+        }
+        if (!signingIn.confirmed) {
+          return send({ error_code: 'email_not_confirmed' }, 400);
+        }
+        return send(createSession(signingIn, ['password']));
+      }
+      case '/auth/v1/user': {
+        if (!user) return send({ error_code: 'session_not_found' }, 401);
+        if (method === 'PUT') {
+          const body = request.postDataJSON();
+          if (body.password === user.password) {
+            return send({ error_code: 'same_password' }, 422);
+          }
+          user.password = body.password;
+        }
         return send(authUser(user));
-      case '/auth/v1/logout':
+      }
+      case '/auth/v1/logout': {
+        const scope = url.searchParams.get('scope') ?? 'global';
+        if (activeSession) {
+          if (scope === 'others') {
+            for (const candidate of sessions.values()) {
+              if (candidate.userId === activeSession.userId && candidate.id !== activeSession.id) {
+                candidate.revoked = true;
+              }
+            }
+          } else if (scope === 'local') {
+            activeSession.revoked = true;
+          } else {
+            for (const candidate of sessions.values()) {
+              if (candidate.userId === activeSession.userId) candidate.revoked = true;
+            }
+          }
+        }
         return route.fulfill({ status: 204, headers });
+      }
+      case '/rest/v1/rpc/workbench_check_account_name': {
+        if (!user || !user.confirmed) return send({ code: '42501' }, 403);
+        const body = request.postDataJSON();
+        const normalized = String(body.candidate ?? '')
+          .trim()
+          .normalize('NFKC');
+        if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,31}$/.test(normalized)) {
+          return send({ code: '23514' }, 400);
+        }
+        const key = normalized.toLowerCase();
+        if (
+          [
+            'admin',
+            'administrator',
+            'root',
+            'support',
+            'system',
+            'workbench',
+            'localworkbench',
+            'joucristian',
+          ].includes(key)
+        ) {
+          return send({ code: '23514' }, 400);
+        }
+        for (const existing of profiles.values()) {
+          if (existing.account_name.toLowerCase() === key && existing.id !== user.id) {
+            return send({ code: '23505' }, 409);
+          }
+        }
+        return send(normalized);
+      }
       case '/rest/v1/workbench_workspace_snapshots': {
         assert.equal(method, 'GET', 'the mobile client must never publish a workspace');
-        assert.equal(url.searchParams.get('owner_id'), `eq.${user?.id}`);
+        if (!user || !isPasswordSession(activeSession)) {
+          return send([], 200);
+        }
+        assert.equal(url.searchParams.get('owner_id'), `eq.${user.id}`);
         return send(
           user === alice
             ? [
@@ -217,13 +366,46 @@ try {
         );
       }
       case '/rest/v1/workbench_profiles': {
-        if (!user) return send({ code: '42501' }, 401);
+        if (!user || !isPasswordSession(activeSession)) {
+          return method === 'GET' ? send([]) : send({ code: '42501' }, 403);
+        }
         if (method === 'POST') {
           const profile = request.postDataJSON();
           assert.equal(profile.id, user.id);
-          const created = { ...profile, avatar_url: null };
+          const key = profile.account_name.toLowerCase();
+          for (const existing of profiles.values()) {
+            if (existing.account_name.toLowerCase() === key && existing.id !== user.id) {
+              return send({ code: '23505' }, 409);
+            }
+          }
+          const created = {
+            id: user.id,
+            account_name: profile.account_name,
+            display_name: profile.account_name,
+            avatar_url: null,
+          };
           profiles.set(user.id, created);
           return send(created, 201);
+        }
+        if (method === 'PATCH') {
+          const patch = request.postDataJSON();
+          const nextName = String(patch.account_name ?? '')
+            .trim()
+            .normalize('NFKC');
+          const key = nextName.toLowerCase();
+          for (const existing of profiles.values()) {
+            if (existing.account_name.toLowerCase() === key && existing.id !== user.id) {
+              return send({ code: '23505' }, 409);
+            }
+          }
+          const current = profiles.get(user.id);
+          const updated = {
+            ...current,
+            account_name: nextName,
+            display_name: nextName,
+          };
+          profiles.set(user.id, updated);
+          return send(updated, 200);
         }
         return send(profiles.has(user.id) ? [profiles.get(user.id)] : []);
       }
@@ -241,6 +423,8 @@ try {
         return send({ error_code: 'not_found' }, 404);
     }
   }
+
+  const context = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
   await context.route(`${project}/**`, routeAuth);
 
   const page = await context.newPage();
@@ -253,19 +437,23 @@ try {
     await button('登录').click();
   }
 
+  // 1. Login validation & Alice synced workspace + tab-switch refresh
   await page.goto(`${origin}/#/me/profile`);
-  await page.getByText('试用账户由管理员邀请。', { exact: true }).waitFor();
-  assert.equal(await button('注册云端账户').count(), 0);
+  await button('注册账户').waitFor();
   await login(alice.email, 'incorrect-fixture-password');
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
-  await login(unverified.email, password);
-  await page.getByRole('alert').getByText('请先通过邮件验证邮箱，再登录。').waitFor();
-  await login(alice.email, password);
-  await page.getByRole('heading', { name: alice.display }).waitFor();
+  await login(unverified.email, basePassword);
+  await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
+  await login(alice.email, basePassword);
+  await page.getByRole('heading', { name: alice.name }).waitFor();
   assert.equal(
     await page.locator('.me-profile-hero img').getAttribute('src'),
     profiles.get(alice.id).avatar_url,
   );
+  // Read-only email displayed, single account_name displayed, no separate "显示名称" row
+  assert.equal(await page.getByText('显示名称', { exact: true }).count(), 0);
+  assert(await page.getByText(alice.email, { exact: true }).isVisible());
+
   await page.getByRole('link', { name: '我的', exact: true }).click();
   const tab = (name) =>
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
@@ -280,30 +468,35 @@ try {
     .waitFor();
   await tab('工作台').click();
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
+
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('textbox', { name: '输入消息' }).fill('测试账户甲的会话');
   await button('发送消息').click();
   await page.getByText('测试账户甲的会话', { exact: true }).waitFor();
+
+  // Token refresh & offline logout
   await page.goto(`${origin}/#/me/profile`);
-  await page.getByRole('heading', { name: alice.display }).waitFor();
+  await page.getByRole('heading', { name: alice.name }).waitFor();
   await page.evaluate(() => {
     const key = Object.keys(localStorage).find(
-      (key) => key.startsWith('workbench:cloud-auth:') && !key.endsWith('code-verifier'),
+      (k) => k.startsWith('workbench:cloud-auth:') && !k.endsWith('code-verifier'),
     );
     const session = JSON.parse(localStorage.getItem(key));
     session.expires_at = 1;
     localStorage.setItem(key, JSON.stringify(session));
   });
   await page.reload();
-  await page.getByRole('heading', { name: alice.display }).waitFor();
+  await page.getByRole('heading', { name: alice.name }).waitFor();
   assert(refreshed > 0);
   cloudUnavailable = true;
   await button('退出云端登录').click();
   await field('邮箱').waitFor();
-  assert.equal(await page.getByText(alice.display, { exact: true }).count(), 0);
+  assert.equal(await page.getByText(alice.name, { exact: true }).count(), 0);
   cloudUnavailable = false;
-  await login(bob.email, password);
-  await page.getByRole('heading', { name: bob.display }).waitFor();
+
+  // 2. Two-account isolation & Single account_name rename preserving UID
+  await login(bob.email, basePassword);
+  await page.getByRole('heading', { name: bob.name }).waitFor();
   await page.getByRole('link', { name: '我的', exact: true }).click();
   await tab('工作台').click();
   await page.getByText('等待 Windows 首次同步', { exact: true }).first().waitFor();
@@ -313,81 +506,177 @@ try {
   assert.equal(await page.getByText('测试账户甲的会话', { exact: true }).count(), 0);
 
   await page.goto(`${origin}/#/me/profile`);
-  await button('修改云端密码').click();
-  await field('当前密码').fill(password);
-  await field('新密码').fill(password + '-changed');
-  await field('确认密码').fill(password + '-changed');
-  await button('修改密码').click();
-  await page.getByRole('status').getByText('云端密码已更新。').waitFor();
-  assert.equal(
-    recoveryPassword === password + '-changed',
-    true,
-    'password was updated through the provider',
+  await page.getByRole('button', { name: /账户名称.*FixtureBob/ }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.getByLabel('账户名称').fill('FixtureAlice');
+  await sheet.getByRole('button', { name: '保存账户名称' }).click();
+  await sheet.getByRole('alert').getByText('该账户名称已被使用，请更换。').waitFor();
+  await sheet.getByLabel('账户名称').fill('  ＦixtureBob_2  ');
+  await sheet.getByRole('button', { name: '保存账户名称' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
+  assert(await page.locator('.me-cloud-uid').getByText(bob.id, { exact: true }).isVisible());
+
+  // 3. Old device session + Password Change via Email OTP revokes old device upon reconnecting!
+  const oldDeviceContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
+  await oldDeviceContext.route(`${project}/**`, routeAuth);
+  const oldDevice = await oldDeviceContext.newPage();
+  await oldDevice.goto(`${origin}/#/me/profile`);
+  await oldDevice.getByLabel('邮箱', { exact: true }).fill(bob.email);
+  await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
+  await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
+  await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
+  await oldDeviceContext.setOffline(true);
+
+  // On primary device, Bob changes password via Email OTP
+  await page.getByRole('button', { name: /修改密码.*邮箱验证/ }).click();
+  await sheet.getByRole('button', { name: '发送验证码' }).click();
+  await sheet.getByLabel('邮箱验证码').fill('000000');
+  const changedPassword = `${basePassword}-changed`;
+  await sheet.getByLabel('新密码', { exact: true }).fill(changedPassword);
+  await sheet.getByLabel('确认密码', { exact: true }).fill(changedPassword);
+  await sheet.getByRole('button', { name: '保存新密码' }).click();
+  await sheet
+    .getByRole('alert')
+    .getByText(/验证码错误或已过期/)
+    .waitFor();
+
+  // Re-populate OTP (since wrong code didn't consume it, wait: in our mock wrong code didn't delete it)
+  await sheet.getByLabel('邮箱验证码').fill('654321');
+  await sheet.getByRole('button', { name: '保存新密码' }).click();
+  await sheet.waitFor({ state: 'hidden' });
+  await page
+    .getByRole('status')
+    .getByText(/其他设备的登录状态已撤销/)
+    .waitFor();
+
+  // Direct API access with the recovery token MUST fail!
+  const directRecoverySnapshot = await page.evaluate(
+    async ({ url, key, token, uid }) => {
+      const res = await fetch(
+        `${url}/rest/v1/workbench_workspace_snapshots?owner_id=eq.${uid}&select=revision`,
+        { headers: { apikey: key, Authorization: `Bearer ${token}` } },
+      );
+      return res.json();
+    },
+    {
+      url: project,
+      key: 'sb_publishable_fixture_only',
+      token: lastIssuedRecoveryOtpToken,
+      uid: bob.id,
+    },
   );
+  assert.deepEqual(directRecoverySnapshot, []);
+
+  // Old device reconnects to the network -> automatically invalidated and asked to re-login!
+  await oldDeviceContext.setOffline(false);
+  await oldDevice.evaluate(() => window.dispatchEvent(new Event('online')));
+  await oldDevice.getByLabel('邮箱', { exact: true }).waitFor();
+  await oldDevice.getByText(/登录状态已失效/).waitFor();
+  await oldDeviceContext.close();
+
+  // 4. Forgot password via Email OTP
   await button('退出云端登录').click();
   await button('忘记密码').click();
   await field('邮箱').fill(bob.email);
-  await button('发送重置邮件').click();
-  await page.getByText(/如果该邮箱已注册/).waitFor();
-  assert.equal(lastRedirect, `${origin}/auth/callback?mode=recovery`);
-  await page.goto(providerEmailRedirect(lastRedirect, 'recovery', bob));
-  await field('接收邮件的邮箱').fill(alice.email);
-  await button('继续重置密码').click();
-  await page
-    .getByRole('alert')
-    .getByText(/邮箱与邮件链接对应的账户不一致/)
-    .waitFor();
-  assert.equal(await button('保存新密码').count(), 0);
-  assert.equal(
-    await page.evaluate(() =>
-      Object.keys(localStorage).some((key) => /^workbench:cloud-auth:.*\.supabase\.co$/.test(key)),
-    ),
-    false,
-  );
-  await field('接收邮件的邮箱').fill(bob.email.toUpperCase());
-  await button('继续重置密码').click();
-  await button('保存新密码').waitFor();
-  assert.equal(new URL(page.url()).hash, '#/me/profile');
-  assert.equal(await page.getByText(bob.display, { exact: true }).count(), 0);
-  await page.reload();
-  await button('保存新密码').waitFor();
-  await field('新密码').fill(password + '-recovered');
-  await field('确认密码').fill(password + '-recovered');
+  await button('发送验证码').click();
+  await field('邮箱验证码').fill('654321');
+  await button('验证验证码').click();
+  const recoveredPassword = `${basePassword}-recovered`;
+  await field('新密码').fill(recoveredPassword);
+  await field('确认密码').fill(recoveredPassword);
   await button('保存新密码').click();
-  await page.getByRole('heading', { name: bob.display }).waitFor();
-  assert.equal(recoveryPassword === password + '-recovered', true, 'recovery password was applied');
+  await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   await button('退出云端登录').click();
 
-  const mailContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
-  await mailContext.route(`${project}/**`, routeAuth);
-  const mail = await mailContext.newPage();
-  await mail.goto(providerEmailRedirect(`${origin}/`, 'invite', newcomer));
-  assert.equal(new URL(mail.url()).hash, '#/me/profile');
-  await mail.getByLabel('接收邮件的邮箱').fill(newcomer.email);
-  await mail.getByRole('button', { name: '继续设置密码' }).click();
-  await mail.getByRole('button', { name: '设置密码', exact: true }).waitFor();
-  await mail.reload();
-  await mail.getByLabel('新密码', { exact: true }).fill(password);
-  await mail.getByLabel('确认密码', { exact: true }).fill(password);
-  await mail.getByRole('button', { name: '设置密码', exact: true }).click();
-  await mail.getByLabel('账户名称', { exact: true }).fill('ＦixtureNew');
-  await mail.getByRole('button', { name: '保存账户名称' }).click();
-  await mail.getByRole('heading', { name: newcomer.display }).waitFor();
-  await mail.getByRole('button', { name: '退出云端登录' }).click();
+  // 5. New User 4-Step Email OTP Registration (duplicate email, rate limit, wrong/expired OTP, resend, mid-way close & reopen, OTP API rejection)
+  const newEmail = 'newcomer@example.test';
+  const newPassword = `New-${randomUUID()}`;
+  await button('注册账户').click();
+  await field('邮箱').fill(alice.email);
+  await button('发送验证码').click();
+  await page
+    .getByRole('alert')
+    .getByText(/该邮箱已注册账户/)
+    .waitFor();
 
-  const signupLink = `${origin}/auth/callback?mode=signup#token_hash=fixture-signup`;
-  await mail.goto(signupLink);
-  await mail.getByRole('button', { name: '继续验证邮箱' }).click();
-  await mail.getByRole('heading', { name: newcomer.display }).waitFor();
-  const nextUrl = new URL(mail.url());
-  assert.equal(nextUrl.pathname, '/');
-  assert.equal(nextUrl.search, '');
-  await mail.getByRole('button', { name: '退出云端登录' }).click();
-  await mail.goto(signupLink);
-  await mail.getByRole('button', { name: '继续验证邮箱' }).click();
-  await mail.getByText(/已过期或已使用/).waitFor();
+  forceRateLimitNextSend = true;
+  await field('邮箱').fill(newEmail);
+  await button('发送验证码').click();
+  await page.getByRole('alert').getByText(/频繁/).waitFor();
+
+  await button('发送验证码').click();
+  await field('邮箱验证码').waitFor();
+
+  // Wrong code
+  await field('邮箱验证码').fill('999999');
+  await button('验证邮箱').click();
+  await page
+    .getByRole('alert')
+    .getByText(/验证码错误或已过期/)
+    .waitFor();
+
+  // Expire current code, test expired error, then fast-forward cooldown and resend!
+  otpCodes.get(`signup:${newEmail}`).expired = true;
+  await field('邮箱验证码').fill('246810');
+  await button('验证邮箱').click();
+  await page
+    .getByRole('alert')
+    .getByText(/验证码错误或已过期/)
+    .waitFor();
+
+  // Advance cooldown by reloading or resetting step? Let's click 更换邮箱 -> re-send cleanly or test resend!
+  await button('更换邮箱').click();
+  await field('邮箱').fill(newEmail);
+  await button('发送验证码').click();
+  await field('邮箱验证码').fill('246810');
+  await button('验证邮箱').click();
+  await field('账户名称').waitFor();
+
+  // Direct API call with signup OTP JWT must be denied!
+  const directOtpProfileInsert = await page.evaluate(
+    async ({ url, key, token }) => {
+      const res = await fetch(`${url}/rest/v1/workbench_profiles`, {
+        method: 'POST',
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ id: '00000000-0000-4000-8000-000000000099', account_name: 'Bad' }),
+      });
+      return res.status;
+    },
+    { url: project, key: 'sb_publishable_fixture_only', token: lastIssuedSignupOtpToken },
+  );
+  assert.equal(directOtpProfileInsert, 403);
+
+  // Close page mid-registration after OTP verification, reopen in same context -> resumes at 账户名称!
+  await page.close();
+  const reopened = await context.newPage();
+  reopened.setDefaultTimeout(15_000);
+  await reopened.goto(`${origin}/#/me/profile`);
+  await reopened.getByLabel('账户名称', { exact: true }).waitFor();
+  assert.equal(await reopened.getByLabel('已验证邮箱').inputValue(), newEmail);
+
+  await reopened.getByLabel('账户名称', { exact: true }).fill('JouCristian');
+  await reopened.getByRole('button', { name: '下一步', exact: true }).click();
+  await reopened
+    .getByRole('alert')
+    .getByText(/已保留/)
+    .waitFor();
+
+  await reopened.getByLabel('账户名称', { exact: true }).fill('  ＮewMobileUser  ');
+  await reopened.getByRole('button', { name: '下一步', exact: true }).click();
+  await reopened.getByLabel('密码', { exact: true }).fill(newPassword);
+  await reopened.getByLabel('确认密码', { exact: true }).fill(newPassword);
+  await reopened.getByRole('button', { name: '完成注册', exact: true }).click();
+
+  await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
+  assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
+
   console.log(
-    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} cloud auth UI against a mocked Supabase API`,
+    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email registration, OTP limits, mid-signup resume, password recovery/revocation, single account name rename, and read-only sync`,
   );
 } finally {
   await browser?.close();

@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   AppWindow,
@@ -22,8 +22,10 @@ import {
   LayoutGrid,
   Link2,
   Lock,
+  Mail,
   Monitor,
   Pipette,
+  RefreshCw,
   Share,
   Smartphone,
   Sparkles,
@@ -261,13 +263,11 @@ export function MeHomePage({
         <DefaultAvatar size="md" url={profile && cloudAvatar(profile.avatar_url)} />
         <div className="me-profile-meta">
           <div className="me-profile-name-row">
-            <strong>{profile?.display_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
+            <strong>{profile?.account_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
             <span className="me-pill">{profile ? '已登录' : demo ? '本机体验' : '账户管理'}</span>
           </div>
           <p>
-            {profile
-              ? `@${profile.account_name} · ${workspaceLabel(workspace)}`
-              : '演示空间 · 暂未同步'}
+            {profile ? `${profile.email} · ${workspaceLabel(workspace)}` : '演示空间 · 暂未同步'}
           </p>
         </div>
         <ChevronRight className="me-row-chevron" aria-hidden="true" />
@@ -400,15 +400,11 @@ export function ProfilePage({ workspace }: { workspace: WorkspaceView }) {
   );
 }
 
-type AuthForm = 'login' | 'reset' | 'setup' | 'invite' | 'recovery' | 'password';
-const authLabels: Record<AuthForm, string> = {
-  login: '登录',
-  reset: '发送重置邮件',
-  setup: '保存账户名称',
-  invite: '设置密码',
-  recovery: '保存新密码',
-  password: '修改密码',
-};
+type SignedOutFlow = 'login' | 'register' | 'reset';
+type RegisterStep = 'email' | 'otp' | 'name' | 'password';
+type ResetStep = 'email' | 'otp' | 'password';
+const RESEND_COOLDOWN_SECONDS = 60;
+
 const emailLinkLabels = {
   invite: { title: '确认测试账户邀请', accept: '继续设置密码' },
   recovery: { title: '确认密码重置链接', accept: '继续重置密码' },
@@ -417,14 +413,36 @@ const emailLinkLabels = {
 
 function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace: WorkspaceView }) {
   const { state, notice } = cloud;
-  const [form, setForm] = useState<AuthForm>('login');
+  const [flow, setFlow] = useState<SignedOutFlow>('login');
+  const [regStep, setRegStep] = useState<RegisterStep>('email');
+  const [regEmail, setRegEmail] = useState('');
+  const [regName, setRegName] = useState('');
+
+  const [resetStep, setResetStep] = useState<ResetStep>('email');
+  const [resetEmail, setResetEmail] = useState('');
+
+  const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [editingPassword, setEditingPassword] = useState(false);
-  const mode =
-    state.status === 'invite' || state.status === 'recovery' || state.status === 'setup'
-      ? state.status
-      : form;
+
+  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | null>(null);
+  const [pwdChangeSent, setPwdChangeSent] = useState(false);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldown((value) => (value > 1 ? value - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
+
+  useEffect(() => {
+    if (state.status !== 'register-resume') return;
+    setFlow('register');
+    setRegEmail(state.email);
+    setRegName(state.accountName);
+    setRegStep(state.accountName && !state.passwordReady ? 'password' : 'name');
+  }, [state]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -432,52 +450,125 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
     setError('');
     try {
       await action();
-    } catch (error) {
-      setError(error instanceof Error ? error.message : '操作未完成，请重试。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '操作未完成，请重试。');
     } finally {
       setBusy(false);
     }
   }
 
-  function renderForm(mode: AuthForm) {
-    const hasEmail = mode === 'login' || mode === 'reset';
-    const hasName = mode === 'setup';
-    const hasPassword = mode !== 'reset' && mode !== 'setup';
-    const newPassword = mode === 'invite' || mode === 'password' || mode === 'recovery';
-    function submit(event: FormEvent<HTMLFormElement>) {
-      event.preventDefault();
-      const target = event.currentTarget;
-      const fields = new FormData(target);
-      const value = (key: string) => String(fields.get(key) ?? '');
-      void run(async () => {
-        if (newPassword && value('password') !== value('confirm'))
-          throw new Error('两次输入的密码不一致。');
-        switch (mode) {
-          case 'login':
-            await cloud.login(value('email'), value('password'));
-            break;
-          case 'reset':
-            await cloud.requestReset(value('email'));
-            setForm('login');
-            break;
-          case 'setup':
-            await cloud.setup(value('name'));
-            break;
-          case 'invite':
-          case 'recovery':
-            await cloud.changePassword(value('password'));
-            break;
-          case 'password':
-            await cloud.changePassword(value('password'), value('current'));
-            setEditingPassword(false);
-            break;
-        }
-        target.reset();
-      });
+  function renderSignedOutForm() {
+    if (state.status === 'setup') {
+      return (
+        <form
+          className="me-cloud-form"
+          key="setup"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const target = event.currentTarget;
+            const name = String(new FormData(target).get('name') ?? '');
+            void run(async () => {
+              await cloud.setup(name);
+              target.reset();
+            });
+          }}
+        >
+          <label>
+            账户名称
+            <input
+              name="name"
+              autoComplete="off"
+              autoCapitalize="none"
+              defaultValue={state.name}
+              maxLength={32}
+              required
+            />
+          </label>
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            保存账户名称
+          </button>
+        </form>
+      );
     }
-    return (
-      <form className="me-cloud-form" onSubmit={submit} key={mode}>
-        {hasEmail && (
+
+    if (state.status === 'invite' || state.status === 'recovery') {
+      return (
+        <form
+          className="me-cloud-form"
+          key={state.status}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const target = event.currentTarget;
+            const fields = new FormData(target);
+            const password = String(fields.get('password') ?? '');
+            const confirm = String(fields.get('confirm') ?? '');
+            void run(async () => {
+              if (password !== confirm) throw new Error('两次输入的密码不一致。');
+              await cloud.completeLinkPassword(password);
+              target.reset();
+            });
+          }}
+        >
+          <label>
+            新密码
+            <input
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={128}
+              required
+            />
+          </label>
+          <label>
+            确认密码
+            <input
+              name="confirm"
+              type="password"
+              autoComplete="new-password"
+              maxLength={128}
+              required
+            />
+          </label>
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            {state.status === 'invite' ? '设置密码' : '保存新密码'}
+          </button>
+        </form>
+      );
+    }
+
+    const resumingRegister = state.status === 'register-resume';
+    const currentFlow: SignedOutFlow = resumingRegister ? 'register' : flow;
+    const passwordReady = resumingRegister && state.passwordReady;
+
+    if (currentFlow === 'login') {
+      return (
+        <form
+          className="me-cloud-form"
+          key="login"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const target = event.currentTarget;
+            const fields = new FormData(target);
+            void run(async () => {
+              await cloud.login(
+                String(fields.get('email') ?? ''),
+                String(fields.get('password') ?? ''),
+              );
+              target.reset();
+            });
+          }}
+        >
           <label>
             邮箱
             <input
@@ -489,40 +580,201 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               required
             />
           </label>
-        )}
-        {hasName && (
           <label>
-            账户名称
-            <input
-              name="name"
-              autoComplete="off"
-              autoCapitalize="none"
-              defaultValue={state.status === 'setup' ? state.name : ''}
-              maxLength={48}
-              required
-            />
-          </label>
-        )}
-        {mode === 'password' && (
-          <label>
-            当前密码
-            <input name="current" type="password" autoComplete="current-password" required />
-          </label>
-        )}
-        {hasPassword && (
-          <label>
-            {newPassword ? '新密码' : '密码'}
+            密码
             <input
               name="password"
               type="password"
-              autoComplete={newPassword ? 'new-password' : 'current-password'}
-              minLength={newPassword ? 10 : undefined}
+              autoComplete="current-password"
               maxLength={128}
               required
             />
           </label>
-        )}
-        {newPassword && (
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            登录
+          </button>
+        </form>
+      );
+    }
+
+    if (currentFlow === 'register') {
+      if (regStep === 'email' && !resumingRegister) {
+        return (
+          <form
+            className="me-cloud-form"
+            key="reg-email"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const email = String(new FormData(event.currentTarget).get('email') ?? '');
+              void run(async () => {
+                const normalized = await cloud.registerStart(email);
+                setRegEmail(normalized);
+                setRegName('');
+                setCooldown(RESEND_COOLDOWN_SECONDS);
+                setRegStep('otp');
+              });
+            }}
+          >
+            <label>
+              邮箱
+              <input
+                name="email"
+                type="email"
+                defaultValue={regEmail}
+                autoComplete="username"
+                autoCapitalize="none"
+                maxLength={254}
+                required
+              />
+            </label>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              发送验证码
+            </button>
+          </form>
+        );
+      }
+
+      if (regStep === 'otp' && !resumingRegister) {
+        return (
+          <form
+            className="me-cloud-form"
+            key="reg-otp"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const code = String(new FormData(event.currentTarget).get('code') ?? '');
+              void run(async () => {
+                const verifiedEmail = await cloud.registerVerify(regEmail, code);
+                setRegEmail(verifiedEmail);
+                setRegStep('name');
+              });
+            }}
+          >
+            <label>
+              验证邮箱
+              <input value={regEmail} readOnly />
+            </label>
+            <label>
+              邮箱验证码
+              <input
+                name="code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={8}
+                required
+              />
+            </label>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              验证邮箱
+            </button>
+          </form>
+        );
+      }
+
+      if (regStep === 'name') {
+        const targetEmail = resumingRegister ? state.email : regEmail;
+        return (
+          <form
+            className="me-cloud-form"
+            key="reg-name"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = String(new FormData(event.currentTarget).get('name') ?? '');
+              void run(async () => {
+                if (passwordReady) {
+                  await cloud.registerComplete(name, '');
+                  return;
+                }
+                const confirmed = await cloud.registerSetName(name);
+                setRegName(confirmed);
+                setRegStep('password');
+              });
+            }}
+          >
+            <label>
+              已验证邮箱
+              <input value={targetEmail} readOnly />
+            </label>
+            <label>
+              账户名称
+              <input
+                name="name"
+                autoComplete="off"
+                autoCapitalize="none"
+                defaultValue={resumingRegister ? state.accountName : regName}
+                maxLength={32}
+                required
+              />
+            </label>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              {passwordReady ? '完成设置' : '下一步'}
+            </button>
+          </form>
+        );
+      }
+
+      const activeName = regName || (resumingRegister ? state.accountName : '');
+      return (
+        <form
+          className="me-cloud-form"
+          key="reg-password"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const fields = new FormData(event.currentTarget);
+            const password = String(fields.get('password') ?? '');
+            const confirm = String(fields.get('confirm') ?? '');
+            void run(async () => {
+              if (password !== confirm) throw new Error('两次输入的密码不一致。');
+              try {
+                await cloud.registerComplete(activeName, password);
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : '';
+                if (
+                  msg.includes('账户名称已被使用') ||
+                  msg.includes('不可用') ||
+                  msg.includes('已保留')
+                ) {
+                  setRegStep('name');
+                }
+                throw err;
+              }
+            });
+          }}
+        >
+          <label>
+            账户名称
+            <input value={activeName} readOnly />
+          </label>
+          <label>
+            密码
+            <input
+              name="password"
+              type="password"
+              autoComplete="new-password"
+              minLength={10}
+              maxLength={128}
+              required
+            />
+          </label>
           <label>
             确认密码
             <input
@@ -533,20 +785,173 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               required
             />
           </label>
-        )}
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            完成注册
+          </button>
+        </form>
+      );
+    }
+
+    // Forgot password (`reset`)
+    if (resetStep === 'email') {
+      return (
+        <form
+          className="me-cloud-form"
+          key="reset-email"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const email = String(new FormData(event.currentTarget).get('email') ?? '');
+            void run(async () => {
+              const normalized = await cloud.passwordResetStart(email);
+              setResetEmail(normalized);
+              setCooldown(RESEND_COOLDOWN_SECONDS);
+              setResetStep('otp');
+            });
+          }}
+        >
+          <label>
+            邮箱
+            <input
+              name="email"
+              type="email"
+              defaultValue={resetEmail}
+              autoComplete="username"
+              autoCapitalize="none"
+              maxLength={254}
+              required
+            />
+          </label>
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            发送验证码
+          </button>
+        </form>
+      );
+    }
+
+    if (resetStep === 'otp') {
+      return (
+        <form
+          className="me-cloud-form"
+          key="reset-otp"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const code = String(new FormData(event.currentTarget).get('code') ?? '');
+            void run(async () => {
+              await cloud.passwordResetVerify(resetEmail, code);
+              setResetStep('password');
+            });
+          }}
+        >
+          <label>
+            接收邮箱
+            <input value={resetEmail} readOnly />
+          </label>
+          <label>
+            邮箱验证码
+            <input
+              name="code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={8}
+              required
+            />
+          </label>
+          {error && (
+            <p role="alert" className="me-sheet-text">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="workbench-detail-button" disabled={busy}>
+            验证验证码
+          </button>
+        </form>
+      );
+    }
+
+    return (
+      <form
+        className="me-cloud-form"
+        key="reset-password"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const fields = new FormData(event.currentTarget);
+          const password = String(fields.get('password') ?? '');
+          const confirm = String(fields.get('confirm') ?? '');
+          void run(async () => {
+            if (password !== confirm) throw new Error('两次输入的密码不一致。');
+            await cloud.passwordResetComplete(password);
+            setFlow('login');
+            setResetStep('email');
+          });
+        }}
+      >
+        <label>
+          新密码
+          <input
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            minLength={10}
+            maxLength={128}
+            required
+          />
+        </label>
+        <label>
+          确认密码
+          <input
+            name="confirm"
+            type="password"
+            autoComplete="new-password"
+            maxLength={128}
+            required
+          />
+        </label>
         {error && (
           <p role="alert" className="me-sheet-text">
             {error}
           </p>
         )}
         <button type="submit" className="workbench-detail-button" disabled={busy}>
-          {authLabels[mode]}
+          保存新密码
         </button>
       </form>
     );
   }
 
-  if (state.status !== 'ready')
+  if (state.status !== 'ready') {
+    const resumingRegister = state.status === 'register-resume';
+    const currentFlow: SignedOutFlow = resumingRegister ? 'register' : flow;
+    const sectionTitle =
+      state.status === 'setup'
+        ? '设置账户名称'
+        : state.status === 'invite'
+          ? '设置密码'
+          : state.status === 'recovery'
+            ? '保存新密码'
+            : currentFlow === 'register'
+              ? '创建邮箱账户'
+              : currentFlow === 'reset'
+                ? '重设密码'
+                : '邮箱账户登录';
+    const sectionFooter =
+      state.status === 'setup'
+        ? state.message
+        : state.status === 'register-resume'
+          ? (state.message ?? '已恢复上次验证进度，请继续完成账户名称与密码设置。')
+          : currentFlow === 'login'
+            ? '与 Windows 桌面端共用同一套邮箱与密码。'
+            : undefined;
+
     return (
       <div className="me-page me-subpage">
         {notice && (
@@ -626,36 +1031,122 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           </SettingsGroup>
         ) : (
           <>
-            <SettingsGroup
-              title={mode === 'login' || mode === 'reset' ? '云端账户' : authLabels[mode]}
-              footer={state.status === 'setup' ? state.message : undefined}
-            >
-              {renderForm(mode)}
+            <SettingsGroup title={sectionTitle} footer={sectionFooter}>
+              {renderSignedOutForm()}
             </SettingsGroup>
-            {state.status === 'signed-out' && (
-              <SettingsGroup footer={mode === 'login' ? '试用账户由管理员邀请。' : undefined}>
-                {mode !== 'login' && (
+
+            {(state.status === 'signed-out' || state.status === 'register-resume') && (
+              <SettingsGroup>
+                {currentFlow === 'login' && (
+                  <>
+                    <SettingsRow
+                      icon={<User />}
+                      label="注册账户"
+                      chevron
+                      onClick={() => {
+                        setError('');
+                        cloud.clearNotice();
+                        setRegStep('email');
+                        setFlow('register');
+                      }}
+                    />
+                    <SettingsRow
+                      icon={<Lock />}
+                      label="忘记密码"
+                      chevron
+                      onClick={() => {
+                        setError('');
+                        cloud.clearNotice();
+                        setResetStep('email');
+                        setFlow('reset');
+                      }}
+                    />
+                  </>
+                )}
+
+                {currentFlow === 'register' && regStep === 'otp' && !resumingRegister && (
                   <SettingsRow
-                    icon={<User />}
-                    label="返回登录"
+                    icon={<RefreshCw />}
+                    label={cooldown > 0 ? `重新发送验证码 (${cooldown}s)` : '重新发送验证码'}
+                    disabled={busy || cooldown > 0}
+                    onClick={() =>
+                      void run(async () => {
+                        await cloud.registerResend(regEmail);
+                        setCooldown(RESEND_COOLDOWN_SECONDS);
+                      })
+                    }
+                  />
+                )}
+
+                {currentFlow === 'register' && regStep === 'password' && (
+                  <SettingsRow
+                    icon={<AtSign />}
+                    label="修改账户名称"
+                    disabled={busy}
                     onClick={() => {
                       setError('');
-                      setForm('login');
+                      setRegStep('name');
                     }}
                   />
                 )}
-                {mode === 'login' && (
+
+                {currentFlow === 'register' && (resumingRegister || regStep !== 'email') && (
                   <SettingsRow
-                    icon={<Lock />}
-                    label="忘记密码"
+                    icon={<Mail />}
+                    label="更换邮箱"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await cloud.cancelRegistration();
+                        setRegEmail('');
+                        setRegName('');
+                        setCooldown(0);
+                        setRegStep('email');
+                        setFlow('register');
+                      })
+                    }
+                  />
+                )}
+
+                {currentFlow === 'reset' && resetStep === 'otp' && (
+                  <>
+                    <SettingsRow
+                      icon={<RefreshCw />}
+                      label={cooldown > 0 ? `重新发送验证码 (${cooldown}s)` : '重新发送验证码'}
+                      disabled={busy || cooldown > 0}
+                      onClick={() =>
+                        void run(async () => {
+                          await cloud.passwordResetStart(resetEmail);
+                          setCooldown(RESEND_COOLDOWN_SECONDS);
+                        })
+                      }
+                    />
+                    <SettingsRow
+                      icon={<Mail />}
+                      label="更换邮箱"
+                      disabled={busy}
+                      onClick={() => {
+                        setError('');
+                        setResetStep('email');
+                      }}
+                    />
+                  </>
+                )}
+
+                {currentFlow !== 'login' && !resumingRegister && (
+                  <SettingsRow
+                    icon={<User />}
+                    label="返回登录"
+                    disabled={busy}
                     onClick={() => {
                       setError('');
-                      setForm('reset');
+                      setFlow('login');
                     }}
                   />
                 )}
               </SettingsGroup>
             )}
+
             {(state.status === 'setup' ||
               state.status === 'invite' ||
               state.status === 'recovery') && (
@@ -670,9 +1161,10 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
             )}
           </>
         )}
-        <p className="me-page-footnote">当前工作台和日程使用演示数据。</p>
+        <p className="me-page-footnote">未完成登录时，工作台与日程展示本机演示数据。</p>
       </div>
     );
+  }
 
   const { profile } = state;
   const avatar = cloudAvatar(profile.avatar_url);
@@ -680,7 +1172,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
     <div className="me-page me-subpage">
       <div className="me-profile-hero">
         <DefaultAvatar size="lg" key={avatar ?? profile.id} url={avatar} />
-        <h2>{profile.display_name}</h2>
+        <h2>{profile.account_name}</h2>
         <p>云端账户 · {workspaceLabel(workspace)}</p>
       </div>
       <SettingsGroup title="基本信息">
@@ -689,8 +1181,17 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           label="头像"
           trailing={<DefaultAvatar size="sm" key={avatar ?? profile.id} url={avatar} />}
         />
-        <SettingsRow icon={<CreditCard />} label="显示名称" value={profile.display_name} />
-        <SettingsRow icon={<AtSign />} label="账户名称" value={profile.account_name} />
+        <SettingsRow
+          icon={<AtSign />}
+          label="账户名称"
+          value={profile.account_name}
+          chevron
+          onClick={() => {
+            setError('');
+            setActiveSheet('name');
+          }}
+        />
+        <SettingsRow icon={<Mail />} label="邮箱" value={profile.email} />
         <SettingsRow
           icon={<Link2 />}
           label="云端 UID"
@@ -700,11 +1201,13 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       <SettingsGroup title="安全与登录">
         <SettingsRow
           icon={<Lock />}
-          label="修改云端密码"
+          label="修改密码"
+          value="邮箱验证"
           chevron
           onClick={() => {
             setError('');
-            setEditingPassword(true);
+            setPwdChangeSent(false);
+            setActiveSheet('password');
           }}
         />
         <SettingsRow
@@ -719,19 +1222,152 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           {notice}
         </p>
       )}
-      {error && !editingPassword && (
+      {error && !activeSheet && (
         <p role="alert" className="me-page-footnote">
           {error}
         </p>
       )}
-      {editingPassword && (
+
+      {activeSheet === 'name' && (
         <MobileSheet
-          title="修改云端密码"
+          title="修改账户名称"
           onDismiss={() => {
-            if (!busy) setEditingPassword(false);
+            if (!busy) setActiveSheet(null);
           }}
         >
-          {renderForm('password')}
+          <form
+            className="me-cloud-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = String(new FormData(event.currentTarget).get('name') ?? '');
+              void run(async () => {
+                await cloud.updateAccountName(name);
+                setActiveSheet(null);
+              });
+            }}
+          >
+            <label>
+              账户名称
+              <input
+                name="name"
+                defaultValue={profile.account_name}
+                autoComplete="off"
+                autoCapitalize="none"
+                maxLength={32}
+                required
+              />
+            </label>
+            <p className="me-sheet-text">
+              3–32 位英文字母、数字、连字符或下划线，修改后不会改变云端 UID 或同步数据。
+            </p>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              保存账户名称
+            </button>
+          </form>
+        </MobileSheet>
+      )}
+
+      {activeSheet === 'password' && (
+        <MobileSheet
+          title="修改密码"
+          onDismiss={() => {
+            if (!busy) setActiveSheet(null);
+          }}
+        >
+          <form
+            className="me-cloud-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!pwdChangeSent) {
+                void run(async () => {
+                  await cloud.changePasswordStart();
+                  setPwdChangeSent(true);
+                  setCooldown(RESEND_COOLDOWN_SECONDS);
+                });
+                return;
+              }
+              const fields = new FormData(event.currentTarget);
+              const code = String(fields.get('code') ?? '');
+              const password = String(fields.get('password') ?? '');
+              const confirm = String(fields.get('confirm') ?? '');
+              void run(async () => {
+                if (password !== confirm) throw new Error('两次输入的密码不一致。');
+                await cloud.changePasswordComplete(code, password);
+                setActiveSheet(null);
+                setPwdChangeSent(false);
+              });
+            }}
+          >
+            <label>
+              验证邮箱
+              <input value={profile.email} readOnly />
+            </label>
+            {!pwdChangeSent ? (
+              <p className="me-sheet-text">
+                将向你的已验证邮箱发送一次性验证码。修改成功后，其他设备的续期会话将立即撤销。
+              </p>
+            ) : (
+              <>
+                <label>
+                  邮箱验证码
+                  <input
+                    name="code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={8}
+                    required
+                  />
+                </label>
+                <label>
+                  新密码
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={10}
+                    maxLength={128}
+                    required
+                  />
+                </label>
+                <label>
+                  确认密码
+                  <input
+                    name="confirm"
+                    type="password"
+                    autoComplete="new-password"
+                    maxLength={128}
+                    required
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="me-btn me-btn-secondary"
+                  disabled={busy || cooldown > 0}
+                  onClick={() =>
+                    void run(async () => {
+                      await cloud.changePasswordStart();
+                      setCooldown(RESEND_COOLDOWN_SECONDS);
+                    })
+                  }
+                >
+                  {cooldown > 0 ? `重新发送 (${cooldown}s)` : '重新发送验证码'}
+                </button>
+              </>
+            )}
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button type="submit" className="workbench-detail-button" disabled={busy}>
+              {pwdChangeSent ? '保存新密码' : '发送验证码'}
+            </button>
+          </form>
         </MobileSheet>
       )}
     </div>
@@ -1069,7 +1705,7 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
               ? '登录后可查看已同步的 Windows 数据'
               : workspace.syncedAt
                 ? `最近上传 ${new Date(workspace.syncedAt).toLocaleString('zh-CN')}`
-                : '在 Windows 设置中授权同步后，切换页面即可刷新。'}
+                : '在 Windows 登录并同步后，切换页面即可刷新。'}
           </p>
         </div>
         <span className="me-pill" role="status">
