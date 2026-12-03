@@ -1217,7 +1217,7 @@
 
 .workbench-sheet[data-kind='auth-legal'] {
   --sheet-enter: 540ms var(--auth-ease);
-  --sheet-exit: 620ms cubic-bezier(0.46, 0, 0.55, 1);
+  --sheet-exit: 620ms cubic-bezier(0.34, 0.18, 0.52, 1);
 }
 
 .workbench-sheet[data-kind='auth-legal'] .workbench-sheet-grip {

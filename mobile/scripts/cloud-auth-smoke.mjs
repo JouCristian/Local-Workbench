@@ -582,7 +582,7 @@ try {
     await privacySheet
       .locator('.workbench-sheet-panel')
       .evaluate((el) => getComputedStyle(el).animationTimingFunction),
-    'cubic-bezier(0.46, 0, 0.55, 1)',
+    'cubic-bezier(0.34, 0.18, 0.52, 1)',
   );
   await privacySheet.waitFor({ state: 'detached' });
   await button('使用条款').click();
