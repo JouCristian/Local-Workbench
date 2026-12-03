@@ -18,7 +18,7 @@ npm --prefix mobile run build
 npm --prefix mobile run preview
 ```
 
-脚本从桌面端的 `src/theme.css`、`src/domain/dates.ts` 和 `src-tauri/icons/source.svg` 复用设计、日期函数以及 Logo。移动端依赖由 `mobile/package-lock.json` 管理。`mobile/dist/` 含站点、预缓存清单、Manifest、Apple 图标和配套的竖屏启动图。
+脚本从桌面端的 `src/theme.css`、`src/domain/dates.ts` 和 `src-tauri/icons/source.svg` 复用设计、日期函数以及 Logo。移动端长期 UI/UX 设计参考与组件规范见 [DESIGN-REFERENCE.md](./DESIGN-REFERENCE.md)（纳入 gluestack UI 与 gluestack PWA 的开源设计规范）。移动端依赖由 `mobile/package-lock.json` 管理。`mobile/dist/` 含站点、预缓存清单、Manifest、Apple 图标和配套的竖屏启动图。
 
 ## Cloudflare Pages
 

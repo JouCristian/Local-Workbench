@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import {
   AlertCircle,
@@ -33,6 +34,7 @@ import './auth.css';
 
 const RESEND_COOLDOWN_SECONDS = 60;
 const PASSWORD_MIN_LENGTH = 10;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 type FlowView =
   | 'login'
@@ -107,6 +109,11 @@ function getAuthTransition(prev: AuthView, next: AuthView): ScreenTransition {
   return 'fade';
 }
 
+function isEmailFormatValid(input: string): boolean {
+  const trimmed = input.trim();
+  return trimmed.length <= 254 && EMAIL_RE.test(trimmed);
+}
+
 function isAccountNameLocallyValid(input: string): boolean {
   if (!input.trim()) return false;
   try {
@@ -125,10 +132,135 @@ function passwordChecks(password: string, confirm: string) {
   };
 }
 
-function ensureFieldVisible(element: HTMLElement) {
-  window.setTimeout(() => {
-    element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, 180);
+/**
+ * Smooth GPU-composited keyboard clearance for standalone auth screens.
+ * Keeps `.auth-frame` geometry invariant and glides `.auth-content` via translate3d
+ * so tapping inputs or dismissing the iOS keyboard never twitches or snaps.
+ */
+function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewKey: AuthView) {
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame) return;
+
+    const vv = window.visualViewport;
+    let restingHeight = Math.max(window.innerHeight, vv?.height ?? window.innerHeight);
+    let lastWidth = vv?.width ?? window.innerWidth;
+    let appliedShift = 0;
+    let rafId = 0;
+    let blurTimer = 0;
+
+    const setShift = (shiftPx: number, padPx: number) => {
+      const nextShift = Math.max(0, Math.round(shiftPx));
+      const nextPad = Math.max(0, Math.round(padPx));
+      appliedShift = nextShift;
+      const shiftStr = nextShift > 0 ? `${-nextShift}px` : '0px';
+      const padStr = nextPad > 0 ? `${nextPad}px` : '0px';
+      if (frame.style.getPropertyValue('--auth-kb-shift') !== shiftStr) {
+        frame.style.setProperty('--auth-kb-shift', shiftStr);
+      }
+      if (frame.style.getPropertyValue('--auth-kb-pad') !== padStr) {
+        frame.style.setProperty('--auth-kb-pad', padStr);
+      }
+    };
+
+    const getFocusedInput = (): HTMLElement | null => {
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && frame.contains(active)) return active;
+      return null;
+    };
+
+    const update = () => {
+      rafId = 0;
+      const width = vv?.width ?? window.innerWidth;
+      const visibleHeight = vv?.height ?? window.innerHeight;
+      if (Math.abs(width - lastWidth) > 2) {
+        lastWidth = width;
+        restingHeight = Math.max(window.innerHeight, visibleHeight);
+      }
+
+      const focused = getFocusedInput();
+      if (!focused) {
+        restingHeight = Math.max(restingHeight, visibleHeight, window.innerHeight);
+        setShift(0, 0);
+        return;
+      }
+
+      // Guard against browser outer-document pan when a fixed full-screen auth shell is active.
+      if (window.scrollY > 0) {
+        window.scrollTo(0, 0);
+      }
+
+      const kbHeight = Math.max(0, restingHeight - visibleHeight);
+      if (kbHeight < 100) {
+        setShift(0, 0);
+        return;
+      }
+
+      const screen = frame.querySelector<HTMLElement>('.auth-screen[data-current]');
+      const scroll = screen?.querySelector<HTMLElement>('.auth-scroll');
+      const content = screen?.querySelector<HTMLElement>('.auth-content');
+      if (!scroll || !content) {
+        setShift(0, kbHeight);
+        return;
+      }
+
+      const scrollRect = scroll.getBoundingClientRect();
+      const inputRect = focused.getBoundingClientRect();
+      // Recover unshifted coordinates so repeated viewport frames never oscillate.
+      const unshiftedInputBottom = inputRect.bottom + appliedShift;
+      const unshiftedInputTop = inputRect.top + appliedShift;
+
+      const visibleBottom = (vv?.offsetTop ?? 0) + visibleHeight;
+      // Leave comfortable breathing room below the active field for the next field or primary CTA.
+      const desiredBottom = visibleBottom - 76;
+      const neededLift = Math.max(0, unshiftedInputBottom - desiredBottom);
+      // Keep the focused input safely below the sticky top chrome.
+      const maxSafeLift = Math.max(0, unshiftedInputTop - (scrollRect.top + 14));
+      const targetLift = Math.min(neededLift, maxSafeLift);
+
+      setShift(targetLift, kbHeight);
+    };
+
+    const schedule = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(update);
+    };
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (!(event.target instanceof HTMLInputElement)) return;
+      if (blurTimer) {
+        window.clearTimeout(blurTimer);
+        blurTimer = 0;
+      }
+      schedule();
+    };
+
+    const onFocusOut = () => {
+      if (blurTimer) window.clearTimeout(blurTimer);
+      // Short debounce prevents down-then-up bounce when tapping directly from one input to another.
+      blurTimer = window.setTimeout(() => {
+        blurTimer = 0;
+        schedule();
+      }, 90);
+    };
+
+    setShift(0, 0);
+    frame.addEventListener('focusin', onFocusIn);
+    frame.addEventListener('focusout', onFocusOut);
+    vv?.addEventListener('resize', schedule);
+    vv?.addEventListener('scroll', schedule);
+    window.addEventListener('resize', schedule);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (blurTimer) window.clearTimeout(blurTimer);
+      frame.removeEventListener('focusin', onFocusIn);
+      frame.removeEventListener('focusout', onFocusOut);
+      vv?.removeEventListener('resize', schedule);
+      vv?.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      setShift(0, 0);
+    };
+  }, [frameRef, viewKey]);
 }
 
 function AuthBrandLockup({
@@ -153,45 +285,6 @@ function AuthBrandLockup({
   );
 }
 
-function AuthAmbientArc() {
-  return (
-    <div className="auth-ambient" aria-hidden="true">
-      <svg
-        className="auth-ambient-arc"
-        viewBox="0 0 600 160"
-        fill="none"
-        preserveAspectRatio="none"
-      >
-        <defs>
-          <linearGradient id="auth-arc-stroke" x1="0" y1="80" x2="600" y2="80" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#0a84ff" stopOpacity="0" />
-            <stop offset="22%" stopColor="#1b6ff0" stopOpacity="0.45" />
-            <stop offset="50%" stopColor="#52a8ff" stopOpacity="0.92" />
-            <stop offset="78%" stopColor="#1b6ff0" stopOpacity="0.45" />
-            <stop offset="100%" stopColor="#0a84ff" stopOpacity="0" />
-          </linearGradient>
-          <filter id="auth-arc-blur" x="-10%" y="-40%" width="120%" height="180%">
-            <feGaussianBlur stdDeviation="8" />
-          </filter>
-        </defs>
-        <path
-          d="M -20 42 Q 300 176 620 42"
-          stroke="url(#auth-arc-stroke)"
-          strokeWidth="12"
-          opacity="var(--auth-arc-glow-opacity)"
-          filter="url(#auth-arc-blur)"
-        />
-        <path
-          d="M -20 42 Q 300 176 620 42"
-          stroke="url(#auth-arc-stroke)"
-          strokeWidth="1.5"
-          opacity="var(--auth-arc-stroke-opacity)"
-        />
-      </svg>
-    </div>
-  );
-}
-
 function StepHeader({
   title,
   step,
@@ -204,7 +297,7 @@ function StepHeader({
   backDisabled?: boolean;
 }) {
   return (
-    <>
+    <div className="auth-chrome-top">
       <header className="auth-topbar">
         {onBack ? (
           <button
@@ -224,7 +317,13 @@ function StepHeader({
           {step} / 3
         </span>
       </header>
-      <div className="auth-progress" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step}>
+      <div
+        className="auth-progress"
+        role="progressbar"
+        aria-valuemin={1}
+        aria-valuemax={3}
+        aria-valuenow={step}
+      >
         {[1, 2, 3].map((segment) => (
           <div
             key={segment}
@@ -235,13 +334,13 @@ function StepHeader({
           </div>
         ))}
       </div>
-    </>
+    </div>
   );
 }
 
 function GlowingTile({ icon, badge }: { icon: ReactNode; badge?: ReactNode }) {
   return (
-    <div className="auth-icon-wrap" aria-hidden="true">
+    <div className="auth-icon-wrap auth-enter-1" aria-hidden="true">
       <div className="auth-icon-tile">
         {icon}
         {badge && <span className="auth-icon-badge">{badge}</span>}
@@ -313,7 +412,15 @@ function OtpCodeInput({
   disabled: boolean;
 }) {
   const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const [shaking, setShaking] = useState(false);
   const digits = Array.from({ length: 6 }, (_, i) => value[i] ?? '');
+
+  useEffect(() => {
+    if (shakeKey <= 0) return;
+    setShaking(false);
+    const id = window.requestAnimationFrame(() => setShaking(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [shakeKey]);
 
   function focusBox(index: number) {
     const clamped = Math.max(0, Math.min(5, index));
@@ -373,11 +480,11 @@ function OtpCodeInput({
 
   return (
     <div
-      key={shakeKey}
       className="auth-otp-group"
       role="group"
       aria-label="邮箱验证码"
-      data-shake={shakeKey > 0 ? '' : undefined}
+      data-shake={shaking ? '' : undefined}
+      onAnimationEnd={() => setShaking(false)}
     >
       {digits.map((digit, index) => (
         <input
@@ -402,10 +509,7 @@ function OtpCodeInput({
           onChange={(event) => handleChange(index, event.target.value)}
           onKeyDown={(event) => handleKeyDown(index, event)}
           onPaste={handlePaste}
-          onFocus={(event) => {
-            event.currentTarget.select();
-            ensureFieldVisible(event.currentTarget);
-          }}
+          onFocus={(event) => event.currentTarget.select()}
         />
       ))}
     </div>
@@ -470,8 +574,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   const [error, setError] = useState('');
   const [otpError, setOtpError] = useState(false);
   const [otpShakeKey, setOtpShakeKey] = useState(0);
+  const [formShaking, setFormShaking] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const frameRef = useRef<HTMLDivElement>(null);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
 
   const effectiveView: AuthView =
@@ -490,6 +596,8 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 : state.status === 'recovery' || state.status === 'invite'
                   ? 'reset-password'
                   : flowView;
+
+  useAuthKeyboardMotion(frameRef, effectiveView);
 
   const [transition, setTransition] = useState<{
     current: AuthView;
@@ -552,7 +660,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     refreshViewport();
   }, [effectiveView]);
 
-  async function run(action: () => Promise<void>, opts?: { shakeOtpOnError?: boolean }) {
+  async function run(
+    action: () => Promise<void>,
+    opts?: { shakeOtpOnError?: boolean; shakeFormOnError?: boolean },
+  ) {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -565,6 +676,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       if (opts?.shakeOtpOnError) {
         setOtpError(true);
         setOtpShakeKey((k) => k + 1);
+      } else if (opts?.shakeFormOnError !== false) {
+        setFormShaking(false);
+        window.requestAnimationFrame(() => setFormShaking(true));
       }
     } finally {
       setBusy(false);
@@ -574,6 +688,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   function goTo(next: FlowView) {
     setError('');
     setOtpError(false);
+    setFormShaking(false);
     cloud.clearNotice();
     setFlowView(next);
   }
@@ -581,6 +696,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   function returnToLoginFromSuccess(prefillEmail?: string) {
     setError('');
     setOtpError(false);
+    setFormShaking(false);
     if (prefillEmail) setLoginEmail(prefillEmail);
     setLoginPassword('');
     setRegOtp('');
@@ -603,15 +719,18 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     }
     if (view === 'register-details') {
       return () => {
-        void run(async () => {
-          await cloud.cancelRegistration();
-          setRegOtp('');
-          setRegName('');
-          setRegPassword('');
-          setRegConfirm('');
-          setCooldown(0);
-          setFlowView('register-email');
-        });
+        void run(
+          async () => {
+            await cloud.cancelRegistration();
+            setRegOtp('');
+            setRegName('');
+            setRegPassword('');
+            setRegConfirm('');
+            setCooldown(0);
+            setFlowView('register-email');
+          },
+          { shakeFormOnError: false },
+        );
       };
     }
     if (view === 'reset-email') return () => goTo('login');
@@ -624,12 +743,15 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'reset-password') {
       if (state.status === 'recovery' || state.status === 'invite') {
         return () => {
-          void run(async () => {
-            await cloud.logout();
-            setResetPassword('');
-            setResetConfirm('');
-            setFlowView('login');
-          });
+          void run(
+            async () => {
+              await cloud.logout();
+              setResetPassword('');
+              setResetConfirm('');
+              setFlowView('login');
+            },
+            { shakeFormOnError: false },
+          );
         };
       }
       return () => {
@@ -668,19 +790,27 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }
 
   function renderView(view: AuthView, active: boolean) {
+    const shakeAttr = active && formShaking ? '' : undefined;
+    const clearFormShake = () => setFormShaking(false);
+
     /* 1. 独立登录界面 */
     if (view === 'login') {
+      const emailValid = isEmailFormatValid(loginEmail);
       return (
         <div className="auth-scroll">
           <div className="auth-content auth-content-login">
-            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
-            <header className="auth-header">
+            <div className="auth-enter-1">
+              <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
+            </div>
+            <header className="auth-header auth-enter-2">
               <h1 className="auth-title">欢迎回来</h1>
               <p className="auth-subtitle">登录你的个人工作台</p>
             </header>
 
             <form
-              className="auth-form"
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
               noValidate
               onSubmit={(event: FormEvent<HTMLFormElement>) => {
                 event.preventDefault();
@@ -692,7 +822,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 });
               }}
             >
-              <label className="auth-field">
+              <label
+                className="auth-field"
+                data-error={active && error && !emailValid ? '' : undefined}
+              >
                 <span className="auth-field-icon" aria-hidden="true">
                   <Mail />
                 </span>
@@ -708,10 +841,17 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   spellCheck={false}
                   maxLength={254}
                   value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                  onChange={(e) => {
+                    setLoginEmail(e.target.value);
+                    if (error) setError('');
+                  }}
                   required
                 />
+                {emailValid && (
+                  <span className="auth-valid-check" aria-hidden="true">
+                    <Check />
+                  </span>
+                )}
               </label>
 
               <div className="auth-field">
@@ -727,8 +867,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   autoComplete="current-password"
                   maxLength={128}
                   value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    if (error) setError('');
+                  }}
                   required
                 />
                 <button
@@ -760,7 +902,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               <PrimaryButton label="登录" loadingLabel="正在登录…" busy={busy} />
             </form>
 
-            <div className="auth-inline-prompt">
+            <div className="auth-inline-prompt auth-enter-4">
               <span>还没有账户？</span>
               <button
                 type="button"
@@ -772,7 +914,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </button>
             </div>
 
-            <footer className="auth-footer">
+            <footer className="auth-footer auth-enter-4">
               <a href="/privacy.html">隐私政策</a>
               <span aria-hidden="true">·</span>
               <a href="/beta.html">使用条款</a>
@@ -784,6 +926,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
     /* 2. 注册：输入邮箱 (1 / 3) */
     if (view === 'register-email') {
+      const emailValid = isEmailFormatValid(regEmail);
       return (
         <>
           <StepHeader
@@ -795,7 +938,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-step">
               <GlowingTile icon={<Mail />} />
-              <header className="auth-header">
+              <header className="auth-header auth-enter-2">
                 <h1 className="auth-title">注册账号</h1>
                 <p className="auth-subtitle">
                   当前仅支持邮箱注册，
@@ -805,7 +948,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
+                data-shake={shakeAttr}
+                onAnimationEnd={clearFormShake}
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -821,7 +966,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   });
                 }}
               >
-                <label className="auth-field">
+                <label
+                  className="auth-field"
+                  data-error={active && error ? '' : undefined}
+                >
                   <span className="auth-field-icon" aria-hidden="true">
                     <Mail />
                   </span>
@@ -837,10 +985,17 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     spellCheck={false}
                     maxLength={254}
                     value={regEmail}
-                    onChange={(e) => setRegEmail(e.target.value)}
-                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    onChange={(e) => {
+                      setRegEmail(e.target.value);
+                      if (error) setError('');
+                    }}
                     required
                   />
+                  {emailValid && (
+                    <span className="auth-valid-check" aria-hidden="true">
+                      <Check />
+                    </span>
+                  )}
                 </label>
 
                 {renderErrorBanner(active)}
@@ -848,7 +1003,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
               </form>
 
-              <div className="auth-secondary-stack">
+              <div className="auth-secondary-stack auth-enter-4">
                 <button
                   type="button"
                   className="auth-link-btn"
@@ -859,7 +1014,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 </button>
               </div>
 
-              <footer className="auth-footer">
+              <footer className="auth-footer auth-enter-4">
                 <ShieldCheck aria-hidden="true" />
                 <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
               </footer>
@@ -882,7 +1037,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-step">
               <GlowingTile icon={<Mail />} badge={<Check />} />
-              <header className="auth-header auth-header-compact">
+              <header className="auth-header auth-header-compact auth-enter-2">
                 <h1 className="auth-title">验证邮箱</h1>
                 <p className="auth-subtitle">
                   验证码已发送至
@@ -891,7 +1046,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -924,7 +1079,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
               </form>
 
-              <div className="auth-secondary-stack">
+              <div className="auth-secondary-stack auth-enter-4">
                 {cooldown > 0 ? (
                   <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
                 ) : (
@@ -933,10 +1088,13 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     className="auth-link-btn"
                     disabled={busy}
                     onClick={() =>
-                      void run(async () => {
-                        await cloud.registerResend(regEmail);
-                        setCooldown(RESEND_COOLDOWN_SECONDS);
-                      })
+                      void run(
+                        async () => {
+                          await cloud.registerResend(regEmail);
+                          setCooldown(RESEND_COOLDOWN_SECONDS);
+                        },
+                        { shakeFormOnError: false },
+                      )
                     }
                   >
                     重新发送验证码
@@ -979,7 +1137,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-dense">
               <GlowingTile icon={<User />} badge={<Plus />} />
-              <header className="auth-header auth-header-compact">
+              <header className="auth-header auth-header-compact auth-enter-2">
                 <h1 className="auth-title">设置账户信息</h1>
                 <div className="auth-verified-pill">
                   <span className="auth-verified-dot" aria-hidden="true">
@@ -1003,7 +1161,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
+                data-shake={shakeAttr}
+                onAnimationEnd={clearFormShake}
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1043,8 +1203,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                       spellCheck={false}
                       maxLength={32}
                       value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      onChange={(e) => {
+                        setRegName(e.target.value);
+                        if (error) setError('');
+                      }}
                       required
                     />
                   </span>
@@ -1067,8 +1229,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                           autoComplete="new-password"
                           maxLength={128}
                           value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                          onChange={(e) => {
+                            setRegPassword(e.target.value);
+                            if (error) setError('');
+                          }}
                           required
                         />
                       </label>
@@ -1098,8 +1262,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                           autoComplete="new-password"
                           maxLength={128}
                           value={regConfirm}
-                          onChange={(e) => setRegConfirm(e.target.value)}
-                          onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                          onChange={(e) => {
+                            setRegConfirm(e.target.value);
+                            if (error) setError('');
+                          }}
                           required
                         />
                       </label>
@@ -1130,11 +1296,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
                 {renderErrorBanner(active, resumeMessage)}
 
-                <PrimaryButton
-                  label="创建账户"
-                  loadingLabel="正在创建账户…"
-                  busy={busy}
-                />
+                <PrimaryButton label="创建账户" loadingLabel="正在创建账户…" busy={busy} />
               </form>
             </div>
           </div>
@@ -1200,6 +1362,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
     /* 6. 找回密码：输入邮箱 (1 / 3) */
     if (view === 'reset-email') {
+      const emailValid = isEmailFormatValid(resetEmail);
       return (
         <>
           <StepHeader
@@ -1211,7 +1374,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-step">
               <GlowingTile icon={<Lock />} />
-              <header className="auth-header">
+              <header className="auth-header auth-enter-2">
                 <h1 className="auth-title">重置你的密码</h1>
                 <p className="auth-subtitle">
                   输入注册时使用的邮箱，我们将发送验证码以验证你的身份。
@@ -1219,7 +1382,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
+                data-shake={shakeAttr}
+                onAnimationEnd={clearFormShake}
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1234,7 +1399,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   });
                 }}
               >
-                <label className="auth-field">
+                <label
+                  className="auth-field"
+                  data-error={active && error ? '' : undefined}
+                >
                   <span className="auth-field-icon" aria-hidden="true">
                     <Mail />
                   </span>
@@ -1250,10 +1418,17 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     spellCheck={false}
                     maxLength={254}
                     value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    onChange={(e) => {
+                      setResetEmail(e.target.value);
+                      if (error) setError('');
+                    }}
                     required
                   />
+                  {emailValid && (
+                    <span className="auth-valid-check" aria-hidden="true">
+                      <Check />
+                    </span>
+                  )}
                 </label>
 
                 {renderErrorBanner(active)}
@@ -1261,7 +1436,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
               </form>
 
-              <div className="auth-secondary-stack">
+              <div className="auth-secondary-stack auth-enter-4">
                 <button
                   type="button"
                   className="auth-link-btn"
@@ -1272,7 +1447,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 </button>
               </div>
 
-              <footer className="auth-footer">
+              <footer className="auth-footer auth-enter-4">
                 <ShieldCheck aria-hidden="true" />
                 <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
               </footer>
@@ -1295,7 +1470,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-step">
               <GlowingTile icon={<Mail />} badge={<Check />} />
-              <header className="auth-header auth-header-compact">
+              <header className="auth-header auth-header-compact auth-enter-2">
                 <h1 className="auth-title">验证邮箱</h1>
                 <p className="auth-subtitle">
                   验证码已发送至
@@ -1304,7 +1479,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1337,7 +1512,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
               </form>
 
-              <div className="auth-secondary-stack">
+              <div className="auth-secondary-stack auth-enter-4">
                 {cooldown > 0 ? (
                   <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
                 ) : (
@@ -1346,10 +1521,13 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     className="auth-link-btn"
                     disabled={busy}
                     onClick={() =>
-                      void run(async () => {
-                        await cloud.passwordResetStart(resetEmail);
-                        setCooldown(RESEND_COOLDOWN_SECONDS);
-                      })
+                      void run(
+                        async () => {
+                          await cloud.passwordResetStart(resetEmail);
+                          setCooldown(RESEND_COOLDOWN_SECONDS);
+                        },
+                        { shakeFormOnError: false },
+                      )
                     }
                   >
                     重新发送验证码
@@ -1390,7 +1568,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           <div className="auth-scroll">
             <div className="auth-content auth-content-step">
               <GlowingTile icon={<Lock />} badge={<RefreshCw />} />
-              <header className="auth-header auth-header-compact">
+              <header className="auth-header auth-header-compact auth-enter-2">
                 <h1 className="auth-title">{isInvite ? '设置登录密码' : '设置新密码'}</h1>
                 <p className="auth-subtitle">
                   {isInvite
@@ -1400,7 +1578,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </header>
 
               <form
-                className="auth-form"
+                className="auth-form auth-enter-3"
+                data-shake={shakeAttr}
+                onAnimationEnd={clearFormShake}
                 noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -1434,8 +1614,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                       autoComplete="new-password"
                       maxLength={128}
                       value={resetPassword}
-                      onChange={(e) => setResetPassword(e.target.value)}
-                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      onChange={(e) => {
+                        setResetPassword(e.target.value);
+                        if (error) setError('');
+                      }}
                       required
                     />
                   </label>
@@ -1465,8 +1647,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                       autoComplete="new-password"
                       maxLength={128}
                       value={resetConfirm}
-                      onChange={(e) => setResetConfirm(e.target.value)}
-                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      onChange={(e) => {
+                        setResetConfirm(e.target.value);
+                        if (error) setError('');
+                      }}
                       required
                     />
                   </label>
@@ -1569,13 +1753,13 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
         <div className="auth-scroll">
           <div className="auth-content auth-content-login">
             <GlowingTile icon={<Mail />} badge={<Check />} />
-            <header className="auth-header">
+            <header className="auth-header auth-enter-2">
               <h1 className="auth-title">{copy.title}</h1>
               <p className="auth-subtitle">{copy.subtitle}</p>
             </header>
 
             <form
-              className="auth-form"
+              className="auth-form auth-enter-3"
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1600,7 +1784,6 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     maxLength={254}
                     value={confirmLinkEmail}
                     onChange={(e) => setConfirmLinkEmail(e.target.value)}
-                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
                     required
                   />
                 </label>
@@ -1611,12 +1794,12 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               <PrimaryButton label={copy.accept} loadingLabel="正在验证…" busy={busy} />
             </form>
 
-            <div className="auth-secondary-stack">
+            <div className="auth-secondary-stack auth-enter-4">
               <button
                 type="button"
                 className="auth-link-btn"
                 disabled={busy}
-                onClick={() => void run(() => cloud.finishLink(false))}
+                onClick={() => void run(() => cloud.finishLink(false), { shakeFormOnError: false })}
               >
                 取消
               </button>
@@ -1633,7 +1816,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
         <div className="auth-scroll">
           <div className="auth-content auth-content-login">
             <GlowingTile icon={<User />} badge={<Plus />} />
-            <header className="auth-header">
+            <header className="auth-header auth-enter-2">
               <h1 className="auth-title">设置账户名称</h1>
               <p className="auth-subtitle">
                 {state.message ?? '为你的云端工作台设置唯一的账户名称。'}
@@ -1641,7 +1824,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
             </header>
 
             <form
-              className="auth-form"
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
               noValidate
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1660,7 +1845,6 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     maxLength={32}
                     value={setupName}
                     onChange={(e) => setSetupName(e.target.value)}
-                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
                     required
                   />
                 </span>
@@ -1676,12 +1860,12 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               <PrimaryButton label="保存账户名称" loadingLabel="正在保存…" busy={busy} />
             </form>
 
-            <div className="auth-secondary-stack">
+            <div className="auth-secondary-stack auth-enter-4">
               <button
                 type="button"
                 className="auth-link-btn"
                 disabled={busy}
-                onClick={() => void run(cloud.logout)}
+                onClick={() => void run(cloud.logout, { shakeFormOnError: false })}
               >
                 退出云端登录
               </button>
@@ -1696,30 +1880,30 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       <div className="auth-scroll">
         <div className="auth-content auth-content-login">
           <GlowingTile icon={<AlertCircle />} />
-          <header className="auth-header">
+          <header className="auth-header auth-enter-2">
             <h1 className="auth-title">暂时无法连接云端</h1>
             <p className="auth-subtitle">
               {state.status === 'error' ? state.message : '请检查网络连接后重试。'}
             </p>
           </header>
 
-          <div className="auth-form">
+          <div className="auth-form auth-enter-3">
             {renderErrorBanner(active)}
             <PrimaryButton
               type="button"
               label="重新连接"
               loadingLabel="正在重连…"
               busy={busy}
-              onClick={() => void run(cloud.retry)}
+              onClick={() => void run(cloud.retry, { shakeFormOnError: false })}
             />
           </div>
 
-          <div className="auth-secondary-stack">
+          <div className="auth-secondary-stack auth-enter-4">
             <button
               type="button"
               className="auth-link-btn"
               disabled={busy}
-              onClick={() => void run(cloud.logout)}
+              onClick={() => void run(cloud.logout, { shakeFormOnError: false })}
             >
               退出云端登录
             </button>
@@ -1735,8 +1919,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     : [transition.current];
 
   return (
-    <div className="auth-frame" data-auth-screen={transition.current}>
-      <AuthAmbientArc />
+    <div ref={frameRef} className="auth-frame" data-auth-screen={transition.current}>
       <main
         className="auth-screen-stack"
         id="main"

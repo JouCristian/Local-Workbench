@@ -509,11 +509,41 @@ try {
     await firstBox.fill(code);
   }
 
-  // 1. Standalone login gate (no Tab Bar / workspace nav), validation & Alice synced workspace + tab-switch refresh
+  // 1. Standalone login gate (no Tab Bar / workspace nav / bottom arc), smooth keyboard lift, validation & Alice synced workspace
   await page.goto(`${origin}/`);
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
+
+  // Verify smooth GPU keyboard glide without abrupt padding-top snaps
+  const kbMetrics = await page.evaluate(async () => {
+    const frame = document.querySelector('.auth-frame');
+    const content = document.querySelector('.auth-content');
+    const input = document.querySelector('input[name="password"]');
+    const beforePaddingTop = getComputedStyle(content).paddingTop;
+    const transitionProp = getComputedStyle(content).transitionProperty;
+    input.focus();
+    Object.defineProperty(visualViewport, 'height', {
+      configurable: true,
+      get: () => innerHeight - 320,
+    });
+    visualViewport.dispatchEvent(new Event('resize'));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const duringPaddingTop = getComputedStyle(content).paddingTop;
+    const duringPad = frame.style.getPropertyValue('--auth-kb-pad');
+    input.blur();
+    delete visualViewport.height;
+    visualViewport.dispatchEvent(new Event('resize'));
+    await new Promise((r) => setTimeout(r, 140));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const afterShift = frame.style.getPropertyValue('--auth-kb-shift');
+    return { beforePaddingTop, duringPaddingTop, duringPad, afterShift, transitionProp };
+  });
+  assert.equal(kbMetrics.beforePaddingTop, kbMetrics.duringPaddingTop);
+  assert.equal(kbMetrics.duringPad, '320px');
+  assert.equal(kbMetrics.afterShift, '0px');
+  assert.match(kbMetrics.transitionProp, /transform/);
   await login(alice.email, 'incorrect-fixture-password');
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
   await login(unverified.email, basePassword);
@@ -671,7 +701,7 @@ try {
   await fillOtp(page, '000000');
   await button('验证').click();
   await page.getByRole('alert').getByText(/验证码错误或已过期/).waitFor();
-  await page.locator('.auth-otp-group[data-shake]').waitFor();
+  await page.locator('.auth-otp-cell[data-error]').first().waitFor();
   await fillOtp(page, '654321');
   await button('验证').click();
   await page.getByRole('heading', { name: '设置新密码', exact: true }).waitFor();
@@ -713,14 +743,14 @@ try {
   await button('发送验证码').click();
   await page.getByRole('heading', { name: '验证邮箱', exact: true }).waitFor();
 
-  // Wrong code triggers shake
+  // Wrong code triggers error highlight & shake
   await fillOtp(page, '999999');
   await button('验证').click();
   await page
     .getByRole('alert')
     .getByText(/验证码错误或已过期/)
     .waitFor();
-  await page.locator('.auth-otp-group[data-shake]').waitFor();
+  await page.locator('.auth-otp-cell[data-error]').first().waitFor();
 
   // Expire current code, test expired error, then change email & re-send
   otpCodes.get(`signup:${newEmail}`).expired = true;
