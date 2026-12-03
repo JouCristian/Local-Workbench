@@ -1023,18 +1023,43 @@ try {
       );
     });
   assert(await checkFooter());
-  await oldDevice.getByRole('button', { name: '使用条款' }).click();
-  const standaloneTerms = oldDevice.getByRole('dialog', { name: '使用条款' });
-  await standaloneTerms.getByRole('heading', { name: '账户与验证码' }).waitFor();
-  await oldDevice.waitForFunction(
-    () =>
-      Math.abs(
-        document.querySelector('.workbench-sheet-panel').getBoundingClientRect().bottom -
-          screen.height,
-      ) < 1,
-  );
-  await standaloneTerms.getByRole('button', { name: '关闭文档' }).click();
-  await standaloneTerms.waitFor({ state: 'detached' });
+  const standaloneThemeColor = oldDevice.locator('meta[name="theme-color"]');
+  for (const [label, heading] of [
+    ['使用条款', '账户与验证码'],
+    ['隐私政策', '账户与邮箱'],
+  ]) {
+    await oldDevice.getByRole('button', { name: label, exact: true }).click();
+    const legalSheet = oldDevice.getByRole('dialog', { name: label });
+    await legalSheet.getByRole('heading', { name: heading }).waitFor();
+    assert.equal(await standaloneThemeColor.getAttribute('content'), '#1c1c1e');
+    assert.deepEqual(
+      await legalSheet.locator('.workbench-sheet-panel').evaluate((panel) => {
+        const background = (element) => getComputedStyle(element).backgroundColor;
+        return [
+          panel,
+          document.documentElement,
+          document.body,
+          document.querySelector('.auth-frame'),
+        ].map(background);
+      }),
+      ['rgb(28, 28, 30)', 'rgb(28, 28, 30)', 'rgb(28, 28, 30)', 'rgb(0, 0, 0)'],
+      'the native canvas must match the sheet while the login frame stays black',
+    );
+    await oldDevice.waitForFunction(
+      () =>
+        Math.abs(
+          document.querySelector('.workbench-sheet-panel').getBoundingClientRect().bottom -
+            screen.height,
+        ) < 1,
+    );
+    await legalSheet.getByRole('button', { name: '关闭文档' }).click();
+    await legalSheet.waitFor({ state: 'detached' });
+    assert.equal(await standaloneThemeColor.getAttribute('content'), '#000000');
+    assert.equal(
+      await oldDevice.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),
+      'rgb(0, 0, 0)',
+    );
+  }
   await oldDevice.getByRole('button', { name: '创建账户' }).click();
   await oldDevice.getByRole('heading', { name: '注册账号', exact: true }).waitFor();
   assert(await checkFooter());

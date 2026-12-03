@@ -84,6 +84,11 @@ body,
   --system-background: #000;
 }
 
+:root[data-ios-standalone]:has(.workbench-sheet[data-kind='auth-legal'][open]) {
+  --system-background: var(--bg-surface);
+  background-color: var(--system-background);
+}
+
 *,
 *::before,
 *::after {
