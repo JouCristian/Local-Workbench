@@ -516,7 +516,12 @@ try {
   assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
 
-  // Verify smooth GPU keyboard glide without abrupt padding-top snaps
+  // Verify smooth GPU keyboard glide, WebKit pan compensation, and circular valid-email checkmark
+  await field('邮箱地址').fill('valid@example.test');
+  const checkBox = await page.locator('.auth-valid-check').first().boundingBox();
+  assert(checkBox && Math.abs(checkBox.width - checkBox.height) < 1, 'valid checkmark must be circular');
+  await field('邮箱地址').fill('');
+
   const kbMetrics = await page.evaluate(async () => {
     const frame = document.querySelector('.auth-frame');
     const content = document.querySelector('.auth-content');
@@ -528,21 +533,30 @@ try {
       configurable: true,
       get: () => innerHeight - 320,
     });
+    Object.defineProperty(visualViewport, 'offsetTop', {
+      configurable: true,
+      get: () => 140,
+    });
     visualViewport.dispatchEvent(new Event('resize'));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const duringPaddingTop = getComputedStyle(content).paddingTop;
     const duringPad = frame.style.getPropertyValue('--auth-kb-pad');
+    const duringVvTop = frame.style.getPropertyValue('--auth-vv-top');
     input.blur();
     delete visualViewport.height;
+    delete visualViewport.offsetTop;
     visualViewport.dispatchEvent(new Event('resize'));
     await new Promise((r) => setTimeout(r, 140));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const afterShift = frame.style.getPropertyValue('--auth-kb-shift');
-    return { beforePaddingTop, duringPaddingTop, duringPad, afterShift, transitionProp };
+    const afterVvTop = frame.style.getPropertyValue('--auth-vv-top');
+    return { beforePaddingTop, duringPaddingTop, duringPad, duringVvTop, afterShift, afterVvTop, transitionProp };
   });
   assert.equal(kbMetrics.beforePaddingTop, kbMetrics.duringPaddingTop);
   assert.equal(kbMetrics.duringPad, '320px');
+  assert.equal(kbMetrics.duringVvTop, '140px');
   assert.equal(kbMetrics.afterShift, '0px');
+  assert.equal(kbMetrics.afterVvTop, '0px');
   assert.match(kbMetrics.transitionProp, /transform/);
   await login(alice.email, 'incorrect-fixture-password');
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
@@ -691,13 +705,20 @@ try {
   await oldDevice.getByText(/登录状态已失效/).waitFor();
   await oldDeviceContext.close();
 
-  // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1)
+  // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1) with persistent step header
   await button('退出云端登录').click();
   await button('忘记密码?').click();
   await page.getByRole('heading', { name: '重置你的密码', exact: true }).waitFor();
+  assert.equal(await page.locator('.auth-chrome-top .auth-progress-track[data-filled]').count(), 1);
+  const stepHeaderHandle = await page.locator('.auth-chrome-top').elementHandle();
   await field('邮箱地址').fill(bob.email);
   await button('发送验证码').click();
   await page.getByRole('heading', { name: '验证邮箱', exact: true }).waitFor();
+  assert(
+    await stepHeaderHandle.evaluate((el) => el === document.querySelector('.auth-chrome-top')),
+    'step header must stay mounted across step transitions',
+  );
+  assert.equal(await page.locator('.auth-chrome-top .auth-progress-track[data-filled]').count(), 2);
   await fillOtp(page, '000000');
   await button('验证').click();
   await page.getByRole('alert').getByText(/验证码错误或已过期/).waitFor();

@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -109,6 +110,30 @@ function getAuthTransition(prev: AuthView, next: AuthView): ScreenTransition {
   return 'fade';
 }
 
+function getStepHeaderMeta(
+  view: AuthView,
+  isInvite: boolean,
+): { title: string; step: 1 | 2 | 3 } | null {
+  switch (view) {
+    case 'register-email':
+      return { title: '创建账户', step: 1 };
+    case 'register-otp':
+      return { title: '创建账户', step: 2 };
+    case 'register-details':
+      return { title: '创建账户', step: 3 };
+    case 'reset-email':
+      return { title: '找回密码', step: 1 };
+    case 'reset-otp':
+      return { title: '找回密码', step: 2 };
+    case 'reset-password':
+      return { title: isInvite ? '设置密码' : '找回密码', step: 3 };
+    case 'reset-success':
+      return { title: '找回密码', step: 3 };
+    default:
+      return null;
+  }
+}
+
 function isEmailFormatValid(input: string): boolean {
   const trimmed = input.trim();
   return trimmed.length <= 254 && EMAIL_RE.test(trimmed);
@@ -133,9 +158,9 @@ function passwordChecks(password: string, confirm: string) {
 }
 
 /**
- * Smooth GPU-composited keyboard clearance for standalone auth screens.
- * Keeps `.auth-frame` geometry invariant and glides `.auth-content` via translate3d
- * so tapping inputs or dismissing the iOS keyboard never twitches or snaps.
+ * Neutralizes iOS WebKit's native visualViewport pan synchronously and only applies
+ * a gentle GPU-composited translate3d lift when the focused input would genuinely
+ * be occluded by the soft keyboard.
  */
 function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewKey: AuthView) {
   useEffect(() => {
@@ -149,18 +174,24 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
     let rafId = 0;
     let blurTimer = 0;
 
+    const setVar = (name: string, value: string) => {
+      if (frame.style.getPropertyValue(name) !== value) {
+        frame.style.setProperty(name, value);
+      }
+    };
+
+    const syncPan = () => {
+      if (!vv) return;
+      const offsetTop = Math.max(0, vv.offsetTop || Math.max(0, vv.pageTop - window.scrollY));
+      setVar('--auth-vv-top', offsetTop >= 0.5 ? `${offsetTop}px` : '0px');
+    };
+
     const setShift = (shiftPx: number, padPx: number) => {
       const nextShift = Math.max(0, Math.round(shiftPx));
       const nextPad = Math.max(0, Math.round(padPx));
       appliedShift = nextShift;
-      const shiftStr = nextShift > 0 ? `${-nextShift}px` : '0px';
-      const padStr = nextPad > 0 ? `${nextPad}px` : '0px';
-      if (frame.style.getPropertyValue('--auth-kb-shift') !== shiftStr) {
-        frame.style.setProperty('--auth-kb-shift', shiftStr);
-      }
-      if (frame.style.getPropertyValue('--auth-kb-pad') !== padStr) {
-        frame.style.setProperty('--auth-kb-pad', padStr);
-      }
+      setVar('--auth-kb-shift', nextShift > 0 ? `${-nextShift}px` : '0px');
+      setVar('--auth-kb-pad', nextPad > 0 ? `${nextPad}px` : '0px');
     };
 
     const getFocusedInput = (): HTMLElement | null => {
@@ -171,6 +202,8 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 
     const update = () => {
       rafId = 0;
+      syncPan();
+
       const width = vv?.width ?? window.innerWidth;
       const visibleHeight = vv?.height ?? window.innerHeight;
       if (Math.abs(width - lastWidth) > 2) {
@@ -185,36 +218,29 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
         return;
       }
 
-      // Guard against browser outer-document pan when a fixed full-screen auth shell is active.
-      if (window.scrollY > 0) {
-        window.scrollTo(0, 0);
-      }
-
       const kbHeight = Math.max(0, restingHeight - visibleHeight);
-      if (kbHeight < 100) {
+      if (kbHeight < 110) {
         setShift(0, 0);
         return;
       }
 
       const screen = frame.querySelector<HTMLElement>('.auth-screen[data-current]');
       const scroll = screen?.querySelector<HTMLElement>('.auth-scroll');
-      const content = screen?.querySelector<HTMLElement>('.auth-content');
-      if (!scroll || !content) {
+      if (!scroll) {
         setShift(0, kbHeight);
         return;
       }
 
       const scrollRect = scroll.getBoundingClientRect();
       const inputRect = focused.getBoundingClientRect();
-      // Recover unshifted coordinates so repeated viewport frames never oscillate.
+      // Recover unshifted coordinates relative to the visual viewport so repeated events never oscillate.
       const unshiftedInputBottom = inputRect.bottom + appliedShift;
       const unshiftedInputTop = inputRect.top + appliedShift;
+      const frameTop = frame.getBoundingClientRect().top;
+      const visibleBottom = frameTop + visibleHeight;
 
-      const visibleBottom = (vv?.offsetTop ?? 0) + visibleHeight;
-      // Leave comfortable breathing room below the active field for the next field or primary CTA.
-      const desiredBottom = visibleBottom - 76;
-      const neededLift = Math.max(0, unshiftedInputBottom - desiredBottom);
-      // Keep the focused input safely below the sticky top chrome.
+      // Only glide upward if the focused field itself comes within 28px of (or falls behind) the keyboard.
+      const neededLift = Math.max(0, unshiftedInputBottom - (visibleBottom - 28));
       const maxSafeLift = Math.max(0, unshiftedInputTop - (scrollRect.top + 14));
       const targetLift = Math.min(neededLift, maxSafeLift);
 
@@ -222,6 +248,7 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
     };
 
     const schedule = () => {
+      syncPan();
       if (!rafId) rafId = window.requestAnimationFrame(update);
     };
 
@@ -236,13 +263,13 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 
     const onFocusOut = () => {
       if (blurTimer) window.clearTimeout(blurTimer);
-      // Short debounce prevents down-then-up bounce when tapping directly from one input to another.
       blurTimer = window.setTimeout(() => {
         blurTimer = 0;
         schedule();
       }, 90);
     };
 
+    setVar('--auth-vv-top', '0px');
     setShift(0, 0);
     frame.addEventListener('focusin', onFocusIn);
     frame.addEventListener('focusout', onFocusOut);
@@ -258,9 +285,39 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
       vv?.removeEventListener('resize', schedule);
       vv?.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
+      setVar('--auth-vv-top', '0px');
       setShift(0, 0);
     };
   }, [frameRef, viewKey]);
+}
+
+function OneStrokeCheck({
+  strokeWidth = 2.8,
+  className,
+}: {
+  strokeWidth?: number;
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
+      <path
+        d="M4.6 11.4L9.1 15.8L17.5 6.8"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SpringCheckBadge() {
+  return (
+    <span className="auth-valid-check" aria-hidden="true">
+      <OneStrokeCheck strokeWidth={3} />
+    </span>
+  );
 }
 
 function AuthBrandLockup({
@@ -313,7 +370,11 @@ function StepHeader({
           <span />
         )}
         <span className="auth-topbar-title">{title}</span>
-        <span className="auth-step-indicator" aria-label={`第 ${step} 步，共 3 步`}>
+        <span
+          key={`${title}-${step}`}
+          className="auth-step-indicator"
+          aria-label={`第 ${step} 步，共 3 步`}
+        >
           {step} / 3
         </span>
       </header>
@@ -329,8 +390,10 @@ function StepHeader({
             key={segment}
             className="auth-progress-track"
             data-filled={segment <= step ? '' : undefined}
+            data-active={segment === step ? '' : undefined}
           >
             <span className="auth-progress-fill" />
+            {segment === step && <span key={`sheen-${step}`} className="auth-progress-sheen" />}
           </div>
         ))}
       </div>
@@ -358,8 +421,9 @@ function SuccessCheckHero() {
         <svg className="auth-success-check" viewBox="0 0 36 36" fill="none">
           <path
             d="M8.5 18.8L15 25.2L27.8 11.8"
+            pathLength={1}
             stroke="currentColor"
-            strokeWidth="3.2"
+            strokeWidth="3.6"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
@@ -424,7 +488,8 @@ function OtpCodeInput({
 
   function focusBox(index: number) {
     const clamped = Math.max(0, Math.min(5, index));
-    refs.current[clamped]?.focus();
+    // preventScroll keeps iOS WebKit from triggering an unwanted viewport pan on each digit!
+    refs.current[clamped]?.focus({ preventScroll: true });
   }
 
   function handleChange(index: number, raw: string) {
@@ -534,7 +599,7 @@ function PasswordChecklist({
       {items.map((item) => (
         <li key={item.label} className="auth-check-item" data-met={item.met ? '' : undefined}>
           <span className="auth-check-circle" aria-hidden="true">
-            <Check />
+            <OneStrokeCheck strokeWidth={3} />
           </span>
           <span>{item.label}</span>
         </li>
@@ -847,11 +912,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   }}
                   required
                 />
-                {emailValid && (
-                  <span className="auth-valid-check" aria-hidden="true">
-                    <Check />
-                  </span>
-                )}
+                {emailValid && <SpringCheckBadge />}
               </label>
 
               <div className="auth-field">
@@ -928,193 +989,170 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'register-email') {
       const emailValid = isEmailFormatValid(regEmail);
       return (
-        <>
-          <StepHeader
-            title="创建账户"
-            step={1}
-            onBack={handleBackFor('register-email')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-step">
-              <GlowingTile icon={<Mail />} />
-              <header className="auth-header auth-enter-2">
-                <h1 className="auth-title">注册账号</h1>
-                <p className="auth-subtitle">
-                  当前仅支持邮箱注册，
-                  <br />
-                  我们将向你输入的邮箱发送验证码。
-                </p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-step">
+            <GlowingTile icon={<Mail />} />
+            <header className="auth-header auth-enter-2">
+              <h1 className="auth-title">注册账号</h1>
+              <p className="auth-subtitle">
+                当前仅支持邮箱注册，
+                <br />
+                我们将向你输入的邮箱发送验证码。
+              </p>
+            </header>
 
-              <form
-                className="auth-form auth-enter-3"
-                data-shake={shakeAttr}
-                onAnimationEnd={clearFormShake}
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    const normalized = await cloud.registerStart(regEmail);
-                    setRegEmail(normalized);
-                    setRegOtp('');
-                    setRegName('');
-                    setRegPassword('');
-                    setRegConfirm('');
-                    setCooldown(RESEND_COOLDOWN_SECONDS);
-                    setFlowView('register-otp');
-                  });
-                }}
+            <form
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  const normalized = await cloud.registerStart(regEmail);
+                  setRegEmail(normalized);
+                  setRegOtp('');
+                  setRegName('');
+                  setRegPassword('');
+                  setRegConfirm('');
+                  setCooldown(RESEND_COOLDOWN_SECONDS);
+                  setFlowView('register-otp');
+                });
+              }}
+            >
+              <label className="auth-field" data-error={active && error ? '' : undefined}>
+                <span className="auth-field-icon" aria-hidden="true">
+                  <Mail />
+                </span>
+                <span className="auth-field-divider" aria-hidden="true" />
+                <input
+                  name="email"
+                  type="email"
+                  placeholder="邮箱地址"
+                  aria-label="邮箱地址"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={254}
+                  value={regEmail}
+                  onChange={(e) => {
+                    setRegEmail(e.target.value);
+                    if (error) setError('');
+                  }}
+                  required
+                />
+                {emailValid && <SpringCheckBadge />}
+              </label>
+
+              {renderErrorBanner(active)}
+
+              <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
+            </form>
+
+            <div className="auth-secondary-stack auth-enter-4">
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => goTo('login')}
               >
-                <label
-                  className="auth-field"
-                  data-error={active && error ? '' : undefined}
-                >
-                  <span className="auth-field-icon" aria-hidden="true">
-                    <Mail />
-                  </span>
-                  <span className="auth-field-divider" aria-hidden="true" />
-                  <input
-                    name="email"
-                    type="email"
-                    placeholder="邮箱地址"
-                    aria-label="邮箱地址"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    maxLength={254}
-                    value={regEmail}
-                    onChange={(e) => {
-                      setRegEmail(e.target.value);
-                      if (error) setError('');
-                    }}
-                    required
-                  />
-                  {emailValid && (
-                    <span className="auth-valid-check" aria-hidden="true">
-                      <Check />
-                    </span>
-                  )}
-                </label>
-
-                {renderErrorBanner(active)}
-
-                <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
-              </form>
-
-              <div className="auth-secondary-stack auth-enter-4">
-                <button
-                  type="button"
-                  className="auth-link-btn"
-                  disabled={busy}
-                  onClick={() => goTo('login')}
-                >
-                  返回登录
-                </button>
-              </div>
-
-              <footer className="auth-footer auth-enter-4">
-                <ShieldCheck aria-hidden="true" />
-                <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
-              </footer>
+                返回登录
+              </button>
             </div>
+
+            <footer className="auth-footer auth-enter-4">
+              <ShieldCheck aria-hidden="true" />
+              <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
+            </footer>
           </div>
-        </>
+        </div>
       );
     }
 
     /* 3. 注册：验证邮箱 (2 / 3) */
     if (view === 'register-otp') {
       return (
-        <>
-          <StepHeader
-            title="创建账户"
-            step={2}
-            onBack={handleBackFor('register-otp')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-step">
-              <GlowingTile icon={<Mail />} badge={<Check />} />
-              <header className="auth-header auth-header-compact auth-enter-2">
-                <h1 className="auth-title">验证邮箱</h1>
-                <p className="auth-subtitle">
-                  验证码已发送至
-                  <span className="auth-email-highlight">{regEmail}</span>
-                </p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-step">
+            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <header className="auth-header auth-header-compact auth-enter-2">
+              <h1 className="auth-title">验证邮箱</h1>
+              <p className="auth-subtitle">
+                验证码已发送至
+                <span className="auth-email-highlight">{regEmail}</span>
+              </p>
+            </header>
 
-              <form
-                className="auth-form auth-enter-3"
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(
-                    async () => {
-                      const verifiedEmail = await cloud.registerVerify(regEmail, regOtp);
-                      setRegEmail(verifiedEmail);
-                      setRegOtp('');
-                    },
-                    { shakeOtpOnError: true },
-                  );
+            <form
+              className="auth-form auth-enter-3"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(
+                  async () => {
+                    const verifiedEmail = await cloud.registerVerify(regEmail, regOtp);
+                    setRegEmail(verifiedEmail);
+                    setRegOtp('');
+                  },
+                  { shakeOtpOnError: true },
+                );
+              }}
+            >
+              <OtpCodeInput
+                value={regOtp}
+                onChange={(next) => {
+                  setRegOtp(next);
+                  if (otpError) setOtpError(false);
+                  if (error) setError('');
                 }}
-              >
-                <OtpCodeInput
-                  value={regOtp}
-                  onChange={(next) => {
-                    setRegOtp(next);
-                    if (otpError) setOtpError(false);
-                    if (error) setError('');
-                  }}
-                  hasError={otpError}
-                  shakeKey={otpShakeKey}
-                  disabled={busy}
-                />
+                hasError={otpError}
+                shakeKey={otpShakeKey}
+                disabled={busy}
+              />
 
-                <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
+              <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
 
-                {renderErrorBanner(active)}
+              {renderErrorBanner(active)}
 
-                <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
-              </form>
+              <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
+            </form>
 
-              <div className="auth-secondary-stack auth-enter-4">
-                {cooldown > 0 ? (
-                  <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="auth-link-btn"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(
-                        async () => {
-                          await cloud.registerResend(regEmail);
-                          setCooldown(RESEND_COOLDOWN_SECONDS);
-                        },
-                        { shakeFormOnError: false },
-                      )
-                    }
-                  >
-                    重新发送验证码
-                  </button>
-                )}
+            <div className="auth-secondary-stack auth-enter-4">
+              {cooldown > 0 ? (
+                <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
+              ) : (
                 <button
                   type="button"
                   className="auth-link-btn"
                   disabled={busy}
-                  onClick={() => {
-                    setRegOtp('');
-                    goTo('register-email');
-                  }}
+                  onClick={() =>
+                    void run(
+                      async () => {
+                        await cloud.registerResend(regEmail);
+                        setCooldown(RESEND_COOLDOWN_SECONDS);
+                      },
+                      { shakeFormOnError: false },
+                    )
+                  }
                 >
-                  更换邮箱
+                  重新发送验证码
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => {
+                  setRegOtp('');
+                  goTo('register-email');
+                }}
+              >
+                更换邮箱
+              </button>
             </div>
           </div>
-        </>
+        </div>
       );
     }
 
@@ -1127,180 +1165,164 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const checks = passwordChecks(regPassword, regConfirm);
 
       return (
-        <>
-          <StepHeader
-            title="创建账户"
-            step={3}
-            onBack={handleBackFor('register-details')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-dense">
-              <GlowingTile icon={<User />} badge={<Plus />} />
-              <header className="auth-header auth-header-compact auth-enter-2">
-                <h1 className="auth-title">设置账户信息</h1>
-                <div className="auth-verified-pill">
-                  <span className="auth-verified-dot" aria-hidden="true">
-                    <Check />
-                  </span>
-                  <span>邮箱已验证</span>
-                  {targetEmail && (
-                    <>
-                      <span className="auth-verified-email" aria-hidden="true">
-                        ·
-                      </span>
-                      <span className="auth-verified-email">{targetEmail}</span>
-                    </>
-                  )}
-                </div>
-                <p className="auth-subtitle">
-                  {passwordReady
-                    ? '密码已设置，请更换一个可用的账户名称以完成创建。'
-                    : '完成账户名称和密码设置，即可创建你的账户。'}
-                </p>
-              </header>
-
-              <form
-                className="auth-form auth-enter-3"
-                data-shake={shakeAttr}
-                onAnimationEnd={clearFormShake}
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    const normalized = normalizeAccountName(regName);
-                    if (!passwordReady) {
-                      if (!checks.minLength) {
-                        throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
-                      }
-                      if (!checks.letterAndDigit) {
-                        throw new Error('密码需同时包含字母和数字。');
-                      }
-                      if (!checks.matches) {
-                        throw new Error('两次输入的密码不一致。');
-                      }
-                      const confirmedName = await cloud.registerSetName(normalized);
-                      setRegName(confirmedName);
-                      await cloud.registerComplete(confirmedName, regPassword);
-                    } else {
-                      await cloud.registerComplete(normalized, '');
-                    }
-                    setRegPassword('');
-                    setRegConfirm('');
-                  });
-                }}
-              >
-                <label className="auth-labeled-field">
-                  <span className="auth-labeled-main">
-                    <span className="auth-labeled-title">账户名称</span>
-                    <input
-                      name="accountName"
-                      type="text"
-                      placeholder="3–32 位字母、数字、连字符或下划线"
-                      autoComplete="off"
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      maxLength={32}
-                      value={regName}
-                      onChange={(e) => {
-                        setRegName(e.target.value);
-                        if (error) setError('');
-                      }}
-                      required
-                    />
-                  </span>
-                  {nameValid && (
-                    <span className="auth-valid-check" aria-hidden="true">
-                      <Check />
-                    </span>
-                  )}
-                </label>
-
-                {!passwordReady && (
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-dense">
+            <GlowingTile icon={<User />} badge={<Plus />} />
+            <header className="auth-header auth-header-compact auth-enter-2">
+              <h1 className="auth-title">设置账户信息</h1>
+              <div className="auth-verified-pill">
+                <span className="auth-verified-dot" aria-hidden="true">
+                  <OneStrokeCheck strokeWidth={3.1} />
+                </span>
+                <span>邮箱已验证</span>
+                {targetEmail && (
                   <>
-                    <div className="auth-labeled-field">
-                      <label className="auth-labeled-main">
-                        <span className="auth-labeled-title">设置密码</span>
-                        <input
-                          name="password"
-                          type={showRegPassword ? 'text' : 'password'}
-                          placeholder="请输入登录密码"
-                          autoComplete="new-password"
-                          maxLength={128}
-                          value={regPassword}
-                          onChange={(e) => {
-                            setRegPassword(e.target.value);
-                            if (error) setError('');
-                          }}
-                          required
-                        />
-                      </label>
-                      <span className="auth-field-actions">
-                        <button
-                          type="button"
-                          className="auth-eye-btn"
-                          aria-label={showRegPassword ? '隐藏密码' : '显示密码'}
-                          onClick={() => setShowRegPassword((v) => !v)}
-                        >
-                          {showRegPassword ? (
-                            <EyeOff aria-hidden="true" />
-                          ) : (
-                            <Eye aria-hidden="true" />
-                          )}
-                        </button>
-                      </span>
-                    </div>
-
-                    <div className="auth-labeled-field">
-                      <label className="auth-labeled-main">
-                        <span className="auth-labeled-title">确认密码</span>
-                        <input
-                          name="confirm"
-                          type={showRegConfirm ? 'text' : 'password'}
-                          placeholder="请再次输入密码"
-                          autoComplete="new-password"
-                          maxLength={128}
-                          value={regConfirm}
-                          onChange={(e) => {
-                            setRegConfirm(e.target.value);
-                            if (error) setError('');
-                          }}
-                          required
-                        />
-                      </label>
-                      <span className="auth-field-actions">
-                        <button
-                          type="button"
-                          className="auth-eye-btn"
-                          aria-label={showRegConfirm ? '隐藏确认密码' : '显示确认密码'}
-                          onClick={() => setShowRegConfirm((v) => !v)}
-                        >
-                          {showRegConfirm ? (
-                            <EyeOff aria-hidden="true" />
-                          ) : (
-                            <Eye aria-hidden="true" />
-                          )}
-                        </button>
-                        {checks.matches && checks.minLength && (
-                          <span className="auth-valid-check" aria-hidden="true">
-                            <Check />
-                          </span>
-                        )}
-                      </span>
-                    </div>
-
-                    <PasswordChecklist password={regPassword} confirm={regConfirm} />
+                    <span className="auth-verified-email" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="auth-verified-email">{targetEmail}</span>
                   </>
                 )}
+              </div>
+              <p className="auth-subtitle">
+                {passwordReady
+                  ? '密码已设置，请更换一个可用的账户名称以完成创建。'
+                  : '完成账户名称和密码设置，即可创建你的账户。'}
+              </p>
+            </header>
 
-                {renderErrorBanner(active, resumeMessage)}
+            <form
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  const normalized = normalizeAccountName(regName);
+                  if (!passwordReady) {
+                    if (!checks.minLength) {
+                      throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
+                    }
+                    if (!checks.letterAndDigit) {
+                      throw new Error('密码需同时包含字母和数字。');
+                    }
+                    if (!checks.matches) {
+                      throw new Error('两次输入的密码不一致。');
+                    }
+                    const confirmedName = await cloud.registerSetName(normalized);
+                    setRegName(confirmedName);
+                    await cloud.registerComplete(confirmedName, regPassword);
+                  } else {
+                    await cloud.registerComplete(normalized, '');
+                  }
+                  setRegPassword('');
+                  setRegConfirm('');
+                });
+              }}
+            >
+              <label className="auth-labeled-field">
+                <span className="auth-labeled-main">
+                  <span className="auth-labeled-title">账户名称</span>
+                  <input
+                    name="accountName"
+                    type="text"
+                    placeholder="3–32 位字母、数字、连字符或下划线"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={32}
+                    value={regName}
+                    onChange={(e) => {
+                      setRegName(e.target.value);
+                      if (error) setError('');
+                    }}
+                    required
+                  />
+                </span>
+                {nameValid && <SpringCheckBadge />}
+              </label>
 
-                <PrimaryButton label="创建账户" loadingLabel="正在创建账户…" busy={busy} />
-              </form>
-            </div>
+              {!passwordReady && (
+                <>
+                  <div className="auth-labeled-field">
+                    <label className="auth-labeled-main">
+                      <span className="auth-labeled-title">设置密码</span>
+                      <input
+                        name="password"
+                        type={showRegPassword ? 'text' : 'password'}
+                        placeholder="请输入登录密码"
+                        autoComplete="new-password"
+                        maxLength={128}
+                        value={regPassword}
+                        onChange={(e) => {
+                          setRegPassword(e.target.value);
+                          if (error) setError('');
+                        }}
+                        required
+                      />
+                    </label>
+                    <span className="auth-field-actions">
+                      <button
+                        type="button"
+                        className="auth-eye-btn"
+                        aria-label={showRegPassword ? '隐藏密码' : '显示密码'}
+                        onClick={() => setShowRegPassword((v) => !v)}
+                      >
+                        {showRegPassword ? (
+                          <EyeOff aria-hidden="true" />
+                        ) : (
+                          <Eye aria-hidden="true" />
+                        )}
+                      </button>
+                    </span>
+                  </div>
+
+                  <div className="auth-labeled-field">
+                    <label className="auth-labeled-main">
+                      <span className="auth-labeled-title">确认密码</span>
+                      <input
+                        name="confirm"
+                        type={showRegConfirm ? 'text' : 'password'}
+                        placeholder="请再次输入密码"
+                        autoComplete="new-password"
+                        maxLength={128}
+                        value={regConfirm}
+                        onChange={(e) => {
+                          setRegConfirm(e.target.value);
+                          if (error) setError('');
+                        }}
+                        required
+                      />
+                    </label>
+                    <span className="auth-field-actions">
+                      <button
+                        type="button"
+                        className="auth-eye-btn"
+                        aria-label={showRegConfirm ? '隐藏确认密码' : '显示确认密码'}
+                        onClick={() => setShowRegConfirm((v) => !v)}
+                      >
+                        {showRegConfirm ? (
+                          <EyeOff aria-hidden="true" />
+                        ) : (
+                          <Eye aria-hidden="true" />
+                        )}
+                      </button>
+                      {checks.matches && checks.minLength && <SpringCheckBadge />}
+                    </span>
+                  </div>
+
+                  <PasswordChecklist password={regPassword} confirm={regConfirm} />
+                </>
+              )}
+
+              {renderErrorBanner(active, resumeMessage)}
+
+              <PrimaryButton label="创建账户" loadingLabel="正在创建账户…" busy={busy} />
+            </form>
           </div>
-        </>
+        </div>
       );
     }
 
@@ -1322,8 +1344,11 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   <User />
                 </span>
                 <span className="auth-summary-label">账户已创建</span>
-                <span className="auth-summary-check" aria-hidden="true">
-                  <Check />
+                <span
+                  className="auth-summary-check"
+                  style={{ '--check-delay': '280ms' } as CSSProperties}
+                >
+                  <OneStrokeCheck strokeWidth={2.7} />
                 </span>
               </div>
               <div className="auth-summary-row" role="listitem">
@@ -1331,8 +1356,11 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   <Mail />
                 </span>
                 <span className="auth-summary-label">邮箱已验证</span>
-                <span className="auth-summary-check" aria-hidden="true">
-                  <Check />
+                <span
+                  className="auth-summary-check"
+                  style={{ '--check-delay': '360ms' } as CSSProperties}
+                >
+                  <OneStrokeCheck strokeWidth={2.7} />
                 </span>
               </div>
               <div className="auth-summary-row" role="listitem">
@@ -1340,8 +1368,11 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   <Lock />
                 </span>
                 <span className="auth-summary-label">密码已设置</span>
-                <span className="auth-summary-check" aria-hidden="true">
-                  <Check />
+                <span
+                  className="auth-summary-check"
+                  style={{ '--check-delay': '440ms' } as CSSProperties}
+                >
+                  <OneStrokeCheck strokeWidth={2.7} />
                 </span>
               </div>
             </div>
@@ -1364,190 +1395,167 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'reset-email') {
       const emailValid = isEmailFormatValid(resetEmail);
       return (
-        <>
-          <StepHeader
-            title="找回密码"
-            step={1}
-            onBack={handleBackFor('reset-email')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-step">
-              <GlowingTile icon={<Lock />} />
-              <header className="auth-header auth-enter-2">
-                <h1 className="auth-title">重置你的密码</h1>
-                <p className="auth-subtitle">
-                  输入注册时使用的邮箱，我们将发送验证码以验证你的身份。
-                </p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-step">
+            <GlowingTile icon={<Lock />} />
+            <header className="auth-header auth-enter-2">
+              <h1 className="auth-title">重置你的密码</h1>
+              <p className="auth-subtitle">
+                输入注册时使用的邮箱，我们将发送验证码以验证你的身份。
+              </p>
+            </header>
 
-              <form
-                className="auth-form auth-enter-3"
-                data-shake={shakeAttr}
-                onAnimationEnd={clearFormShake}
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    const normalized = await cloud.passwordResetStart(resetEmail);
-                    setResetEmail(normalized);
-                    setResetOtp('');
-                    setResetPassword('');
-                    setResetConfirm('');
-                    setCooldown(RESEND_COOLDOWN_SECONDS);
-                    setFlowView('reset-otp');
-                  });
-                }}
+            <form
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  const normalized = await cloud.passwordResetStart(resetEmail);
+                  setResetEmail(normalized);
+                  setResetOtp('');
+                  setResetPassword('');
+                  setResetConfirm('');
+                  setCooldown(RESEND_COOLDOWN_SECONDS);
+                  setFlowView('reset-otp');
+                });
+              }}
+            >
+              <label className="auth-field" data-error={active && error ? '' : undefined}>
+                <span className="auth-field-icon" aria-hidden="true">
+                  <Mail />
+                </span>
+                <span className="auth-field-divider" aria-hidden="true" />
+                <input
+                  name="email"
+                  type="email"
+                  placeholder="邮箱地址"
+                  aria-label="邮箱地址"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={254}
+                  value={resetEmail}
+                  onChange={(e) => {
+                    setResetEmail(e.target.value);
+                    if (error) setError('');
+                  }}
+                  required
+                />
+                {emailValid && <SpringCheckBadge />}
+              </label>
+
+              {renderErrorBanner(active)}
+
+              <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
+            </form>
+
+            <div className="auth-secondary-stack auth-enter-4">
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => goTo('login')}
               >
-                <label
-                  className="auth-field"
-                  data-error={active && error ? '' : undefined}
-                >
-                  <span className="auth-field-icon" aria-hidden="true">
-                    <Mail />
-                  </span>
-                  <span className="auth-field-divider" aria-hidden="true" />
-                  <input
-                    name="email"
-                    type="email"
-                    placeholder="邮箱地址"
-                    aria-label="邮箱地址"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    maxLength={254}
-                    value={resetEmail}
-                    onChange={(e) => {
-                      setResetEmail(e.target.value);
-                      if (error) setError('');
-                    }}
-                    required
-                  />
-                  {emailValid && (
-                    <span className="auth-valid-check" aria-hidden="true">
-                      <Check />
-                    </span>
-                  )}
-                </label>
-
-                {renderErrorBanner(active)}
-
-                <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
-              </form>
-
-              <div className="auth-secondary-stack auth-enter-4">
-                <button
-                  type="button"
-                  className="auth-link-btn"
-                  disabled={busy}
-                  onClick={() => goTo('login')}
-                >
-                  返回登录
-                </button>
-              </div>
-
-              <footer className="auth-footer auth-enter-4">
-                <ShieldCheck aria-hidden="true" />
-                <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
-              </footer>
+                返回登录
+              </button>
             </div>
+
+            <footer className="auth-footer auth-enter-4">
+              <ShieldCheck aria-hidden="true" />
+              <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
+            </footer>
           </div>
-        </>
+        </div>
       );
     }
 
     /* 7. 找回密码：验证邮箱 (2 / 3) */
     if (view === 'reset-otp') {
       return (
-        <>
-          <StepHeader
-            title="找回密码"
-            step={2}
-            onBack={handleBackFor('reset-otp')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-step">
-              <GlowingTile icon={<Mail />} badge={<Check />} />
-              <header className="auth-header auth-header-compact auth-enter-2">
-                <h1 className="auth-title">验证邮箱</h1>
-                <p className="auth-subtitle">
-                  验证码已发送至
-                  <span className="auth-email-highlight">{resetEmail}</span>
-                </p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-step">
+            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <header className="auth-header auth-header-compact auth-enter-2">
+              <h1 className="auth-title">验证邮箱</h1>
+              <p className="auth-subtitle">
+                验证码已发送至
+                <span className="auth-email-highlight">{resetEmail}</span>
+              </p>
+            </header>
 
-              <form
-                className="auth-form auth-enter-3"
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(
-                    async () => {
-                      await cloud.passwordResetVerify(resetEmail, resetOtp);
-                      setResetOtp('');
-                      setFlowView('reset-password');
-                    },
-                    { shakeOtpOnError: true },
-                  );
+            <form
+              className="auth-form auth-enter-3"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(
+                  async () => {
+                    await cloud.passwordResetVerify(resetEmail, resetOtp);
+                    setResetOtp('');
+                    setFlowView('reset-password');
+                  },
+                  { shakeOtpOnError: true },
+                );
+              }}
+            >
+              <OtpCodeInput
+                value={resetOtp}
+                onChange={(next) => {
+                  setResetOtp(next);
+                  if (otpError) setOtpError(false);
+                  if (error) setError('');
                 }}
-              >
-                <OtpCodeInput
-                  value={resetOtp}
-                  onChange={(next) => {
-                    setResetOtp(next);
-                    if (otpError) setOtpError(false);
-                    if (error) setError('');
-                  }}
-                  hasError={otpError}
-                  shakeKey={otpShakeKey}
-                  disabled={busy}
-                />
+                hasError={otpError}
+                shakeKey={otpShakeKey}
+                disabled={busy}
+              />
 
-                <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
+              <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
 
-                {renderErrorBanner(active)}
+              {renderErrorBanner(active)}
 
-                <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
-              </form>
+              <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
+            </form>
 
-              <div className="auth-secondary-stack auth-enter-4">
-                {cooldown > 0 ? (
-                  <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="auth-link-btn"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(
-                        async () => {
-                          await cloud.passwordResetStart(resetEmail);
-                          setCooldown(RESEND_COOLDOWN_SECONDS);
-                        },
-                        { shakeFormOnError: false },
-                      )
-                    }
-                  >
-                    重新发送验证码
-                  </button>
-                )}
+            <div className="auth-secondary-stack auth-enter-4">
+              {cooldown > 0 ? (
+                <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
+              ) : (
                 <button
                   type="button"
                   className="auth-link-btn"
                   disabled={busy}
-                  onClick={() => {
-                    setResetOtp('');
-                    goTo('reset-email');
-                  }}
+                  onClick={() =>
+                    void run(
+                      async () => {
+                        await cloud.passwordResetStart(resetEmail);
+                        setCooldown(RESEND_COOLDOWN_SECONDS);
+                      },
+                      { shakeFormOnError: false },
+                    )
+                  }
                 >
-                  更换邮箱
+                  重新发送验证码
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => {
+                  setResetOtp('');
+                  goTo('reset-email');
+                }}
+              >
+                更换邮箱
+              </button>
             </div>
           </div>
-        </>
+        </div>
       );
     }
 
@@ -1558,136 +1566,122 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const checks = passwordChecks(resetPassword, resetConfirm);
 
       return (
-        <>
-          <StepHeader
-            title={isInvite ? '设置密码' : '找回密码'}
-            step={3}
-            onBack={handleBackFor('reset-password')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-step">
-              <GlowingTile icon={<Lock />} badge={<RefreshCw />} />
-              <header className="auth-header auth-header-compact auth-enter-2">
-                <h1 className="auth-title">{isInvite ? '设置登录密码' : '设置新密码'}</h1>
-                <p className="auth-subtitle">
-                  {isInvite
-                    ? '请输入登录密码，完成账户激活。'
-                    : '请输入你的新密码，完成密码重置。'}
-                </p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-step">
+            <GlowingTile icon={<Lock />} badge={<RefreshCw />} />
+            <header className="auth-header auth-header-compact auth-enter-2">
+              <h1 className="auth-title">{isInvite ? '设置登录密码' : '设置新密码'}</h1>
+              <p className="auth-subtitle">
+                {isInvite ? '请输入登录密码，完成账户激活。' : '请输入你的新密码，完成密码重置。'}
+              </p>
+            </header>
 
-              <form
-                className="auth-form auth-enter-3"
-                data-shake={shakeAttr}
-                onAnimationEnd={clearFormShake}
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    if (!checks.minLength) {
-                      throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
-                    }
-                    if (!checks.letterAndDigit) {
-                      throw new Error('密码需同时包含字母和数字。');
-                    }
-                    if (!checks.matches) {
-                      throw new Error('两次输入的密码不一致。');
-                    }
-                    if (fromLink) {
-                      await cloud.completeLinkPassword(resetPassword);
-                    } else {
-                      await cloud.passwordResetComplete(resetPassword);
-                    }
-                    setResetPassword('');
-                    setResetConfirm('');
-                  });
-                }}
-              >
-                <div className="auth-labeled-field">
-                  <label className="auth-labeled-main">
-                    <span className="auth-labeled-title">新密码</span>
-                    <input
-                      name="password"
-                      type={showResetPassword ? 'text' : 'password'}
-                      placeholder="请输入新密码"
-                      autoComplete="new-password"
-                      maxLength={128}
-                      value={resetPassword}
-                      onChange={(e) => {
-                        setResetPassword(e.target.value);
-                        if (error) setError('');
-                      }}
-                      required
-                    />
-                  </label>
-                  <span className="auth-field-actions">
-                    <button
-                      type="button"
-                      className="auth-eye-btn"
-                      aria-label={showResetPassword ? '隐藏新密码' : '显示新密码'}
-                      onClick={() => setShowResetPassword((v) => !v)}
-                    >
-                      {showResetPassword ? (
-                        <EyeOff aria-hidden="true" />
-                      ) : (
-                        <Eye aria-hidden="true" />
-                      )}
-                    </button>
-                  </span>
-                </div>
-
-                <div className="auth-labeled-field">
-                  <label className="auth-labeled-main">
-                    <span className="auth-labeled-title">确认新密码</span>
-                    <input
-                      name="confirm"
-                      type={showResetConfirm ? 'text' : 'password'}
-                      placeholder="请再次输入新密码"
-                      autoComplete="new-password"
-                      maxLength={128}
-                      value={resetConfirm}
-                      onChange={(e) => {
-                        setResetConfirm(e.target.value);
-                        if (error) setError('');
-                      }}
-                      required
-                    />
-                  </label>
-                  <span className="auth-field-actions">
-                    <button
-                      type="button"
-                      className="auth-eye-btn"
-                      aria-label={showResetConfirm ? '隐藏确认新密码' : '显示确认新密码'}
-                      onClick={() => setShowResetConfirm((v) => !v)}
-                    >
-                      {showResetConfirm ? (
-                        <EyeOff aria-hidden="true" />
-                      ) : (
-                        <Eye aria-hidden="true" />
-                      )}
-                    </button>
-                    {checks.matches && checks.minLength && (
-                      <span className="auth-valid-check" aria-hidden="true">
-                        <Check />
-                      </span>
+            <form
+              className="auth-form auth-enter-3"
+              data-shake={shakeAttr}
+              onAnimationEnd={clearFormShake}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(async () => {
+                  if (!checks.minLength) {
+                    throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
+                  }
+                  if (!checks.letterAndDigit) {
+                    throw new Error('密码需同时包含字母和数字。');
+                  }
+                  if (!checks.matches) {
+                    throw new Error('两次输入的密码不一致。');
+                  }
+                  if (fromLink) {
+                    await cloud.completeLinkPassword(resetPassword);
+                  } else {
+                    await cloud.passwordResetComplete(resetPassword);
+                  }
+                  setResetPassword('');
+                  setResetConfirm('');
+                });
+              }}
+            >
+              <div className="auth-labeled-field">
+                <label className="auth-labeled-main">
+                  <span className="auth-labeled-title">新密码</span>
+                  <input
+                    name="password"
+                    type={showResetPassword ? 'text' : 'password'}
+                    placeholder="请输入新密码"
+                    autoComplete="new-password"
+                    maxLength={128}
+                    value={resetPassword}
+                    onChange={(e) => {
+                      setResetPassword(e.target.value);
+                      if (error) setError('');
+                    }}
+                    required
+                  />
+                </label>
+                <span className="auth-field-actions">
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showResetPassword ? '隐藏新密码' : '显示新密码'}
+                    onClick={() => setShowResetPassword((v) => !v)}
+                  >
+                    {showResetPassword ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
                     )}
-                  </span>
-                </div>
+                  </button>
+                </span>
+              </div>
 
-                <PasswordChecklist password={resetPassword} confirm={resetConfirm} />
+              <div className="auth-labeled-field">
+                <label className="auth-labeled-main">
+                  <span className="auth-labeled-title">确认新密码</span>
+                  <input
+                    name="confirm"
+                    type={showResetConfirm ? 'text' : 'password'}
+                    placeholder="请再次输入新密码"
+                    autoComplete="new-password"
+                    maxLength={128}
+                    value={resetConfirm}
+                    onChange={(e) => {
+                      setResetConfirm(e.target.value);
+                      if (error) setError('');
+                    }}
+                    required
+                  />
+                </label>
+                <span className="auth-field-actions">
+                  <button
+                    type="button"
+                    className="auth-eye-btn"
+                    aria-label={showResetConfirm ? '隐藏确认新密码' : '显示确认新密码'}
+                    onClick={() => setShowResetConfirm((v) => !v)}
+                  >
+                    {showResetConfirm ? (
+                      <EyeOff aria-hidden="true" />
+                    ) : (
+                      <Eye aria-hidden="true" />
+                    )}
+                  </button>
+                  {checks.matches && checks.minLength && <SpringCheckBadge />}
+                </span>
+              </div>
 
-                {renderErrorBanner(active)}
+              <PasswordChecklist password={resetPassword} confirm={resetConfirm} />
 
-                <PrimaryButton
-                  label={isInvite ? '保存密码' : '重置密码'}
-                  loadingLabel="正在重置密码…"
-                  busy={busy}
-                />
-              </form>
-            </div>
+              {renderErrorBanner(active)}
+
+              <PrimaryButton
+                label={isInvite ? '保存密码' : '重置密码'}
+                loadingLabel="正在重置密码…"
+                busy={busy}
+              />
+            </form>
           </div>
-        </>
+        </div>
       );
     }
 
@@ -1695,54 +1689,52 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'reset-success') {
       const recoveredEmail = state.status === 'reset-success' ? state.email : resetEmail;
       return (
-        <>
-          <StepHeader
-            title="找回密码"
-            step={3}
-            onBack={handleBackFor('reset-success')}
-            backDisabled={busy}
-          />
-          <div className="auth-scroll">
-            <div className="auth-content auth-content-success-step">
-              <SuccessCheckHero />
-              <header className="auth-header auth-stagger-1">
-                <h1 className="auth-title">密码重置成功</h1>
-                <p className="auth-subtitle">你的密码已更新，现在可以使用新密码登录。</p>
-              </header>
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-success-step">
+            <SuccessCheckHero />
+            <header className="auth-header auth-stagger-1">
+              <h1 className="auth-title">密码重置成功</h1>
+              <p className="auth-subtitle">你的密码已更新，现在可以使用新密码登录。</p>
+            </header>
 
-              <div className="auth-summary-card auth-stagger-2" role="list">
-                <div className="auth-summary-row" role="listitem">
-                  <span className="auth-summary-icon" aria-hidden="true">
-                    <Lock />
-                  </span>
-                  <span className="auth-summary-label">密码已更新</span>
-                  <span className="auth-summary-check" aria-hidden="true">
-                    <Check />
-                  </span>
-                </div>
-                <div className="auth-summary-row" role="listitem">
-                  <span className="auth-summary-icon" aria-hidden="true">
-                    <ShieldCheck />
-                  </span>
-                  <span className="auth-summary-label">账户安全已保障</span>
-                  <span className="auth-summary-check" aria-hidden="true">
-                    <Check />
-                  </span>
-                </div>
+            <div className="auth-summary-card auth-stagger-2" role="list">
+              <div className="auth-summary-row" role="listitem">
+                <span className="auth-summary-icon" aria-hidden="true">
+                  <Lock />
+                </span>
+                <span className="auth-summary-label">密码已更新</span>
+                <span
+                  className="auth-summary-check"
+                  style={{ '--check-delay': '300ms' } as CSSProperties}
+                >
+                  <OneStrokeCheck strokeWidth={2.7} />
+                </span>
               </div>
-
-              <div className="auth-stagger-3">
-                <PrimaryButton
-                  type="button"
-                  label="返回登录"
-                  onClick={() => returnToLoginFromSuccess(recoveredEmail)}
-                />
+              <div className="auth-summary-row" role="listitem">
+                <span className="auth-summary-icon" aria-hidden="true">
+                  <ShieldCheck />
+                </span>
+                <span className="auth-summary-label">账户安全已保障</span>
+                <span
+                  className="auth-summary-check"
+                  style={{ '--check-delay': '390ms' } as CSSProperties}
+                >
+                  <OneStrokeCheck strokeWidth={2.7} />
+                </span>
               </div>
-
-              <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
             </div>
+
+            <div className="auth-stagger-3">
+              <PrimaryButton
+                type="button"
+                label="返回登录"
+                onClick={() => returnToLoginFromSuccess(recoveredEmail)}
+              />
+            </div>
+
+            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
           </div>
-        </>
+        </div>
       );
     }
 
@@ -1848,11 +1840,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     required
                   />
                 </span>
-                {nameValid && (
-                  <span className="auth-valid-check" aria-hidden="true">
-                    <Check />
-                  </span>
-                )}
+                {nameValid && <SpringCheckBadge />}
               </label>
 
               {renderErrorBanner(active)}
@@ -1914,12 +1902,21 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }
 
   const backAction = handleBackFor(transition.current);
+  const stepMeta = getStepHeaderMeta(transition.current, state.status === 'invite');
   const viewsToRender = transition.previous
     ? [transition.previous, transition.current]
     : [transition.current];
 
   return (
     <div ref={frameRef} className="auth-frame" data-auth-screen={transition.current}>
+      {stepMeta && (
+        <StepHeader
+          title={stepMeta.title}
+          step={stepMeta.step}
+          onBack={backAction}
+          backDisabled={busy}
+        />
+      )}
       <main
         className="auth-screen-stack"
         id="main"

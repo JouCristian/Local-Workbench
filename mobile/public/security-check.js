@@ -26,7 +26,7 @@ if (
       container.replaceChildren();
       window.turnstile.render(container, {
         sitekey: siteKey,
-        size: container.clientWidth < 300 ? 'compact' : 'flexible',
+        size: container.clientWidth < 260 ? 'compact' : 'flexible',
         theme: 'auto',
         'error-callback': () => report(),
         'expired-callback': () => report(),

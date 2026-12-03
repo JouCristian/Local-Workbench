@@ -35,6 +35,7 @@
   --auth-notice-bg: rgb(10 132 255 / 0.12);
   --auth-notice-border: rgb(10 132 255 / 0.26);
   --auth-progress-track: #27272a;
+  --auth-progress-glow: rgb(10 132 255 / 0.52);
   --auth-tile-bg: linear-gradient(180deg, rgb(28 56 106 / 0.56) 0%, rgb(14 25 46 / 0.72) 100%);
   --auth-tile-border: rgb(96 165 255 / 0.28);
   --auth-tile-shadow:
@@ -43,18 +44,21 @@
   --auth-tile-icon: #f5f9ff;
   --auth-badge-ring: #000000;
   --auth-success-bg: linear-gradient(180deg, rgb(20 74 38 / 0.72) 0%, rgb(10 36 19 / 0.84) 100%);
-  --auth-success-border: rgb(48 209 88 / 0.58);
+  --auth-success-border: rgb(48 209 88 / 0.62);
   --auth-success-shadow:
-    0 12px 32px -8px rgb(48 209 88 / 0.3),
-    inset 0 1px 0 rgb(170 255 196 / 0.2);
-  --auth-success-ring-inner: rgb(48 209 88 / 0.14);
-  --auth-success-ring-outer: rgb(48 209 88 / 0.07);
+    0 12px 34px -8px rgb(48 209 88 / 0.34),
+    inset 0 1px 0 rgb(170 255 196 / 0.22);
+  --auth-success-ring-inner: rgb(48 209 88 / 0.16);
+  --auth-success-ring-outer: rgb(48 209 88 / 0.08);
+  --auth-vv-top: 0px;
   --auth-kb-shift: 0px;
   --auth-kb-pad: 0px;
 
-  /* Stay locked edge-to-edge so soft keyboard open/close never triggers frame-height snaps. */
+  /* Lock height to full screen and cancel iOS WebKit native visualViewport pan 1:1 via --auth-vv-top */
   position: fixed;
-  inset: 0;
+  top: var(--auth-vv-top, 0px);
+  left: 0;
+  right: 0;
   display: flex;
   flex-direction: column;
   max-width: var(--content-width);
@@ -97,6 +101,7 @@
   --auth-notice-bg: rgb(0 122 255 / 0.09);
   --auth-notice-border: rgb(0 122 255 / 0.22);
   --auth-progress-track: #d4d4d8;
+  --auth-progress-glow: rgb(0 122 255 / 0.35);
   --auth-tile-bg: linear-gradient(180deg, #eff6ff 0%, #dcecff 100%);
   --auth-tile-border: rgb(0 122 255 / 0.2);
   --auth-tile-shadow:
@@ -105,49 +110,21 @@
   --auth-tile-icon: #007aff;
   --auth-badge-ring: #f2f2f7;
   --auth-success-bg: linear-gradient(180deg, #eefdf3 0%, #d4f7e0 100%);
-  --auth-success-border: rgb(22 163 74 / 0.38);
+  --auth-success-border: rgb(22 163 74 / 0.42);
   --auth-success-shadow:
-    0 10px 24px -8px rgb(22 163 74 / 0.2),
+    0 10px 26px -8px rgb(22 163 74 / 0.22),
     inset 0 1px 0 rgb(255 255 255 / 0.94);
-  --auth-success-ring-inner: rgb(22 163 74 / 0.14);
-  --auth-success-ring-outer: rgb(22 163 74 / 0.07);
+  --auth-success-ring-inner: rgb(22 163 74 / 0.15);
+  --auth-success-ring-outer: rgb(22 163 74 / 0.08);
 }
 
-/* Screen stack with native iOS Push / Pop motion */
-.auth-screen-stack {
-  position: relative;
-  z-index: 1;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.auth-screen {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--auth-bg);
-  will-change: transform, opacity;
-}
-
-.auth-screen-stack[data-transition='push'] .auth-screen[data-foreground],
-.auth-screen-stack[data-transition='pop'] .auth-screen[data-foreground] {
-  z-index: 2;
-  box-shadow: -12px 0 32px rgb(0 0 0 / 0.42);
-}
-
-:root[data-theme='light'] .auth-screen-stack[data-transition='push'] .auth-screen[data-foreground],
-:root[data-theme='light'] .auth-screen-stack[data-transition='pop'] .auth-screen[data-foreground] {
-  box-shadow: -10px 0 26px rgb(0 0 0 / 0.12);
-}
-
-/* Unified Top Navigation Bar & Progress Bar (pinned cleanly above scroll viewport) */
+/* Persistent Top Navigation Bar & Animated 3-Segment Progress Bar (stays pinned while steps slide below) */
 .auth-chrome-top {
   position: relative;
-  z-index: 3;
+  z-index: 4;
   flex: none;
   background: var(--auth-bg);
+  animation: auth-fade-in 220ms var(--ease-ios-decel) both;
 }
 
 .auth-topbar {
@@ -209,9 +186,10 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
   padding-right: 4px;
+  animation: auth-step-tick 260ms var(--ease-ios-decel) both;
 }
 
-/* Unified 3-segment Progress Bar */
+/* Unified 3-Segment Progress Bar with Dedicated Light-Up Sweep Animation */
 .auth-progress {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -225,23 +203,72 @@
   border-radius: 999px;
   background: var(--auth-progress-track);
   overflow: hidden;
+  transition: box-shadow 360ms var(--ease-ios-decel);
+}
+
+.auth-progress-track[data-filled] {
+  box-shadow: 0 0 10px -1px var(--auth-progress-glow);
 }
 
 .auth-progress-fill {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: var(--auth-blue);
+  background: linear-gradient(90deg, var(--auth-blue-bottom) 0%, #38a0ff 100%);
   transform-origin: left center;
   transform: scaleX(0);
-  transition: transform 360ms var(--ease-ios-decel);
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .auth-progress-track[data-filled] .auth-progress-fill {
   transform: scaleX(1);
 }
 
-/* Scrollable body inside each auth screen — padding-top stays invariant, lift glides via GPU transform */
+.auth-progress-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 255 255 / 0.78) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  pointer-events: none;
+  animation: auth-progress-sheen 640ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+/* Screen stack with native iOS Push / Pop motion (slides ONLY content below persistent header) */
+.auth-screen-stack {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.auth-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--auth-bg);
+  will-change: transform, opacity;
+}
+
+.auth-screen-stack[data-transition='push'] .auth-screen[data-foreground],
+.auth-screen-stack[data-transition='pop'] .auth-screen[data-foreground] {
+  z-index: 2;
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.42);
+}
+
+:root[data-theme='light'] .auth-screen-stack[data-transition='push'] .auth-screen[data-foreground],
+:root[data-theme='light'] .auth-screen-stack[data-transition='pop'] .auth-screen[data-foreground] {
+  box-shadow: -10px 0 26px rgb(0 0 0 / 0.12);
+}
+
+/* Scrollable body inside each auth screen — padding-top stays invariant, gentle GPU lift only when occluded */
 .auth-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -262,7 +289,7 @@
   flex-direction: column;
   flex: 1 0 auto;
   transform: translate3d(0, var(--auth-kb-shift, 0px), 0);
-  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
 
@@ -318,7 +345,7 @@
 }
 
 .auth-content-dense .auth-checklist {
-  gap: 5px;
+  gap: 6px;
   margin: 0 0 2px;
 }
 
@@ -486,14 +513,18 @@
 }
 
 .auth-verified-dot {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
+  min-width: 18px;
   height: 18px;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
   background: var(--auth-green);
   color: #000000;
+  animation: auth-badge-bounce 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 :root[data-theme='light'] .auth-verified-dot {
@@ -503,7 +534,12 @@
 .auth-verified-dot svg {
   width: 11px;
   height: 11px;
-  stroke-width: 3.1;
+}
+
+.auth-verified-dot path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: auth-stroke-draw 300ms cubic-bezier(0.32, 0.72, 0, 1) 130ms both;
 }
 
 /* Form Layout & Error Shake */
@@ -662,10 +698,11 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
 }
 
 .auth-eye-btn {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -696,17 +733,24 @@
   stroke-width: 1.8;
 }
 
+/* Perfect-circle bouncy Apple one-stroke valid checkmark */
 .auth-valid-check {
+  flex: none;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
+  min-width: 22px;
   height: 22px;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
   background: var(--auth-green);
   color: #000000;
-  margin-right: 4px;
-  animation: auth-pop-in 240ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
+  margin-left: 6px;
+  margin-right: 2px;
+  transform-origin: center;
+  animation: auth-badge-bounce 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 :root[data-theme='light'] .auth-valid-check {
@@ -714,9 +758,15 @@
 }
 
 .auth-valid-check svg {
-  width: 13px;
-  height: 13px;
-  stroke-width: 3;
+  width: 14px;
+  height: 14px;
+  overflow: visible;
+}
+
+.auth-valid-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: auth-stroke-draw 310ms cubic-bezier(0.32, 0.72, 0, 1) 120ms both;
 }
 
 /* 6-digit OTP Box Grid */
@@ -789,7 +839,7 @@
   margin: 4px 0 8px;
 }
 
-/* Password Criteria Checklist */
+/* Password Criteria Checklist with bouncy one-stroke ticks */
 .auth-checklist {
   list-style: none;
   margin: 2px 0 4px;
@@ -805,7 +855,7 @@
   gap: 9px;
   font-size: 0.875rem;
   color: var(--text-secondary);
-  transition: color 180ms var(--ease-ios-decel);
+  transition: color 200ms var(--ease-ios-decel);
 }
 
 .auth-check-item[data-met] {
@@ -814,32 +864,43 @@
 
 .auth-check-circle {
   flex: none;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 18px;
+  min-width: 18px;
   height: 18px;
+  aspect-ratio: 1 / 1;
   border-radius: 50%;
   border: 1.5px solid var(--text-tertiary);
   color: transparent;
   transition:
-    border-color 180ms var(--ease-ios-decel),
-    background-color 180ms var(--ease-ios-decel),
-    color 180ms var(--ease-ios-decel),
-    transform 200ms var(--ease-ios-decel);
+    border-color 200ms var(--ease-ios-decel),
+    background-color 200ms var(--ease-ios-decel),
+    color 200ms var(--ease-ios-decel);
 }
 
 .auth-check-item[data-met] .auth-check-circle {
   border-color: var(--auth-green);
   background: var(--auth-green-soft);
   color: var(--auth-green);
-  transform: scale(1.04);
+  animation: auth-checklist-pop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .auth-check-circle svg {
-  width: 11px;
-  height: 11px;
-  stroke-width: 3;
+  width: 12px;
+  height: 12px;
+}
+
+.auth-check-circle path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+
+.auth-check-item[data-met] .auth-check-circle path {
+  stroke-dashoffset: 0;
+  animation: auth-stroke-draw 280ms cubic-bezier(0.32, 0.72, 0, 1) 70ms both;
 }
 
 /* Inline Links & Secondary Actions */
@@ -983,7 +1044,7 @@
   margin-top: 2px;
 }
 
-/* Success Screen Celebration */
+/* Apple-Style Bouncy One-Stroke Success Screen Celebration */
 .auth-success-hero {
   position: relative;
   display: flex;
@@ -1005,7 +1066,7 @@
   height: 156px;
   background: radial-gradient(circle, var(--auth-success-ring-outer) 0%, transparent 72%);
   border: 1px solid var(--auth-success-ring-outer);
-  animation: auth-ring-expand 540ms var(--ease-ios-decel) 80ms both;
+  animation: auth-ring-spring 680ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
 }
 
 .auth-success-ring-inner {
@@ -1013,7 +1074,7 @@
   height: 116px;
   background: radial-gradient(circle, var(--auth-success-ring-inner) 0%, transparent 72%);
   border: 1px solid var(--auth-success-ring-inner);
-  animation: auth-ring-expand 460ms var(--ease-ios-decel) 40ms both;
+  animation: auth-ring-spring 600ms cubic-bezier(0.22, 1, 0.36, 1) 50ms both;
 }
 
 .auth-success-tile {
@@ -1022,40 +1083,44 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 76px;
-  height: 76px;
-  border-radius: 22px;
+  width: 78px;
+  height: 78px;
+  border-radius: 23px;
   background: var(--auth-success-bg);
   border: 1.5px solid var(--auth-success-border);
   box-shadow: var(--auth-success-shadow);
   color: var(--auth-green);
-  animation: auth-badge-spring 440ms cubic-bezier(0.22, 1.24, 0.36, 1) both;
+  transform-origin: center;
+  animation: auth-hero-bounce 620ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .auth-success-check {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
+  overflow: visible;
+  transform-origin: center;
+  animation: auth-check-settle 360ms cubic-bezier(0.22, 1, 0.36, 1) 460ms both;
 }
 
 .auth-success-check path {
-  stroke-dasharray: 42;
+  stroke-dasharray: 1;
   stroke-dashoffset: 0;
-  animation: auth-check-draw 380ms var(--ease-ios-decel) 140ms both;
+  animation: auth-stroke-draw 420ms cubic-bezier(0.32, 0.72, 0, 1) 200ms both;
 }
 
 .auth-stagger-1 {
-  animation: auth-fade-up 340ms var(--ease-ios-decel) 110ms both;
+  animation: auth-fade-up 360ms var(--ease-ios-decel) 150ms both;
 }
 
 .auth-stagger-2 {
-  animation: auth-fade-up 340ms var(--ease-ios-decel) 175ms both;
+  animation: auth-fade-up 360ms var(--ease-ios-decel) 220ms both;
 }
 
 .auth-stagger-3 {
-  animation: auth-fade-up 340ms var(--ease-ios-decel) 240ms both;
+  animation: auth-fade-up 360ms var(--ease-ios-decel) 290ms both;
 }
 
-/* Summary Card on Success Screens */
+/* Summary Card on Success Screens (with staggered one-stroke checks) */
 .auth-summary-card {
   margin: 4px 0 24px;
   border-radius: 16px;
@@ -1106,7 +1171,12 @@
 .auth-summary-check svg {
   width: 18px;
   height: 18px;
-  stroke-width: 2.6;
+}
+
+.auth-summary-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: auth-stroke-draw 320ms cubic-bezier(0.32, 0.72, 0, 1) var(--check-delay, 300ms) both;
 }
 
 /* Bottom Footer (Legal links on Login / Shield note on Email steps) */
@@ -1141,13 +1211,14 @@
   color: var(--text-primary);
 }
 
-/* Turnstile Security-Check Modal (Gluestack-inspired dark/light dialog styling) */
+/* Turnstile Security-Check Modal — full-width flexible widget without clipping */
 dialog[aria-label='人机验证'] {
+  width: min(352px, calc(100% - 24px)) !important;
+  padding: 18px 16px !important;
   background: #18181b !important;
   color: #fafafa !important;
   border: 1px solid #27272a !important;
   border-radius: 20px !important;
-  padding: 20px !important;
   box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.72) !important;
   animation: auth-modal-in 220ms var(--ease-ios-decel) both;
 }
@@ -1174,6 +1245,14 @@ dialog[aria-label='人机验证'] > strong {
   font-size: 1.0625rem;
   font-weight: 600;
   letter-spacing: -0.015em;
+}
+
+dialog[aria-label='人机验证'] > iframe {
+  width: 100% !important;
+  min-height: 76px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: transparent;
 }
 
 dialog[aria-label='人机验证'] > button {
@@ -1238,12 +1317,137 @@ dialog[aria-label='人机验证'] > button:active {
   }
 }
 
-@keyframes auth-pop-in {
+@keyframes auth-fade-in {
   from {
     opacity: 0;
-    transform: scale(0.65);
   }
   to {
+    opacity: 1;
+  }
+}
+
+@keyframes auth-step-tick {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes auth-progress-sheen {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(120%);
+    opacity: 0;
+  }
+}
+
+/* Apple-style Q弹 elastic pop for inline checkmark circle */
+@keyframes auth-badge-bounce {
+  0% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  52% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+  74% {
+    transform: scale(0.9);
+  }
+  88% {
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes auth-checklist-pop {
+  0% {
+    transform: scale(0.75);
+  }
+  48% {
+    transform: scale(1.26);
+  }
+  72% {
+    transform: scale(0.9);
+  }
+  88% {
+    transform: scale(1.05);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* One-stroke continuous SVG path draw */
+@keyframes auth-stroke-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Apple Pay / Face ID style bouncy celebration for success hero */
+@keyframes auth-hero-bounce {
+  0% {
+    opacity: 0;
+    transform: scale(0.38);
+  }
+  46% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  68% {
+    transform: scale(0.92);
+  }
+  84% {
+    transform: scale(1.045);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes auth-check-settle {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.12);
+  }
+  75% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes auth-ring-spring {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
     opacity: 1;
     transform: scale(1);
   }
@@ -1282,37 +1486,6 @@ dialog[aria-label='人机验证'] > button:active {
   }
 }
 
-@keyframes auth-badge-spring {
-  from {
-    opacity: 0;
-    transform: scale(0.76);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes auth-ring-expand {
-  from {
-    opacity: 0;
-    transform: scale(0.72);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-@keyframes auth-check-draw {
-  from {
-    stroke-dashoffset: 42;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
 @keyframes auth-fade-up {
   from {
     opacity: 0;
@@ -1328,6 +1501,7 @@ dialog[aria-label='人机验证'] > button:active {
 :root[data-reduced-motion] :is(
     .auth-content,
     .auth-back-btn,
+    .auth-progress-track,
     .auth-progress-fill,
     .auth-field,
     .auth-labeled-field,
@@ -1340,9 +1514,17 @@ dialog[aria-label='人机验证'] > button:active {
     .auth-eye-btn
   ),
 :root[data-reduced-motion] :is(
+    .auth-chrome-top,
+    .auth-step-indicator,
+    .auth-progress-sheen,
     .auth-form[data-shake],
     .auth-otp-group[data-shake],
     .auth-valid-check,
+    .auth-valid-check path,
+    .auth-verified-dot,
+    .auth-verified-dot path,
+    .auth-check-item[data-met] .auth-check-circle,
+    .auth-check-item[data-met] .auth-check-circle path,
     .auth-banner,
     .auth-enter-1,
     .auth-enter-2,
@@ -1351,7 +1533,9 @@ dialog[aria-label='人机验证'] > button:active {
     .auth-success-ring-outer,
     .auth-success-ring-inner,
     .auth-success-tile,
+    .auth-success-check,
     .auth-success-check path,
+    .auth-summary-check path,
     .auth-stagger-1,
     .auth-stagger-2,
     .auth-stagger-3,
@@ -1364,7 +1548,9 @@ dialog[aria-label='人机验证'] > button:active {
 @media (prefers-reduced-motion: reduce) {
   .auth-content,
   .auth-back-btn,
+  .auth-progress-track,
   .auth-progress-fill,
+  .auth-progress-sheen,
   .auth-field,
   .auth-labeled-field,
   .auth-labeled-title,
@@ -1374,9 +1560,16 @@ dialog[aria-label='人机验证'] > button:active {
   .auth-primary-btn,
   .auth-link-btn,
   .auth-eye-btn,
+  .auth-chrome-top,
+  .auth-step-indicator,
   .auth-form[data-shake],
   .auth-otp-group[data-shake],
   .auth-valid-check,
+  .auth-valid-check path,
+  .auth-verified-dot,
+  .auth-verified-dot path,
+  .auth-check-item[data-met] .auth-check-circle,
+  .auth-check-item[data-met] .auth-check-circle path,
   .auth-banner,
   .auth-enter-1,
   .auth-enter-2,
@@ -1385,7 +1578,9 @@ dialog[aria-label='人机验证'] > button:active {
   .auth-success-ring-outer,
   .auth-success-ring-inner,
   .auth-success-tile,
+  .auth-success-check,
   .auth-success-check path,
+  .auth-summary-check path,
   .auth-stagger-1,
   .auth-stagger-2,
   .auth-stagger-3,
