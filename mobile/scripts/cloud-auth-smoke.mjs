@@ -529,7 +529,13 @@ try {
   await privacySheet.getByRole('heading', { name: '账户与邮箱' }).waitFor();
   assert.equal(await privacySheet.getByText('email_off', { exact: false }).count(), 0);
   assert.equal(page.url(), loginUrl, 'opening a policy must keep the sign-in page');
-  assert((await privacySheet.locator('.auth-legal-document h3 .auth-split-glyph').count()) > 0);
+  assert.equal(await privacySheet.locator('.auth-legal-document .auth-split-glyph').count(), 0);
+  assert.equal(
+    await privacySheet
+      .locator('.auth-legal-document[data-ready]')
+      .evaluate((el) => getComputedStyle(el).animationName),
+    'auth-copy-fade',
+  );
   assert(
     await privacySheet.locator('.workbench-sheet-content').evaluate((body) => {
       body.scrollTop = 120;
@@ -542,6 +548,12 @@ try {
   });
   await captureAuth(page, 'privacy');
   await privacySheet.getByRole('button', { name: '关闭文档' }).click();
+  assert.equal(
+    await privacySheet
+      .locator('.workbench-sheet-panel')
+      .evaluate((el) => getComputedStyle(el).animationDuration),
+    '0.56s',
+  );
   await privacySheet.waitFor({ state: 'detached' });
   await button('使用条款').click();
   const termsSheet = page.getByRole('dialog', { name: '使用条款' });
@@ -564,9 +576,10 @@ try {
     await outlined.evaluate(
       (node) =>
         [...node.querySelectorAll('path')].every((path) => !path.style.strokeDasharray) &&
-        getComputedStyle(node).animationName === 'auth-check-glow',
+        getComputedStyle(node).animationName === 'none' &&
+        getComputedStyle(node).transform === 'none',
     ),
-    'the full outline must be visible before the glow',
+    'the finished outline must stay still without further effects',
   );
   await field('邮箱地址').fill('');
 
@@ -836,6 +849,17 @@ try {
   );
   await fillOtp(page, '000000');
   assert.equal(await authScreen().locator('.auth-otp-cell[data-filled]').count(), 6);
+  assert(
+    await authScreen()
+      .locator('.auth-icon-badge .auth-stroke')
+      .evaluate((icon) =>
+        [...icon.querySelectorAll('path')].every(
+          (path) =>
+            path.getAnimations().length === 0 && getComputedStyle(path).visibility === 'visible',
+        ),
+      ),
+    'email verification must display a static mark',
+  );
   const codeField = field('邮箱验证码');
   assert.equal(await codeField.getAttribute('autocomplete'), 'one-time-code');
   assert.equal(await codeField.evaluate((el) => getComputedStyle(el).outlineStyle), 'none');
@@ -865,8 +889,22 @@ try {
   assert.equal(await page.locator('.auth-check-item[data-met]').count(), 3);
   await button('重置密码').click();
   await page.getByRole('heading', { name: '密码重置成功', exact: true }).waitFor();
-  assert.equal(await authScreen().locator('.auth-success-hero .auth-stroke-ring').count(), 1);
-  assert.equal(await authScreen().locator('.auth-success-pulse').count(), 2);
+  const success = authScreen().locator('.auth-success-check');
+  const markStart = await success.boundingBox();
+  assert(markStart);
+  assert(
+    await success
+      .locator('.auth-stroke-tick')
+      .evaluate(
+        (tick) =>
+          tick.getAnimations().length === 0 && getComputedStyle(tick).visibility === 'hidden',
+      ),
+    'the tick stays fully hidden until the circle is drawn',
+  );
+  await authScreen().locator('.auth-success-check[data-drawn]').waitFor();
+  const markEnd = await success.boundingBox();
+  assert(markEnd && Math.abs(markEnd.x - markStart.x) < 1 && Math.abs(markEnd.y - markStart.y) < 1);
+  assert.equal(await success.evaluate((icon) => getComputedStyle(icon).animationName), 'none');
   await captureAuth(page, 'success');
   await button('返回登录').click();
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();

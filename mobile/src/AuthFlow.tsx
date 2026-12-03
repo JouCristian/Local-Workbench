@@ -101,7 +101,7 @@ const emailLinkLabels = {
 } as const;
 
 function getAuthTransition(prev: AuthView, next: AuthView): ScreenTransition {
-  if (prev === next) return 'fade';
+  if (prev === next || next === 'register-success' || next === 'reset-success') return 'fade';
   if ((prev === 'register-success' || prev === 'reset-success') && next === 'login') return 'pop';
   if (viewDepth[next] > viewDepth[prev]) return 'push';
   if (viewDepth[next] < viewDepth[prev]) return 'pop';
@@ -383,64 +383,79 @@ function OneStrokeCheck({
   strokeWidth = 1.75,
   className = '',
   large = false,
+  animated = true,
 }: {
   strokeWidth?: number;
   className?: string;
   large?: boolean;
+  animated?: boolean;
 }) {
   const icon = useRef<SVGSVGElement>(null);
 
   useLayoutEffect(() => {
     const svg = icon.current;
-    if (!svg || prefersReducedMotionNow() || !svg.animate) return;
+    if (!svg || !animated || prefersReducedMotionNow() || !svg.animate) return;
     const ring = svg.querySelector<SVGPathElement>('.auth-stroke-ring');
     const tick = svg.querySelector<SVGPathElement>('.auth-stroke-tick');
     if (!ring || !tick) return;
 
     const delay = parseFloat(getComputedStyle(svg).getPropertyValue('--check-delay')) || 0;
-    const ringTime = large ? 480 : 260;
-    const tickTime = large ? 260 : 200;
-    const draw = (path: SVGPathElement, duration: number, start: number) => {
-      const length = path.getTotalLength();
-      path.style.strokeDasharray = String(length);
-      return path.animate([{ strokeDashoffset: length }, { strokeDashoffset: 0 }], {
-        duration,
-        delay: start,
-        easing: AUTH_APPLE_EASE,
-        fill: 'both',
-      });
+    const strokes = [
+      { path: ring, duration: large ? 680 : 300 },
+      { path: tick, duration: large ? 400 : 220 },
+    ];
+    let running = true;
+    let animation: Animation | undefined;
+    for (const { path } of strokes) path.style.visibility = 'hidden';
+
+    function restoreStrokes() {
+      running = false;
+      animation?.cancel();
+      for (const { path } of strokes) {
+        path.style.removeProperty('visibility');
+        path.style.removeProperty('stroke-dasharray');
+      }
+    }
+
+    const draw = async () => {
+      for (const { path, duration } of strokes) {
+        if (!running) return;
+        // Keep both round dash caps outside the path before drawing starts.
+        const padding = strokeWidth * 2;
+        const dash = path.getTotalLength() + 2 * padding;
+        path.style.strokeDasharray = dash + 'px';
+        const current = path.animate(
+          [{ strokeDashoffset: dash + padding + 'px' }, { strokeDashoffset: padding + 'px' }],
+          { duration, easing: AUTH_APPLE_EASE, fill: 'both' },
+        );
+        animation = current;
+        path.style.removeProperty('visibility');
+        await current.finished;
+        if (!running) return;
+        path.style.removeProperty('stroke-dasharray');
+        current.cancel();
+      }
+      if (running) svg.dataset.drawn = '';
     };
 
-    const animations = [draw(ring, ringTime, delay), draw(tick, tickTime, delay + ringTime)];
-    let active = true;
-    const unlock = () => {
-      ring.style.removeProperty('stroke-dasharray');
-      tick.style.removeProperty('stroke-dasharray');
-      animations.forEach((animation) => animation.cancel());
-    };
+    const timer = window.setTimeout(() => {
+      void draw().catch(() => {
+        if (running) restoreStrokes();
+      });
+    }, delay);
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const stopForReducedMotion = () => {
-      if (motion.matches) unlock();
+      if (motion.matches) restoreStrokes();
     };
     motion.addEventListener('change', stopForReducedMotion);
-    void Promise.all(animations.map((animation) => animation.finished)).then(
-      () => {
-        if (!active) return;
-        unlock();
-        svg.dataset.drawn = '';
-      },
-      () => {
-        if (active) unlock();
-      },
-    );
 
     return () => {
-      active = false;
+      window.clearTimeout(timer);
       motion.removeEventListener('change', stopForReducedMotion);
       delete svg.dataset.drawn;
-      unlock();
+      restoreStrokes();
     };
-  }, [large]);
+  }, [animated, large, strokeWidth]);
 
   return (
     <svg
@@ -484,7 +499,7 @@ function AuthBrandLockup({
   resolvedTheme: ResolvedTheme;
   variant: 'hero' | 'footer';
 }) {
-  const size = variant === 'hero' ? 40 : 22;
+  const size = variant === 'hero' ? 46 : 22;
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
       <img
@@ -682,8 +697,6 @@ function GlowingTile({ icon, badge }: { icon: ReactNode; badge?: ReactNode }) {
 function SuccessCheckHero() {
   return (
     <div className="auth-success-hero" aria-hidden="true">
-      <span className="auth-success-pulse" />
-      <span className="auth-success-pulse auth-success-pulse-delayed" />
       <OneStrokeCheck className="auth-success-check" strokeWidth={1.15} large />
     </div>
   );
@@ -1127,7 +1140,6 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const emailValid = isEmailFormatValid(loginEmail);
       return (
         <div className="auth-scroll">
-          <div className="auth-login-rays" aria-hidden="true" />
           <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-enter-1">
               <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
@@ -1352,7 +1364,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
-            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck animated={false} />} />
             <header className="auth-header auth-header-compact auth-enter-2">
               <h1 className="auth-title">验证邮箱</h1>
               <p className="auth-subtitle">
@@ -1755,7 +1767,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
-            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck animated={false} />} />
             <header className="auth-header auth-header-compact auth-enter-2">
               <h1 className="auth-title">验证邮箱</h1>
               <p className="auth-subtitle">
@@ -2013,7 +2025,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll">
           <div className="auth-content auth-content-login">
-            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck animated={false} />} />
             <header className="auth-header auth-enter-2">
               <h1 className="auth-title">{copy.title}</h1>
               <p className="auth-subtitle">{copy.subtitle}</p>

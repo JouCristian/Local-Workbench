@@ -1,5 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import { AuthSplitText } from './AuthSplitText';
+import { useEffect, useState } from 'react';
 import { MobileSheet } from './MobileSheet';
 
 const documents = {
@@ -38,7 +37,7 @@ export function AuthLegalSheet({
 
   return (
     <MobileSheet title={title} subtitle={null} kind="auth-legal" swipeToClose onDismiss={onDismiss}>
-      <article className="auth-legal-document">
+      <article className="auth-legal-document" data-ready={Boolean(content) || undefined}>
         {failed ? (
           <p role="status">
             暂时无法读取文档。
@@ -47,21 +46,11 @@ export function AuthLegalSheet({
             </a>
           </p>
         ) : content ? (
-          content.map((section, index) => {
-            const reveal = index < 5;
-            const delay = reveal
-              ? ({ '--legal-delay': 140 + index * 78 + 'ms' } as CSSProperties)
-              : undefined;
-            if (section.tagName === 'H2') {
-              const text = section.textContent ?? '';
-              return (
-                <h3 key={index} style={delay}>
-                  {reveal ? <AuthSplitText text={text} /> : text}
-                </h3>
-              );
-            }
-            return (
-              <p key={index} data-reveal={reveal || undefined} style={delay}>
+          content.map((section, index) =>
+            section.tagName === 'H2' ? (
+              <h3 key={index}>{section.textContent}</h3>
+            ) : (
+              <p key={index}>
                 {Array.from(section.childNodes, (node, part) => {
                   if (node instanceof HTMLAnchorElement) {
                     const href = node.getAttribute('href') ?? '';
@@ -76,8 +65,8 @@ export function AuthLegalSheet({
                   return node.nodeType === Node.COMMENT_NODE ? null : node.textContent;
                 })}
               </p>
-            );
-          })
+            ),
+          )
         ) : (
           <p role="status">正在读取文档…</p>
         )}

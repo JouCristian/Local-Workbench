@@ -292,48 +292,6 @@
   padding-top: clamp(16px, 3.7vh, 38px);
 }
 
-.auth-login-rays {
-  position: absolute;
-  inset: 0 0 auto;
-  height: min(68%, 510px);
-  pointer-events: none;
-  overflow: hidden;
-  opacity: 0.78;
-  animation: auth-rays-fade 1.35s var(--auth-ease) both;
-}
-
-.auth-login-rays::before {
-  content: '';
-  position: absolute;
-  inset: -8% -8% -10% -20%;
-  background:
-    radial-gradient(ellipse at 79% 6%, rgb(106 173 255 / 0.29), transparent 29%),
-    conic-gradient(
-      from 175deg at 79% 4%,
-      transparent 0deg,
-      rgb(41 115 221 / 0.02) 8deg,
-      rgb(70 150 255 / 0.22) 13deg,
-      transparent 18deg,
-      rgb(112 177 255 / 0.23) 24deg,
-      rgb(68 147 255 / 0.045) 29deg,
-      transparent 39deg,
-      rgb(90 150 255 / 0.17) 49deg,
-      transparent 53deg,
-      rgb(71 133 238 / 0.13) 62deg,
-      transparent 70deg,
-      rgb(70 142 247 / 0.15) 84deg,
-      transparent 102deg
-    );
-  -webkit-mask-image: radial-gradient(ellipse 82% 88% at 79% 4%, black 4%, transparent 74%);
-  mask-image: radial-gradient(ellipse 82% 88% at 79% 4%, black 4%, transparent 74%);
-  transform-origin: 79% 4%;
-  animation: auth-rays-arrive 1.8s var(--auth-ease) both;
-}
-
-:root[data-theme='light'] .auth-login-rays {
-  opacity: 0.47;
-}
-
 .auth-login-title .auth-split-text {
   --split-step: 66ms;
   --split-travel: 1.3em;
@@ -458,7 +416,7 @@
 }
 
 .auth-brand-hero span {
-  font-size: 1.4rem;
+  font-size: clamp(1.3rem, 6.55vw, 1.625rem);
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-primary);
@@ -812,10 +770,6 @@
   overflow: visible;
 }
 
-.auth-stroke[data-drawn] {
-  animation: auth-check-glow 560ms var(--auth-ease) both;
-}
-
 /* One native code field with six visual slots */
 .auth-otp-group {
   position: relative;
@@ -1101,7 +1055,7 @@
   margin-top: 2px;
 }
 
-/* Apple-Style Bouncy One-Stroke Success Screen Celebration */
+/* Success mark */
 .auth-success-hero {
   position: relative;
   display: grid;
@@ -1116,37 +1070,19 @@
   position: relative;
   width: 104px;
   height: 104px;
-  --check-delay: 110ms;
-}
-
-.auth-success-pulse {
-  position: absolute;
-  width: 88px;
-  height: 88px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.auth-success-hero:has(.auth-stroke[data-drawn]) .auth-success-pulse {
-  animation: auth-success-pulse 2.6s var(--auth-ease) 170ms 3;
-}
-
-.auth-success-hero:has(.auth-stroke[data-drawn]) .auth-success-pulse-delayed {
-  animation-delay: 520ms;
+  --check-delay: 320ms;
 }
 
 .auth-stagger-1 {
-  animation: auth-fade-up 650ms var(--auth-ease) 150ms both;
+  animation: auth-copy-fade 650ms var(--auth-ease) 150ms both;
 }
 
 .auth-stagger-2 {
-  animation: auth-fade-up 650ms var(--auth-ease) 220ms both;
+  animation: auth-copy-fade 650ms var(--auth-ease) 220ms both;
 }
 
 .auth-stagger-3 {
-  animation: auth-fade-up 650ms var(--auth-ease) 290ms both;
+  animation: auth-copy-fade 650ms var(--auth-ease) 290ms both;
 }
 
 /* Summary Card on Success Screens (with staggered one-stroke checks) */
@@ -1278,7 +1214,7 @@
 
 .workbench-sheet[data-kind='auth-legal'] {
   --sheet-enter: 540ms var(--auth-ease);
-  --sheet-exit: 360ms var(--auth-ease);
+  --sheet-exit: 560ms var(--auth-ease);
 }
 
 .workbench-sheet[data-kind='auth-legal'] .workbench-sheet-grip {
@@ -1326,13 +1262,8 @@
   color: var(--text-secondary);
 }
 
-.auth-legal-document [data-reveal] {
-  animation: auth-legal-copy 620ms var(--auth-ease) var(--legal-delay, 110ms) both;
-}
-
-.auth-legal-document .auth-split-text {
-  --split-delay: var(--legal-delay, 110ms);
-  --split-step: 25ms;
+.auth-legal-document[data-ready] {
+  animation: auth-copy-fade 680ms var(--auth-ease) 100ms both;
 }
 
 .auth-legal-document a {
@@ -1445,23 +1376,6 @@
   }
 }
 
-@keyframes auth-rays-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes auth-rays-arrive {
-  from {
-    opacity: 0;
-    transform: rotate(-5deg) scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: rotate(0deg) scale(1);
-  }
-}
-
 @keyframes auth-text-arrive {
   from {
     opacity: 0;
@@ -1473,39 +1387,12 @@
   }
 }
 
-@keyframes auth-legal-copy {
+@keyframes auth-copy-fade {
   from {
     opacity: 0;
-    transform: translateY(14px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes auth-check-glow {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 0 transparent);
-  }
-  45% {
-    filter: drop-shadow(0 0 6px var(--auth-green));
-  }
-}
-
-@keyframes auth-success-pulse {
-  0% {
-    opacity: 0;
-    transform: scale(0.98);
-  }
-  12% {
-    opacity: 0.28;
-  }
-  75%,
-  100% {
-    opacity: 0;
-    transform: scale(1.7);
   }
 }
 
@@ -1603,10 +1490,7 @@
 
 /* Keep the check and filled slots visible without animating them. */
 :root:is([data-reduced-motion], [data-page-transition='off']) .auth-frame :not(.auth-spinner),
-:root:is([data-reduced-motion], [data-page-transition='off']) .auth-login-rays::before,
-:root:is([data-reduced-motion], [data-page-transition='off'])
-  .auth-legal-document
-  :is([data-reveal], .auth-split-glyph),
+:root:is([data-reduced-motion], [data-page-transition='off']) .auth-legal-document[data-ready],
 :root:is([data-reduced-motion], [data-page-transition='off']) .auth-captcha-dialog,
 :root:is([data-reduced-motion], [data-page-transition='off']) .auth-captcha-dialog::backdrop {
   animation: none !important;
@@ -1633,8 +1517,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .auth-frame :not(.auth-spinner),
-  .auth-login-rays::before,
-  .auth-legal-document :is([data-reveal], .auth-split-glyph),
+  .auth-legal-document[data-ready],
   .auth-captcha-dialog,
   .auth-captcha-dialog::backdrop {
     animation: none !important;
