@@ -73,7 +73,7 @@ export const accountApi = {
       email,
       password,
       remember,
-      captchaToken: await requestAuthCaptcha(),
+      captchaToken: await requestAuthCaptcha({ interactionOnly: true }),
     }),
   registerStart: async (email: string) =>
     invoke<string>('auth_register_start', { email, captchaToken: await requestAuthCaptcha() }),
@@ -88,7 +88,7 @@ export const accountApi = {
       accountName,
       password,
       remember,
-      captchaToken: await requestAuthCaptcha(),
+      captchaToken: await requestAuthCaptcha({ interactionOnly: true }),
     }),
   completeProfile: (accountName: string, remember: boolean) =>
     invoke<Login>('auth_complete_profile', { accountName, remember }),
@@ -105,7 +105,7 @@ export const accountApi = {
       resetId,
       newPassword,
       remember,
-      captchaToken: await requestAuthCaptcha(),
+      captchaToken: await requestAuthCaptcha({ interactionOnly: true }),
     }),
   logout: () => sessionInvoke<void>('auth_logout'),
   profile: (name: string) => sessionInvoke<AccountProfile>('auth_update_profile', { name }),
@@ -119,7 +119,7 @@ export const accountApi = {
     sessionInvoke<void>('auth_change_password_complete', {
       code,
       newPassword,
-      captchaToken: await requestAuthCaptcha(),
+      captchaToken: await requestAuthCaptcha({ interactionOnly: true }),
     }),
   deleteCloudAccount: async (password: string) => {
     await sessionInvoke<void>('auth_delete_cloud_account', {

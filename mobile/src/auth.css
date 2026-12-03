@@ -1185,6 +1185,9 @@
   border: 1px solid #27272a !important;
   border-radius: 20px !important;
   box-shadow: 0 24px 64px -16px rgb(0 0 0 / 0.72) !important;
+}
+
+.auth-captcha-dialog:modal {
   animation: auth-modal-in var(--auth-modal-ease) both;
 }
 
@@ -1275,8 +1278,7 @@
   text-underline-offset: 3px;
 }
 
-.auth-captcha-dialog > strong {
-  display: block;
+.auth-captcha-dialog .workbench-captcha-heading > strong {
   font-size: 1.0625rem;
   font-weight: 600;
   letter-spacing: -0.015em;
@@ -1290,35 +1292,13 @@
   background: transparent;
 }
 
-.auth-captcha-dialog > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid #27272a;
-  border-radius: 12px;
-  background: #27272a;
-  color: #fafafa;
-  font-size: 0.9375rem;
-  font-weight: 550;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    opacity 140ms var(--auth-ease),
-    transform 140ms var(--auth-ease);
+.auth-captcha-dialog .workbench-captcha-heading > button {
+  opacity: 0.7;
+  transition: opacity 140ms var(--auth-ease);
 }
 
-.auth-captcha-dialog > button:active {
-  opacity: 0.78;
-  transform: scale(0.98);
-}
-
-:root[data-theme='light'] .auth-captcha-dialog > button {
-  border-color: #e4e4e7;
-  background: #f4f4f5;
-  color: #18181b;
+.auth-captcha-dialog .workbench-captcha-heading > button:is(:hover, :focus-visible, :active) {
+  opacity: 1;
 }
 
 /* Compact landscape phones */

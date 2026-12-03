@@ -10,7 +10,8 @@ import {
   type ReactNode,
 } from 'react';
 
-const requestAuthCaptcha = () => requestCaptcha({ mobilePresentation: true });
+const requestAuthCaptcha = (options?: { interactionOnly?: boolean }) =>
+  requestCaptcha({ ...options, mobilePresentation: true });
 
 export interface CloudProfile {
   id: string;
@@ -908,7 +909,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const result = await requireClient().auth.signInWithPassword({
         email: normalizedEmail,
         password,
-        options: { captchaToken: await requestAuthCaptcha() },
+        options: { captchaToken: await requestAuthCaptcha({ interactionOnly: true }) },
       });
       if (result.error) throw new Error(messageFor(result.error));
       if (!result.data.session || !isFormalPasswordJwt(result.data.session.access_token)) {
@@ -1016,7 +1017,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       try {
         if (!pending.passwordReady) {
           requirePassword(password);
-          const captchaToken = await requestAuthCaptcha();
+          const captchaToken = await requestAuthCaptcha({ interactionOnly: true });
           const updated = await requireClient().auth.updateUser({ password });
           if (updated.error && updated.error.code !== 'same_password') {
             throw new Error(messageFor(updated.error));
@@ -1136,7 +1137,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       }
       mutatingFlow.current = true;
       try {
-        const captchaToken = await requestAuthCaptcha();
+        const captchaToken = await requestAuthCaptcha({ interactionOnly: true });
         const transient = await getTransientClient();
         const updated = await transient.auth.updateUser({ password });
         if (updated.error) throw new Error(messageFor(updated.error));
@@ -1182,7 +1183,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       requirePassword(newPassword);
       const otp = normalizeOtp(code);
       const currentProfile = state.profile;
-      const captchaToken = await requestAuthCaptcha();
+      const captchaToken = await requestAuthCaptcha({ interactionOnly: true });
       const transient = await getTransientClient();
       const verified = await transient.auth.verifyOtp({
         email: currentProfile.email,
@@ -1222,7 +1223,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const email = state.email;
       mutatingFlow.current = true;
       try {
-        const captchaToken = await requestAuthCaptcha();
+        const captchaToken = await requestAuthCaptcha({ interactionOnly: true });
         const { error } = await requireClient().auth.updateUser({ password });
         if (error) throw new Error(messageFor(error));
         const formal = await requireClient().auth.signInWithPassword({

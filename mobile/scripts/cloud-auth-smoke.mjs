@@ -125,6 +125,7 @@ let lastIssuedSignupOtpToken = '';
 let lastIssuedRecoveryOtpToken = '';
 const usedChallengeTokens = new Set();
 let solveChallenge = true;
+let interactiveChallenge = false;
 
 async function installChallengeFixture(context) {
   await context.route(
@@ -133,7 +134,12 @@ async function installChallengeFixture(context) {
       route.fulfill({
         contentType: 'application/javascript',
         body: `window.turnstile = { render: (container, options) => {
-        if (${solveChallenge}) options.callback('fixture-challenge-' + crypto.randomUUID());
+        if (${interactiveChallenge}) {
+          if (options.appearance !== 'interaction-only') throw new Error('expected interaction-only mode');
+          options['before-interactive-callback']();
+        } else if (${solveChallenge}) {
+          options.callback('fixture-challenge-' + crypto.randomUUID());
+        }
       }};`,
       }),
   );
@@ -714,12 +720,43 @@ try {
   assert.equal(kbMetrics.afterShift, '0px');
   assert.equal(kbMetrics.afterVvTop, '0px');
   assert.match(kbMetrics.transitionProp, /transform/);
+
+  interactiveChallenge = true;
+  const beforeLoginCancel = usedChallengeTokens.size;
+  await login(alice.email, basePassword);
+  await page
+    .getByRole('dialog', { name: '人机验证' })
+    .getByRole('button', { name: '取消' })
+    .click();
+  await page.getByRole('alert').getByText('验证已取消。').waitFor();
+  assert.equal(usedChallengeTokens.size, beforeLoginCancel);
+  interactiveChallenge = false;
+
+  const loginChallenge = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return (
+      url.pathname === '/security-check.html' &&
+      url.searchParams.get('appearance') === 'interaction-only'
+    );
+  });
+  await page.evaluate(() => {
+    window.__sawAuthChallengeModal = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.auth-captcha-dialog:modal')) {
+        window.__sawAuthChallengeModal = true;
+        observer.disconnect();
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['open'] });
+  });
   await login(alice.email, 'incorrect-fixture-password');
+  await loginChallenge;
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
   await login(unverified.email, basePassword);
   await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
   await login(alice.email, basePassword);
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
+  assert.equal(await page.evaluate(() => window.__sawAuthChallengeModal), false);
   assert.equal(await button(`标记完成：${workspaceTitle}`).count(), 0);
 
   const tab = (name) =>
@@ -1085,10 +1122,17 @@ try {
   await reopened.getByLabel('当前密码', { exact: true }).fill(newPassword);
   const confirmedBeforeCancel = usedChallengeTokens.size;
   await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
-  await reopened
+  const cancelChallenge = reopened
     .getByRole('dialog', { name: '人机验证' })
-    .getByRole('button', { name: '取消' })
-    .click();
+    .getByRole('button', { name: '取消' });
+  assert.deepEqual(
+    await cancelChallenge.evaluate((element) => {
+      const { width, height } = getComputedStyle(element);
+      return [width, height];
+    }),
+    ['44px', '44px'],
+  );
+  await cancelChallenge.click();
   const closingCaptcha = reopened.locator('.auth-captcha-dialog[data-closing]');
   await closingCaptcha.waitFor({ state: 'attached' });
   assert.equal(
@@ -1107,9 +1151,14 @@ try {
   assert(users.has(bob.email));
 
   // Verify Light Mode renders cleanly with no horizontal overflow on standalone auth
-  await reopened.evaluate(() => {
-    localStorage.setItem('workbench:mobile-preferences:v1', JSON.stringify({ themeMode: 'light' }));
-  });
+  await reopened.addInitScript((appOrigin) => {
+    if (location.origin === appOrigin && window === window.top) {
+      localStorage.setItem(
+        'workbench:mobile-preferences:v1',
+        JSON.stringify({ themeMode: 'light' }),
+      );
+    }
+  }, origin);
   await reopened.reload();
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'light');
