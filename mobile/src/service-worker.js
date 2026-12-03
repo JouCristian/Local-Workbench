@@ -6,6 +6,8 @@ const networkOnlyPaths = new Set([
   '/security-check.js',
   '/privacy.html',
   '/privacy',
+  '/terms.html',
+  '/terms',
   '/beta.html',
   '/beta',
   '/site-info.css',

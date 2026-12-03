@@ -482,8 +482,7 @@ try {
   const button = (text) => page.getByRole('button', { name: text, exact: true });
   const authButton = (text, target = page) =>
     authScreen(target).getByRole('button', { name: text, exact: true });
-  const field = (text, target = page) =>
-    authScreen(target).getByLabel(text, { exact: true });
+  const field = (text, target = page) => authScreen(target).getByLabel(text, { exact: true });
   const checkConsumedCode = async (email, token, type) => {
     const status = await page.evaluate(
       async ({ url, email, token, type }) =>
@@ -503,8 +502,13 @@ try {
     await field('密码').fill(secret);
     await authButton('登录').click();
   }
+  async function captureAuth(targetPage, name) {
+    const dir = process.env.WORKBENCH_AUTH_QA_DIR;
+    if (dir)
+      await targetPage.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' });
+  }
   async function fillOtp(targetPage, code) {
-    const firstBox = field('第 1 位验证码', targetPage);
+    const firstBox = field('邮箱验证码', targetPage);
     await firstBox.waitFor();
     await firstBox.fill(code);
   }
@@ -516,10 +520,40 @@ try {
   assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
 
+  await captureAuth(page, 'login');
+  const loginUrl = page.url();
+  await button('隐私政策').click();
+  const privacySheet = page.getByRole('dialog', { name: '隐私政策' });
+  await privacySheet.getByRole('heading', { name: '账户与邮箱' }).waitFor();
+  assert.equal(await privacySheet.getByText('email_off', { exact: false }).count(), 0);
+  assert.equal(page.url(), loginUrl, 'opening a policy must keep the sign-in page');
+  assert(
+    await privacySheet.locator('.workbench-sheet-content').evaluate((body) => {
+      body.scrollTop = 120;
+      return body.scrollTop > 0 && body.scrollHeight > body.clientHeight;
+    }),
+    'the policy must scroll inside the sheet',
+  );
+  await privacySheet.locator('.workbench-sheet-content').evaluate((body) => {
+    body.scrollTop = 0;
+  });
+  await captureAuth(page, 'privacy');
+  await privacySheet.getByRole('button', { name: '关闭文档' }).click();
+  await privacySheet.waitFor({ state: 'detached' });
+  await button('使用条款').click();
+  const termsSheet = page.getByRole('dialog', { name: '使用条款' });
+  await termsSheet.getByRole('heading', { name: '账户与验证码' }).waitFor();
+  await termsSheet.getByRole('button', { name: '关闭文档' }).click();
+  await termsSheet.waitFor({ state: 'detached' });
+  assert.equal(page.url(), loginUrl);
+
   // Verify protected focus on iOS touch & smooth GPU keyboard glide without padding-top snaps
   await field('邮箱地址').fill('valid@example.test');
   const checkBox = await page.locator('.auth-valid-check').first().boundingBox();
-  assert(checkBox && Math.abs(checkBox.width - checkBox.height) < 1, 'valid checkmark must be circular');
+  assert(
+    checkBox && Math.abs(checkBox.width - checkBox.height) < 1,
+    'valid checkmark must be circular',
+  );
   await field('邮箱地址').fill('');
 
   if (useWebKit) {
@@ -572,7 +606,15 @@ try {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const afterShift = frame.style.getPropertyValue('--auth-kb-shift');
     const afterVvTop = frame.style.getPropertyValue('--auth-vv-top');
-    return { beforePaddingTop, duringPaddingTop, duringPad, duringVvTop, afterShift, afterVvTop, transitionProp };
+    return {
+      beforePaddingTop,
+      duringPaddingTop,
+      duringPad,
+      duringVvTop,
+      afterShift,
+      afterVvTop,
+      transitionProp,
+    };
   });
   assert.equal(kbMetrics.beforePaddingTop, kbMetrics.duringPaddingTop);
   assert.equal(kbMetrics.duringPad, '320px');
@@ -624,7 +666,11 @@ try {
         window.__sawLoginFlash = true;
       }
     });
-    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+    });
   });
   await page.evaluate(() => {
     const key = Object.keys(localStorage).find(
@@ -736,10 +782,14 @@ try {
   const outgoingLogin = page.locator('.auth-screen[inert]');
   if (await outgoingLogin.count()) {
     const outgoingTop = (await outgoingLogin.first().boundingBox()).y;
-    assert(Math.abs(outgoingTop - loginTopBefore) < 1, 'outgoing login screen must not drop vertically');
+    assert(
+      Math.abs(outgoingTop - loginTopBefore) < 1,
+      'outgoing login screen must not drop vertically',
+    );
   }
   await page.waitForFunction(
-    () => document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 1,
+    () =>
+      document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 1,
   );
   const stepHeaderHandle = await page.locator('.auth-chrome-top').elementHandle();
   await field('邮箱地址').fill(bob.email);
@@ -750,11 +800,24 @@ try {
     'step header must stay mounted across step transitions',
   );
   await page.waitForFunction(
-    () => document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 2,
+    () =>
+      document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 2,
   );
   await fillOtp(page, '000000');
+  assert.equal(await authScreen().locator('.auth-otp-cell[data-filled]').count(), 6);
+  const codeField = field('邮箱验证码');
+  assert.equal(await codeField.getAttribute('autocomplete'), 'one-time-code');
+  await codeField.press('End');
+  await codeField.press('Backspace');
+  assert.equal(await codeField.inputValue(), '00000');
+  await codeField.fill('000 000');
+  assert.equal(await codeField.inputValue(), '000000');
+  await captureAuth(page, 'otp');
   await button('验证').click();
-  await page.getByRole('alert').getByText(/验证码错误或已过期/).waitFor();
+  await page
+    .getByRole('alert')
+    .getByText(/验证码错误或已过期/)
+    .waitFor();
   await page.locator('.auth-otp-cell[data-error]').first().waitFor();
   await fillOtp(page, '654321');
   await button('验证').click();
@@ -766,6 +829,9 @@ try {
   assert.equal(await page.locator('.auth-check-item[data-met]').count(), 3);
   await button('重置密码').click();
   await page.getByRole('heading', { name: '密码重置成功', exact: true }).waitFor();
+  assert.equal(await authScreen().locator('.auth-success-hero circle').count(), 1);
+  assert.equal(await authScreen().locator('.auth-success-pulse').count(), 2);
+  await captureAuth(page, 'success');
   await button('返回登录').click();
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await field('邮箱地址').inputValue(), bob.email);
@@ -884,6 +950,13 @@ try {
     .getByRole('dialog', { name: '人机验证' })
     .getByRole('button', { name: '取消' })
     .click();
+  const closingCaptcha = reopened.locator('.auth-captcha-dialog[data-closing]');
+  await closingCaptcha.waitFor({ state: 'attached' });
+  assert.equal(
+    await closingCaptcha.evaluate((dialog) => getComputedStyle(dialog, '::backdrop').animationName),
+    'auth-captcha-blur-out',
+  );
+  await closingCaptcha.waitFor({ state: 'detached' });
   await reopened.getByRole('alert').getByText('验证已取消。').waitFor();
   assert.equal(usedChallengeTokens.size, confirmedBeforeCancel);
   assert(users.has(newEmail));
@@ -896,10 +969,7 @@ try {
 
   // Verify Light Mode renders cleanly with no horizontal overflow on standalone auth
   await reopened.evaluate(() => {
-    localStorage.setItem(
-      'workbench:mobile-preferences:v1',
-      JSON.stringify({ themeMode: 'light' }),
-    );
+    localStorage.setItem('workbench:mobile-preferences:v1', JSON.stringify({ themeMode: 'light' }));
   });
   await reopened.reload();
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();

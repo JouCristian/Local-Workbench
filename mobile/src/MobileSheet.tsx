@@ -8,6 +8,7 @@ export function MobileSheet({
   subtitle = '演示数据',
   children,
   withinTodos = false,
+  kind,
   swipeToClose = false,
   onBack,
   onDismiss,
@@ -16,6 +17,7 @@ export function MobileSheet({
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
   withinTodos?: boolean;
+  kind?: 'auth-legal';
   swipeToClose?: boolean;
   onBack?: () => void;
   onDismiss: () => void;
@@ -111,6 +113,7 @@ export function MobileSheet({
       aria-labelledby={titleId}
       data-closing={closing || undefined}
       data-swipe={swipeToClose || undefined}
+      data-kind={kind}
       onCancel={(event) => {
         event.preventDefault();
         dismiss();
@@ -173,7 +176,7 @@ export function MobileSheet({
             <button
               type="button"
               className="workbench-sheet-action workbench-sheet-close"
-              aria-label="关闭详情"
+              aria-label={kind === 'auth-legal' ? '关闭文档' : '关闭详情'}
               onClick={() => dismiss()}
             >
               <span>

@@ -4,16 +4,13 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ClipboardEvent,
   type CSSProperties,
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
 import {
   AlertCircle,
-  Check,
   ChevronLeft,
   Eye,
   EyeOff,
@@ -28,6 +25,7 @@ import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { normalizeAccountName, useCloudAccount } from './cloud-auth';
 import type { ScreenTransition } from './navigation';
+import { AuthLegalSheet, type LegalDocument } from './AuthLegalSheet';
 import { refreshViewport } from './platform';
 import type { ResolvedTheme } from './preferences';
 import './auth.css';
@@ -165,7 +163,7 @@ const isAppleTouchDevice = () =>
  * viewport pan by temporarily projecting the target input's rect near the top edge
  * during the synchronous focus() call and restoring it before paint.
  */
-function focusProtectedInput(field: HTMLInputElement, selectIfFilled = false) {
+function focusProtectedInput(field: HTMLInputElement) {
   const viewport = window.visualViewport;
   const anchor = (viewport?.offsetTop ?? 0) + Math.min(80, (viewport?.height ?? innerHeight) / 4);
   const lift = Math.max(0, field.getBoundingClientRect().top - anchor);
@@ -176,13 +174,6 @@ function focusProtectedInput(field: HTMLInputElement, selectIfFilled = false) {
     field.style.transform = `translateY(${-lift}px)`;
   }
   field.focus({ preventScroll: true });
-  if (selectIfFilled && field.value) {
-    try {
-      field.select();
-    } catch {
-      /* Ignore selection errors on non-selectable input types. */
-    }
-  }
   field.style.transform = previousTransform;
   field.style.transition = previousTransition;
 }
@@ -325,7 +316,7 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 
       if (start.input && isAppleTouchDevice() && document.activeElement !== start.input) {
         event.preventDefault();
-        focusProtectedInput(start.input, start.input.classList.contains('auth-otp-cell'));
+        focusProtectedInput(start.input);
         return;
       }
 
@@ -388,16 +379,26 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 }
 
 function OneStrokeCheck({
-  strokeWidth = 2.8,
-  className,
+  strokeWidth = 1.75,
+  className = '',
 }: {
   strokeWidth?: number;
   className?: string;
 }) {
   return (
-    <svg viewBox="0 0 22 22" fill="none" className={className} aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" className={'auth-stroke ' + className} aria-hidden="true">
+      <circle
+        className="auth-stroke-ring"
+        cx="12"
+        cy="12"
+        r="10"
+        pathLength={1}
+        stroke="currentColor"
+        strokeWidth={strokeWidth}
+      />
       <path
-        d="M4.6 11.4L9.1 15.8L17.5 6.8"
+        className="auth-stroke-tick"
+        d="M7.6 12.15L10.55 15.15L16.55 9.15"
         pathLength={1}
         stroke="currentColor"
         strokeWidth={strokeWidth}
@@ -408,10 +409,10 @@ function OneStrokeCheck({
   );
 }
 
-function SpringCheckBadge() {
+function CheckBadge() {
   return (
     <span className="auth-valid-check" aria-hidden="true">
-      <OneStrokeCheck strokeWidth={3} />
+      <OneStrokeCheck />
     </span>
   );
 }
@@ -423,7 +424,7 @@ function AuthBrandLockup({
   resolvedTheme: ResolvedTheme;
   variant: 'hero' | 'footer';
 }) {
-  const size = variant === 'hero' ? 32 : 22;
+  const size = variant === 'hero' ? 40 : 22;
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
       <img
@@ -452,10 +453,10 @@ function prefersReducedMotionNow(): boolean {
  * Auth-specific Push / Pop motion:
  * - Incoming screen slides cleanly in from right (100% -> 0%) with Apple deceleration.
  * - Underlying old screen stays locked vertically (0px Y shift!) and progressively blurs
- *   from 0px -> 14px in exact 1:1 sync with the incoming screen's slide percentage.
+ *   from 0px to 8px with the same easing as the incoming screen's slide percentage.
  */
 function useAuthScreenMotion<T extends HTMLElement>(
-  previous: object | null,
+  previous: AuthView | null,
   kind: ScreenTransition,
   onSettled: () => void,
 ) {
@@ -476,12 +477,12 @@ function useAuthScreenMotion<T extends HTMLElement>(
 
     const mode = document.documentElement.dataset.pageTransition;
     const scale = mode === 'snappy' ? 0.7 : 1;
-    const duration = Math.round((kind === 'push' ? 420 : kind === 'pop' ? 380 : 300) * scale);
-    const timing: KeyframeAnimationOptions = {
-      duration,
+    const timing = (duration: number, id: string): KeyframeAnimationOptions => ({
+      duration: Math.round(duration * scale),
       easing: AUTH_APPLE_EASE,
       fill: 'both',
-    };
+      id,
+    });
 
     running.current.forEach((animation) => animation.cancel());
 
@@ -489,24 +490,26 @@ function useAuthScreenMotion<T extends HTMLElement>(
     const blurredDepth = {
       transform: 'translate3d(0, 0, 0)',
       opacity: 0.42,
-      filter: 'blur(14px)',
+      filter: 'blur(8px)',
     };
     const offRight = { transform: 'translate3d(100%, 0, 0)', opacity: 1, filter: 'blur(0px)' };
 
+    const enterTiming = timing(kind === 'fade' ? 320 : 760, 'auth-enter');
+    const leaveTiming = timing(kind === 'fade' ? 320 : 540, 'auth-leave');
     const animations =
       kind === 'push'
         ? [
-            next.animate([offRight, clearFrame], { ...timing, id: 'auth-enter' }),
-            last.animate([clearFrame, blurredDepth], { ...timing, id: 'auth-leave' }),
+            next.animate([offRight, clearFrame], enterTiming),
+            last.animate([clearFrame, blurredDepth], leaveTiming),
           ]
         : kind === 'pop'
           ? [
-              next.animate([blurredDepth, clearFrame], { ...timing, id: 'auth-enter' }),
-              last.animate([clearFrame, offRight], { ...timing, id: 'auth-leave' }),
+              next.animate([blurredDepth, clearFrame], enterTiming),
+              last.animate([clearFrame, offRight], leaveTiming),
             ]
           : [
-              next.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, id: 'auth-enter' }),
-              last.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, id: 'auth-leave' }),
+              next.animate([{ opacity: 0 }, { opacity: 1 }], enterTiming),
+              last.animate([{ opacity: 1 }, { opacity: 0 }], leaveTiming),
             ];
 
     running.current = animations;
@@ -521,6 +524,7 @@ function useAuthScreenMotion<T extends HTMLElement>(
     preference.addEventListener('change', onMotionPreference);
     return () => {
       latest = false;
+      animations.forEach((animation) => animation.cancel());
       preference.removeEventListener('change', onMotionPreference);
     };
   }, [previous, kind, onSettled]);
@@ -547,12 +551,7 @@ function StepHeader({
     <div className="auth-chrome-top" data-entering={entering ? '' : undefined}>
       <header className="auth-topbar">
         {onBack ? (
-          <button
-            type="button"
-            className="auth-back-btn"
-            onClick={onBack}
-            disabled={backDisabled}
-          >
+          <button type="button" className="auth-back-btn" onClick={onBack} disabled={backDisabled}>
             <ChevronLeft aria-hidden="true" />
             <span>返回</span>
           </button>
@@ -607,20 +606,9 @@ function GlowingTile({ icon, badge }: { icon: ReactNode; badge?: ReactNode }) {
 function SuccessCheckHero() {
   return (
     <div className="auth-success-hero" aria-hidden="true">
-      <span className="auth-success-ring auth-success-ring-outer" />
-      <span className="auth-success-ring auth-success-ring-inner" />
-      <div className="auth-success-tile">
-        <svg className="auth-success-check" viewBox="0 0 36 36" fill="none">
-          <path
-            d="M8.5 18.8L15 25.2L27.8 11.8"
-            pathLength={1}
-            stroke="currentColor"
-            strokeWidth="3.6"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </div>
+      <span className="auth-success-pulse" />
+      <span className="auth-success-pulse auth-success-pulse-delayed" />
+      <OneStrokeCheck className="auth-success-check" strokeWidth={1.15} />
     </div>
   );
 }
@@ -667,9 +655,8 @@ function OtpCodeInput({
   shakeKey: number;
   disabled: boolean;
 }) {
-  const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [shaking, setShaking] = useState(false);
-  const digits = Array.from({ length: 6 }, (_, i) => value[i] ?? '');
 
   useEffect(() => {
     if (shakeKey <= 0) return;
@@ -678,111 +665,58 @@ function OtpCodeInput({
     return () => window.cancelAnimationFrame(id);
   }, [shakeKey]);
 
-  function focusBox(index: number) {
-    const clamped = Math.max(0, Math.min(5, index));
-    const target = refs.current[clamped];
-    if (!target) return;
-    focusProtectedInput(target, true);
-  }
-
-  function handleChange(index: number, raw: string) {
-    const clean = raw.replace(/\D/g, '');
-    if (clean.length > 1) {
-      const next = clean.slice(0, 6);
-      onChange(next);
-      focusBox(Math.min(next.length, 5));
-      return;
-    }
-    const nextDigits = [...digits];
-    if (clean.length === 1) {
-      nextDigits[index] = clean;
-      const joined = nextDigits.join('').slice(0, 6);
-      onChange(joined);
-      if (index < 5) focusBox(index + 1);
-    } else {
-      nextDigits[index] = '';
-      onChange(nextDigits.join(''));
-    }
-  }
-
-  function handleKeyDown(index: number, event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === 'Backspace') {
-      event.preventDefault();
-      const nextDigits = [...digits];
-      if (nextDigits[index]) {
-        nextDigits[index] = '';
-        onChange(nextDigits.join(''));
-      } else if (index > 0) {
-        nextDigits[index - 1] = '';
-        onChange(nextDigits.join(''));
-        focusBox(index - 1);
-      }
-      return;
-    }
-    if (event.key === 'ArrowLeft' && index > 0) {
-      event.preventDefault();
-      focusBox(index - 1);
-    } else if (event.key === 'ArrowRight' && index < 5) {
-      event.preventDefault();
-      focusBox(index + 1);
-    }
-  }
-
-  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
-    const pasted = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
-    if (!pasted) return;
-    event.preventDefault();
-    onChange(pasted);
-    focusBox(Math.min(pasted.length, 5));
-  }
-
   return (
-    <div
+    <label
       className="auth-otp-group"
-      role="group"
-      aria-label="邮箱验证码"
-      data-shake={shaking ? '' : undefined}
-      onAnimationEnd={() => setShaking(false)}
+      data-shake={shaking || undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setShaking(false);
+      }}
     >
-      {digits.map((digit, index) => (
-        <input
+      <input
+        className="auth-otp-input"
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]{6}"
+        autoComplete="one-time-code"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
+        value={value}
+        disabled={disabled}
+        aria-label="邮箱验证码"
+        aria-invalid={hasError || undefined}
+        onFocus={(event) => setActiveIndex(event.currentTarget.selectionStart ?? value.length)}
+        onSelect={(event) => setActiveIndex(event.currentTarget.selectionStart ?? value.length)}
+        onChange={(event) => {
+          const clean = event.currentTarget.value.replace(/\D/g, '').slice(0, 6);
+          onChange(clean);
+          setActiveIndex(
+            Math.min(event.currentTarget.selectionStart ?? clean.length, clean.length),
+          );
+        }}
+      />
+      {Array.from({ length: 6 }, (_, index) => (
+        <span
           key={index}
-          ref={(el) => {
-            refs.current[index] = el;
-          }}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          autoComplete={index === 0 ? 'one-time-code' : 'off'}
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          maxLength={6}
-          value={digit}
-          disabled={disabled}
-          aria-label={`第 ${index + 1} 位验证码`}
           className="auth-otp-cell"
-          data-filled={digit ? '' : undefined}
-          data-error={hasError ? '' : undefined}
-          onChange={(event) => handleChange(index, event.target.value)}
-          onKeyDown={(event) => handleKeyDown(index, event)}
-          onPaste={handlePaste}
-          onFocus={(event) => {
-            if (event.currentTarget.value) event.currentTarget.select();
-          }}
-        />
+          aria-hidden="true"
+          data-active={index === Math.min(activeIndex, 5) || undefined}
+          data-filled={Boolean(value[index]) || undefined}
+          data-error={hasError || undefined}
+        >
+          {value[index] && (
+            <span key={value[index]} className="auth-otp-digit">
+              {value[index]}
+            </span>
+          )}
+        </span>
       ))}
-    </div>
+    </label>
   );
 }
 
-function PasswordChecklist({
-  password,
-  confirm,
-}: {
-  password: string;
-  confirm: string;
-}) {
+function PasswordChecklist({ password, confirm }: { password: string; confirm: string }) {
   const checks = passwordChecks(password, confirm);
   const items = [
     { label: `至少 ${PASSWORD_MIN_LENGTH} 个字符`, met: checks.minLength },
@@ -794,7 +728,7 @@ function PasswordChecklist({
       {items.map((item) => (
         <li key={item.label} className="auth-check-item" data-met={item.met ? '' : undefined}>
           <span className="auth-check-circle" aria-hidden="true">
-            <OneStrokeCheck strokeWidth={3} />
+            <OneStrokeCheck />
           </span>
           <span>{item.label}</span>
         </li>
@@ -805,6 +739,7 @@ function PasswordChecklist({
 
 export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   const cloud = useCloudAccount();
+  const [legalDocument, setLegalDocument] = useState<LegalDocument>();
   const { state, notice } = cloud;
 
   const [flowView, setFlowView] = useState<FlowView>('login');
@@ -886,11 +821,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }, []);
 
   const { incoming: currentScreenRef, outgoing: previousScreenRef } =
-    useAuthScreenMotion<HTMLDivElement>(
-      transition.previous ? { view: transition.previous } : null,
-      transition.kind,
-      settleView,
-    );
+    useAuthScreenMotion<HTMLDivElement>(transition.previous, transition.kind, settleView);
 
   const targetStepMeta = getStepHeaderMeta(transition.current, state.status === 'invite');
   const prevStepMeta = transition.previous
@@ -1101,7 +1032,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const emailValid = isEmailFormatValid(loginEmail);
       return (
         <div className="auth-scroll">
-          <div className="auth-content auth-content-login">
+          <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-enter-1">
               <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
             </div>
@@ -1150,7 +1081,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   }}
                   required
                 />
-                {emailValid && <SpringCheckBadge />}
+                {emailValid && <CheckBadge />}
               </label>
 
               <div className="auth-field">
@@ -1214,9 +1145,13 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
             </div>
 
             <footer className="auth-footer auth-enter-4">
-              <a href="/privacy.html">隐私政策</a>
+              <button type="button" onClick={() => setLegalDocument('privacy')}>
+                隐私政策
+              </button>
               <span aria-hidden="true">·</span>
-              <a href="/beta.html">使用条款</a>
+              <button type="button" onClick={() => setLegalDocument('terms')}>
+                使用条款
+              </button>
             </footer>
           </div>
         </div>
@@ -1280,7 +1215,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   }}
                   required
                 />
-                {emailValid && <SpringCheckBadge />}
+                {emailValid && <CheckBadge />}
               </label>
 
               {renderErrorBanner(active)}
@@ -1313,7 +1248,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
-            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
             <header className="auth-header auth-header-compact auth-enter-2">
               <h1 className="auth-title">验证邮箱</h1>
               <p className="auth-subtitle">
@@ -1410,7 +1345,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               <h1 className="auth-title">设置账户信息</h1>
               <div className="auth-verified-pill">
                 <span className="auth-verified-dot" aria-hidden="true">
-                  <OneStrokeCheck strokeWidth={3.1} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
                 <span>邮箱已验证</span>
                 {targetEmail && (
@@ -1479,7 +1414,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     required
                   />
                 </span>
-                {nameValid && <SpringCheckBadge />}
+                {nameValid && <CheckBadge />}
               </label>
 
               {!passwordReady && (
@@ -1547,7 +1482,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                           <Eye aria-hidden="true" />
                         )}
                       </button>
-                      {checks.matches && checks.minLength && <SpringCheckBadge />}
+                      {checks.matches && checks.minLength && <CheckBadge />}
                     </span>
                   </div>
 
@@ -1586,7 +1521,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   className="auth-summary-check"
                   style={{ '--check-delay': '280ms' } as CSSProperties}
                 >
-                  <OneStrokeCheck strokeWidth={2.7} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
               </div>
               <div className="auth-summary-row" role="listitem">
@@ -1598,7 +1533,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   className="auth-summary-check"
                   style={{ '--check-delay': '360ms' } as CSSProperties}
                 >
-                  <OneStrokeCheck strokeWidth={2.7} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
               </div>
               <div className="auth-summary-row" role="listitem">
@@ -1610,7 +1545,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   className="auth-summary-check"
                   style={{ '--check-delay': '440ms' } as CSSProperties}
                 >
-                  <OneStrokeCheck strokeWidth={2.7} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
               </div>
             </div>
@@ -1683,7 +1618,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   }}
                   required
                 />
-                {emailValid && <SpringCheckBadge />}
+                {emailValid && <CheckBadge />}
               </label>
 
               {renderErrorBanner(active)}
@@ -1716,7 +1651,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
-            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
             <header className="auth-header auth-header-compact auth-enter-2">
               <h1 className="auth-title">验证邮箱</h1>
               <p className="auth-subtitle">
@@ -1865,11 +1800,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     aria-label={showResetPassword ? '隐藏新密码' : '显示新密码'}
                     onClick={() => setShowResetPassword((v) => !v)}
                   >
-                    {showResetPassword ? (
-                      <EyeOff aria-hidden="true" />
-                    ) : (
-                      <Eye aria-hidden="true" />
-                    )}
+                    {showResetPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                   </button>
                 </span>
               </div>
@@ -1898,13 +1829,9 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     aria-label={showResetConfirm ? '隐藏确认新密码' : '显示确认新密码'}
                     onClick={() => setShowResetConfirm((v) => !v)}
                   >
-                    {showResetConfirm ? (
-                      <EyeOff aria-hidden="true" />
-                    ) : (
-                      <Eye aria-hidden="true" />
-                    )}
+                    {showResetConfirm ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
                   </button>
-                  {checks.matches && checks.minLength && <SpringCheckBadge />}
+                  {checks.matches && checks.minLength && <CheckBadge />}
                 </span>
               </div>
 
@@ -1945,7 +1872,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   className="auth-summary-check"
                   style={{ '--check-delay': '300ms' } as CSSProperties}
                 >
-                  <OneStrokeCheck strokeWidth={2.7} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
               </div>
               <div className="auth-summary-row" role="listitem">
@@ -1957,7 +1884,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   className="auth-summary-check"
                   style={{ '--check-delay': '390ms' } as CSSProperties}
                 >
-                  <OneStrokeCheck strokeWidth={2.7} />
+                  <OneStrokeCheck strokeWidth={1.75} />
                 </span>
               </div>
             </div>
@@ -1982,7 +1909,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll">
           <div className="auth-content auth-content-login">
-            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <GlowingTile icon={<Mail />} badge={<OneStrokeCheck />} />
             <header className="auth-header auth-enter-2">
               <h1 className="auth-title">{copy.title}</h1>
               <p className="auth-subtitle">{copy.subtitle}</p>
@@ -2078,7 +2005,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                     required
                   />
                 </span>
-                {nameValid && <SpringCheckBadge />}
+                {nameValid && <CheckBadge />}
               </label>
 
               {renderErrorBanner(active)}
@@ -2201,6 +2128,12 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           );
         })}
       </main>
+      {legalDocument && (
+        <AuthLegalSheet
+          documentType={legalDocument}
+          onDismiss={() => setLegalDocument(undefined)}
+        />
+      )}
     </div>
   );
 }

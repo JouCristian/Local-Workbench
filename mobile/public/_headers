@@ -23,6 +23,12 @@
 /privacy
   Cache-Control: no-store
 
+/terms.html
+  Cache-Control: no-store
+
+/terms
+  Cache-Control: no-store
+
 /beta.html
   Cache-Control: no-store
 

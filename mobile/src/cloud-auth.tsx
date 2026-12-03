@@ -1,5 +1,5 @@
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
-import { requestAuthCaptcha } from '../../src/data/auth-captcha';
+import { requestAuthCaptcha as requestCaptcha } from '../../src/data/auth-captcha';
 import {
   createContext,
   useCallback,
@@ -9,6 +9,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+
+const requestAuthCaptcha = () => requestCaptcha({ mobilePresentation: true });
 
 export interface CloudProfile {
   id: string;
@@ -249,7 +251,9 @@ function normalizeOtp(input: string) {
   return code;
 }
 
-function isInvalidSessionError(error?: { code?: string; status?: number; message?: string } | null) {
+function isInvalidSessionError(
+  error?: { code?: string; status?: number; message?: string } | null,
+) {
   if (!error) return false;
   if (error.status === 400 || error.status === 401 || error.status === 403) return true;
   if (

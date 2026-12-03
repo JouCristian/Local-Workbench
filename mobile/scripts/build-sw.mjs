@@ -24,6 +24,7 @@ export async function writeServiceWorker(
     'security-check.html',
     'security-check.js',
     'privacy.html',
+    'terms.html',
     'beta.html',
     'site-info.css',
   ];
