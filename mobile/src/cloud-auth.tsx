@@ -29,11 +29,40 @@ const configured =
 
 let client: SupabaseClient | null = null;
 let transientClient: SupabaseClient | null = null;
+let clientLoadPromise: Promise<SupabaseClient | null> | null = null;
 
-const loadedClient = configured
-  ? import('@supabase/supabase-js')
+/**
+ * iOS Safari / standalone PWA can occasionally drop a keep-alive socket with
+ * `TypeError: Load failed` right after waking from background or closing a modal.
+ * Retry once cleanly on transport-level network failure before surfacing an error.
+ */
+async function resilientFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  try {
+    const response = await fetch(input, init);
+    if (
+      (response.status === 502 || response.status === 503 || response.status === 504) &&
+      (!init?.method || init.method.toUpperCase() === 'GET') &&
+      !init?.signal?.aborted
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+      return fetch(input, { ...init, cache: 'no-store' });
+    }
+    return response;
+  } catch (err) {
+    if (init?.signal?.aborted || !navigator.onLine) throw err;
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    return fetch(input, { ...init, cache: 'no-store' });
+  }
+}
+
+function loadClient(): Promise<SupabaseClient | null> {
+  if (!configured) return Promise.resolve(null);
+  if (client) return Promise.resolve(client);
+  if (!clientLoadPromise) {
+    clientLoadPromise = import('@supabase/supabase-js')
       .then(({ createClient }) => {
         client = createClient(projectUrl, publishableKey, {
+          global: { fetch: resilientFetch },
           auth: {
             flowType: 'pkce',
             detectSessionInUrl: false,
@@ -42,14 +71,22 @@ const loadedClient = configured
         });
         return client;
       })
-      .catch(() => null)
-  : Promise.resolve(null);
+      .catch(() => {
+        clientLoadPromise = null;
+        return null;
+      });
+  }
+  return clientLoadPromise;
+}
+
+const loadedClient = loadClient();
 
 async function getTransientClient(): Promise<SupabaseClient> {
   requireClient();
   if (!transientClient) {
     const { createClient } = await import('@supabase/supabase-js');
     transientClient = createClient(projectUrl, publishableKey, {
+      global: { fetch: resilientFetch },
       auth: {
         flowType: 'implicit',
         persistSession: false,
@@ -212,6 +249,41 @@ function normalizeOtp(input: string) {
   return code;
 }
 
+function isInvalidSessionError(error?: { code?: string; status?: number; message?: string } | null) {
+  if (!error) return false;
+  if (error.status === 400 || error.status === 401 || error.status === 403) return true;
+  if (
+    error.code &&
+    [
+      'bad_jwt',
+      'invalid_jwt',
+      'session_not_found',
+      'user_not_found',
+      'refresh_token_not_found',
+      'invalid_refresh_token',
+      'refresh_token_already_used',
+    ].includes(error.code)
+  ) {
+    return true;
+  }
+  const msg = error.message?.toLowerCase() ?? '';
+  return (
+    msg.includes('invalid refresh token') ||
+    msg.includes('session from session_id claim') ||
+    msg.includes('token is expired') ||
+    msg.includes('invalid jwt')
+  );
+}
+
+function clearLocalAuthStorage() {
+  if (!configured) return;
+  try {
+    localStorage.removeItem(`workbench:cloud-auth:v1:${new URL(projectUrl).host}`);
+  } catch {
+    /* Ignore unavailable storage. */
+  }
+}
+
 function messageFor(error: { code?: string; status?: number; name?: string; message?: string }) {
   switch (error.code) {
     case 'signup_disabled':
@@ -247,13 +319,21 @@ function messageFor(error: { code?: string; status?: number; name?: string; mess
     return '该邮箱已注册账户，请直接登录或使用忘记密码。';
   }
   if (error.status === 429) return '操作过于频繁，请稍后重试。';
+  const msg = error.message?.toLowerCase() ?? '';
   if (
     !navigator.onLine ||
     error.name === 'AuthRetryableFetchError' ||
-    error.code === '' ||
-    (error.status ?? 0) >= 500
+    msg.includes('failed to fetch') ||
+    msg.includes('load failed') ||
+    msg.includes('networkerror') ||
+    error.status === 502 ||
+    error.status === 503 ||
+    error.status === 504
   )
     return '暂时无法连接云端，请检查网络后重试。';
+  if ((error.status ?? 0) >= 500 || error.code === 'unexpected_failure') {
+    return '云端服务暂时异常，请稍后重试。';
+  }
   return '云端操作未完成，请重试。';
 }
 
@@ -558,14 +638,24 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       previous.status === 'ready' && previous.profile.id === uid ? previous : { status: 'loading' },
     );
     try {
-      const authenticated = await client.auth.getUser(session.access_token);
-      if (authenticated.error || authenticated.data.user?.id !== uid) {
-        if (authenticated.error?.status === 401 || authenticated.error?.status === 403) {
-          await client.auth.signOut({ scope: 'local' });
+      let activeSession = session;
+      let authenticated = await client.auth.getUser(activeSession.access_token);
+      if (authenticated.error && isInvalidSessionError(authenticated.error)) {
+        const refreshed = await client.auth.refreshSession().catch(() => null);
+        if (refreshed && !refreshed.error && refreshed.data.session) {
+          activeSession = refreshed.data.session;
+          authenticated = await client.auth.getUser(activeSession.access_token);
+        }
+      }
+      if (authenticated.error || authenticated.data.user?.id !== activeSession.user.id) {
+        if (isInvalidSessionError(authenticated.error) || !authenticated.error) {
+          await client.auth.signOut({ scope: 'local' }).catch(() => {});
+          clearLocalAuthStorage();
+          setNotice('登录状态已失效，请重新登录。');
           publish({ status: 'signed-out' });
           return;
         }
-        publish({ status: 'error', message: messageFor(authenticated.error ?? {}) });
+        publish({ status: 'error', message: messageFor(authenticated.error) });
         return;
       }
       const user = authenticated.data.user;
@@ -579,7 +669,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         return;
       }
       const pendingReg = readPendingRegistration();
-      if (!isFormalPasswordJwt(session.access_token)) {
+      if (!isFormalPasswordJwt(activeSession.access_token)) {
         if (pendingReg && pendingReg.uid === uid) {
           publish({
             status: 'register-resume',
@@ -646,24 +736,31 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const retry = useCallback(async () => {
-    if (!client) return;
-    const result = await client.auth.getSession();
-    if (result.error) {
-      if (
-        result.error.status === 400 ||
-        result.error.status === 401 ||
-        result.error.status === 403
-      ) {
-        await client.auth.signOut({ scope: 'local' });
-        ++generation.current;
-        setNotice('登录状态已失效或已在其他设备更新密码，请重新登录。');
-        setState({ status: 'signed-out' });
-        return;
-      }
+    const activeClient = client ?? (await loadClient());
+    if (!activeClient) {
       ++generation.current;
-      setState({ status: 'error', message: messageFor(result.error) });
-    } else {
-      await synchronize(result.data.session);
+      setState({ status: 'error', message: '无法加载云端认证，请刷新页面后重试。' });
+      return;
+    }
+    try {
+      const result = await activeClient.auth.getSession();
+      if (result.error) {
+        if (isInvalidSessionError(result.error)) {
+          await activeClient.auth.signOut({ scope: 'local' }).catch(() => {});
+          clearLocalAuthStorage();
+          ++generation.current;
+          setNotice('登录状态已失效或已在其他设备更新密码，请重新登录。');
+          setState({ status: 'signed-out' });
+          return;
+        }
+        ++generation.current;
+        setState({ status: 'error', message: messageFor(result.error) });
+      } else {
+        await synchronize(result.data.session);
+      }
+    } catch {
+      ++generation.current;
+      setState({ status: 'error', message: '暂时无法连接云端，请检查网络后重试。' });
     }
   }, [synchronize]);
 
@@ -1258,11 +1355,10 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       setPendingPasswordLink(null);
       writePendingRegistration(null);
       resetProof.current = null;
-      const { error } = await requireClient().auth.signOut({ scope: 'local' });
-      if (error) {
-        const current = await requireClient().auth.getSession();
-        if (current.data.session) throw new Error(messageFor(error));
+      if (client) {
+        await client.auth.signOut({ scope: 'local' }).catch(() => {});
       }
+      clearLocalAuthStorage();
       setState({ status: 'signed-out' });
     },
   };

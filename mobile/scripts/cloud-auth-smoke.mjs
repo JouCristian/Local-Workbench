@@ -727,11 +727,20 @@ try {
   await oldDevice.getByText(/登录状态已失效/).waitFor();
   await oldDeviceContext.close();
 
-  // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1) with persistent step header
+  // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1) with zero-shift blur transition & delayed Apple progress light-up
   await button('退出云端登录').click();
+  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  const loginTopBefore = (await page.locator('.auth-screen[data-current]').boundingBox()).y;
   await button('忘记密码?').click();
   await page.getByRole('heading', { name: '重置你的密码', exact: true }).waitFor();
-  assert.equal(await page.locator('.auth-chrome-top .auth-progress-track[data-filled]').count(), 1);
+  const outgoingLogin = page.locator('.auth-screen[inert]');
+  if (await outgoingLogin.count()) {
+    const outgoingTop = (await outgoingLogin.first().boundingBox()).y;
+    assert(Math.abs(outgoingTop - loginTopBefore) < 1, 'outgoing login screen must not drop vertically');
+  }
+  await page.waitForFunction(
+    () => document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 1,
+  );
   const stepHeaderHandle = await page.locator('.auth-chrome-top').elementHandle();
   await field('邮箱地址').fill(bob.email);
   await button('发送验证码').click();
@@ -740,7 +749,9 @@ try {
     await stepHeaderHandle.evaluate((el) => el === document.querySelector('.auth-chrome-top')),
     'step header must stay mounted across step transitions',
   );
-  assert.equal(await page.locator('.auth-chrome-top .auth-progress-track[data-filled]').count(), 2);
+  await page.waitForFunction(
+    () => document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 2,
+  );
   await fillOtp(page, '000000');
   await button('验证').click();
   await page.getByRole('alert').getByText(/验证码错误或已过期/).waitFor();

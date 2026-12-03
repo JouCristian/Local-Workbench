@@ -30,7 +30,6 @@ import { normalizeAccountName, useCloudAccount } from './cloud-auth';
 import type { ScreenTransition } from './navigation';
 import { refreshViewport } from './platform';
 import type { ResolvedTheme } from './preferences';
-import { useScreenMotion } from './screen-motion';
 import './auth.css';
 
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -439,19 +438,113 @@ function AuthBrandLockup({
   );
 }
 
+const AUTH_APPLE_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+function prefersReducedMotionNow(): boolean {
+  return (
+    matchMedia('(prefers-reduced-motion: reduce)').matches ||
+    document.documentElement.hasAttribute('data-reduced-motion') ||
+    document.documentElement.dataset.pageTransition === 'off'
+  );
+}
+
+/**
+ * Auth-specific Push / Pop motion:
+ * - Incoming screen slides cleanly in from right (100% -> 0%) with Apple deceleration.
+ * - Underlying old screen stays locked vertically (0px Y shift!) and progressively blurs
+ *   from 0px -> 14px in exact 1:1 sync with the incoming screen's slide percentage.
+ */
+function useAuthScreenMotion<T extends HTMLElement>(
+  previous: object | null,
+  kind: ScreenTransition,
+  onSettled: () => void,
+) {
+  const incoming = useRef<T>(null);
+  const outgoing = useRef<T>(null);
+  const running = useRef<Animation[]>([]);
+
+  useLayoutEffect(() => {
+    const next = incoming.current;
+    const last = outgoing.current;
+    const preference = matchMedia('(prefers-reduced-motion: reduce)');
+    if (!previous || !next || !last || prefersReducedMotionNow()) {
+      running.current.forEach((animation) => animation.cancel());
+      running.current = [];
+      if (previous) onSettled();
+      return;
+    }
+
+    const mode = document.documentElement.dataset.pageTransition;
+    const scale = mode === 'snappy' ? 0.7 : 1;
+    const duration = Math.round((kind === 'push' ? 420 : kind === 'pop' ? 380 : 300) * scale);
+    const timing: KeyframeAnimationOptions = {
+      duration,
+      easing: AUTH_APPLE_EASE,
+      fill: 'both',
+    };
+
+    running.current.forEach((animation) => animation.cancel());
+
+    const clearFrame = { transform: 'translate3d(0, 0, 0)', opacity: 1, filter: 'blur(0px)' };
+    const blurredDepth = {
+      transform: 'translate3d(0, 0, 0)',
+      opacity: 0.42,
+      filter: 'blur(14px)',
+    };
+    const offRight = { transform: 'translate3d(100%, 0, 0)', opacity: 1, filter: 'blur(0px)' };
+
+    const animations =
+      kind === 'push'
+        ? [
+            next.animate([offRight, clearFrame], { ...timing, id: 'auth-enter' }),
+            last.animate([clearFrame, blurredDepth], { ...timing, id: 'auth-leave' }),
+          ]
+        : kind === 'pop'
+          ? [
+              next.animate([blurredDepth, clearFrame], { ...timing, id: 'auth-enter' }),
+              last.animate([clearFrame, offRight], { ...timing, id: 'auth-leave' }),
+            ]
+          : [
+              next.animate([{ opacity: 0 }, { opacity: 1 }], { ...timing, id: 'auth-enter' }),
+              last.animate([{ opacity: 1 }, { opacity: 0 }], { ...timing, id: 'auth-leave' }),
+            ];
+
+    running.current = animations;
+    let latest = true;
+    const complete = () => {
+      if (latest) onSettled();
+    };
+    const onMotionPreference = () => {
+      if (preference.matches) complete();
+    };
+    void Promise.all(animations.map((animation) => animation.finished)).then(complete, () => {});
+    preference.addEventListener('change', onMotionPreference);
+    return () => {
+      latest = false;
+      preference.removeEventListener('change', onMotionPreference);
+    };
+  }, [previous, kind, onSettled]);
+
+  return { incoming, outgoing };
+}
+
 function StepHeader({
   title,
   step,
+  filledStep,
+  entering,
   onBack,
   backDisabled,
 }: {
   title: string;
   step: 1 | 2 | 3;
+  filledStep: 0 | 1 | 2 | 3;
+  entering?: boolean;
   onBack?: () => void;
   backDisabled?: boolean;
 }) {
   return (
-    <div className="auth-chrome-top">
+    <div className="auth-chrome-top" data-entering={entering ? '' : undefined}>
       <header className="auth-topbar">
         {onBack ? (
           <button
@@ -486,11 +579,13 @@ function StepHeader({
           <div
             key={segment}
             className="auth-progress-track"
-            data-filled={segment <= step ? '' : undefined}
-            data-active={segment === step ? '' : undefined}
+            data-filled={segment <= filledStep ? '' : undefined}
+            data-active={segment === filledStep && filledStep > 0 ? '' : undefined}
           >
             <span className="auth-progress-fill" />
-            {segment === step && <span key={`sheen-${step}`} className="auth-progress-sheen" />}
+            {segment === filledStep && filledStep > 0 && (
+              <span key={`sheen-${title}-${filledStep}`} className="auth-progress-sheen" />
+            )}
           </div>
         ))}
       </div>
@@ -791,11 +886,54 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }, []);
 
   const { incoming: currentScreenRef, outgoing: previousScreenRef } =
-    useScreenMotion<HTMLDivElement>(
+    useAuthScreenMotion<HTMLDivElement>(
       transition.previous ? { view: transition.previous } : null,
       transition.kind,
       settleView,
     );
+
+  const targetStepMeta = getStepHeaderMeta(transition.current, state.status === 'invite');
+  const prevStepMeta = transition.previous
+    ? getStepHeaderMeta(transition.previous, state.status === 'invite')
+    : null;
+  const [filledStep, setFilledStep] = useState<0 | 1 | 2 | 3>(() =>
+    targetStepMeta && prefersReducedMotionNow() ? targetStepMeta.step : 0,
+  );
+
+  useEffect(() => {
+    if (!targetStepMeta) {
+      setFilledStep(0);
+      return;
+    }
+    if (prefersReducedMotionNow()) {
+      setFilledStep(targetStepMeta.step);
+      return;
+    }
+    // Entering Step 1 from Login (or advancing forward): wait until the new page is fully settled before lighting the bar.
+    if (transition.previous) {
+      if (!prevStepMeta) {
+        setFilledStep(0);
+        return;
+      }
+      if (targetStepMeta.step < prevStepMeta.step) {
+        setFilledStep(targetStepMeta.step);
+        return;
+      }
+      setFilledStep(prevStepMeta.step);
+      return;
+    }
+    // Page has settled cleanly in front of the user: trigger the deliberate Apple-curve blue fill on next frame.
+    let innerFrame = 0;
+    const outerFrame = window.requestAnimationFrame(() => {
+      innerFrame = window.requestAnimationFrame(() => {
+        setFilledStep(targetStepMeta.step);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(outerFrame);
+      if (innerFrame) window.cancelAnimationFrame(innerFrame);
+    };
+  }, [targetStepMeta?.title, targetStepMeta?.step, transition.previous, prevStepMeta?.step]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -1089,7 +1227,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'register-email') {
       const emailValid = isEmailFormatValid(regEmail);
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
             <GlowingTile icon={<Mail />} />
             <header className="auth-header auth-enter-2">
@@ -1173,7 +1311,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     /* 3. 注册：验证邮箱 (2 / 3) */
     if (view === 'register-otp') {
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
             <GlowingTile icon={<Mail />} badge={<Check />} />
             <header className="auth-header auth-header-compact auth-enter-2">
@@ -1265,7 +1403,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const checks = passwordChecks(regPassword, regConfirm);
 
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-dense">
             <GlowingTile icon={<User />} badge={<Plus />} />
             <header className="auth-header auth-header-compact auth-enter-2">
@@ -1495,7 +1633,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'reset-email') {
       const emailValid = isEmailFormatValid(resetEmail);
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
             <GlowingTile icon={<Lock />} />
             <header className="auth-header auth-enter-2">
@@ -1576,7 +1714,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     /* 7. 找回密码：验证邮箱 (2 / 3) */
     if (view === 'reset-otp') {
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
             <GlowingTile icon={<Mail />} badge={<Check />} />
             <header className="auth-header auth-header-compact auth-enter-2">
@@ -1666,7 +1804,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const checks = passwordChecks(resetPassword, resetConfirm);
 
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-step">
             <GlowingTile icon={<Lock />} badge={<RefreshCw />} />
             <header className="auth-header auth-header-compact auth-enter-2">
@@ -1789,7 +1927,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     if (view === 'reset-success') {
       const recoveredEmail = state.status === 'reset-success' ? state.email : resetEmail;
       return (
-        <div className="auth-scroll">
+        <div className="auth-scroll auth-scroll-stepped">
           <div className="auth-content auth-content-success-step">
             <SuccessCheckHero />
             <header className="auth-header auth-stagger-1">
@@ -2002,7 +2140,8 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }
 
   const backAction = handleBackFor(transition.current);
-  const stepMeta = getStepHeaderMeta(transition.current, state.status === 'invite');
+  const stepMeta = targetStepMeta;
+  const enteringSteppedFromRoot = Boolean(stepMeta && transition.previous && !prevStepMeta);
   const viewsToRender = transition.previous
     ? [transition.previous, transition.current]
     : [transition.current];
@@ -2013,6 +2152,8 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
         <StepHeader
           title={stepMeta.title}
           step={stepMeta.step}
+          filledStep={filledStep}
+          entering={enteringSteppedFromRoot}
           onBack={backAction}
           backDisabled={busy}
         />
