@@ -516,11 +516,33 @@ try {
   assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
 
-  // Verify smooth GPU keyboard glide, WebKit pan compensation, and circular valid-email checkmark
+  // Verify protected focus on iOS touch & smooth GPU keyboard glide without padding-top snaps
   await field('邮箱地址').fill('valid@example.test');
   const checkBox = await page.locator('.auth-valid-check').first().boundingBox();
   assert(checkBox && Math.abs(checkBox.width - checkBox.height) < 1, 'valid checkmark must be circular');
   await field('邮箱地址').fill('');
+
+  if (useWebKit) {
+    const pwdInput = field('密码');
+    await pwdInput.evaluate((input) => {
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+      input.addEventListener(
+        'focus',
+        () => {
+          input.dataset.protectedFocus = String(input.style.transform !== '');
+        },
+        { once: true },
+      );
+    });
+    await pwdInput.tap();
+    assert.equal(
+      await pwdInput.getAttribute('data-protected-focus'),
+      'true',
+      'tapping an auth input on iOS must use protected focus to prevent WebKit pan',
+    );
+    assert.equal(await pwdInput.evaluate((input) => input.style.transform), '');
+    await pwdInput.evaluate((input) => input.blur());
+  }
 
   const kbMetrics = await page.evaluate(async () => {
     const frame = document.querySelector('.auth-frame');

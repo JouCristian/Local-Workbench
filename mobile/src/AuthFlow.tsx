@@ -157,12 +157,45 @@ function passwordChecks(password: string, confirm: string) {
   };
 }
 
+const isAppleTouchDevice = () =>
+  typeof navigator !== 'undefined' &&
+  ('standalone' in navigator || /iPhone|iPad|iPod/i.test(navigator.userAgent));
+
 /**
- * Neutralizes iOS WebKit's native visualViewport pan synchronously and only applies
+ * Prevents iOS Safari / standalone PWA WebKit from firing its native scroll-to-caret
+ * viewport pan by temporarily projecting the target input's rect near the top edge
+ * during the synchronous focus() call and restoring it before paint.
+ */
+function focusProtectedInput(field: HTMLInputElement, selectIfFilled = false) {
+  const viewport = window.visualViewport;
+  const anchor = (viewport?.offsetTop ?? 0) + Math.min(80, (viewport?.height ?? innerHeight) / 4);
+  const lift = Math.max(0, field.getBoundingClientRect().top - anchor);
+  const previousTransform = field.style.transform;
+  const previousTransition = field.style.transition;
+  if (lift > 0) {
+    field.style.transition = 'none';
+    field.style.transform = `translateY(${-lift}px)`;
+  }
+  field.focus({ preventScroll: true });
+  if (selectIfFilled && field.value) {
+    try {
+      field.select();
+    } catch {
+      /* Ignore selection errors on non-selectable input types. */
+    }
+  }
+  field.style.transform = previousTransform;
+  field.style.transition = previousTransition;
+}
+
+/**
+ * Neutralizes any residual iOS WebKit visualViewport pan synchronously and only applies
  * a gentle GPU-composited translate3d lift when the focused input would genuinely
  * be occluded by the soft keyboard.
  */
 function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewKey: AuthView) {
+  const resetRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -173,6 +206,8 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
     let appliedShift = 0;
     let rafId = 0;
     let blurTimer = 0;
+    let tapStart: { x: number; y: number; input: HTMLInputElement | null; bgTap: boolean } | null =
+      null;
 
     const setVar = (name: string, value: string) => {
       if (frame.style.getPropertyValue(name) !== value) {
@@ -194,7 +229,12 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
       setVar('--auth-kb-pad', nextPad > 0 ? `${nextPad}px` : '0px');
     };
 
-    const getFocusedInput = (): HTMLElement | null => {
+    resetRef.current = () => {
+      setVar('--auth-vv-top', '0px');
+      setShift(0, 0);
+    };
+
+    const getFocusedInput = (): HTMLInputElement | null => {
       const active = document.activeElement;
       if (active instanceof HTMLInputElement && frame.contains(active)) return active;
       return null;
@@ -239,8 +279,8 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
       const frameTop = frame.getBoundingClientRect().top;
       const visibleBottom = frameTop + visibleHeight;
 
-      // Only glide upward if the focused field itself comes within 28px of (or falls behind) the keyboard.
-      const neededLift = Math.max(0, unshiftedInputBottom - (visibleBottom - 28));
+      // Only glide upward if the focused field comes within 32px of (or falls behind) the keyboard.
+      const neededLift = Math.max(0, unshiftedInputBottom - (visibleBottom - 32));
       const maxSafeLift = Math.max(0, unshiftedInputTop - (scrollRect.top + 14));
       const targetLift = Math.min(neededLift, maxSafeLift);
 
@@ -250,6 +290,53 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
     const schedule = () => {
       syncPan();
       if (!rafId) rafId = window.requestAnimationFrame(update);
+    };
+
+    const resolveTargetInput = (target: Element | null): HTMLInputElement | null => {
+      if (!target || target.closest('button, a')) return null;
+      if (target instanceof HTMLInputElement) return target;
+      const label = target.closest('label');
+      if (label) return label.querySelector('input');
+      const fieldBox = target.closest('.auth-field, .auth-labeled-field');
+      return fieldBox ? fieldBox.querySelector('input') : null;
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1 || !(event.target instanceof Element)) {
+        tapStart = null;
+        return;
+      }
+      const touch = event.touches[0];
+      const targetInput = resolveTargetInput(event.target);
+      const interactive = Boolean(event.target.closest('button, a, input, label, [role="button"]'));
+      tapStart = {
+        x: touch.clientX,
+        y: touch.clientY,
+        input: targetInput && !targetInput.disabled ? targetInput : null,
+        bgTap: !interactive && Boolean(getFocusedInput()),
+      };
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      const start = tapStart;
+      tapStart = null;
+      if (!start || event.touches.length || !event.changedTouches.length) return;
+      const touch = event.changedTouches[0];
+      if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) return;
+
+      if (start.input && isAppleTouchDevice() && document.activeElement !== start.input) {
+        event.preventDefault();
+        focusProtectedInput(start.input, start.input.classList.contains('auth-otp-cell'));
+        return;
+      }
+
+      if (start.bgTap) {
+        getFocusedInput()?.blur();
+      }
+    };
+
+    const onTouchCancel = () => {
+      tapStart = null;
     };
 
     const onFocusIn = (event: FocusEvent) => {
@@ -271,6 +358,9 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 
     setVar('--auth-vv-top', '0px');
     setShift(0, 0);
+    frame.addEventListener('touchstart', onTouchStart, { passive: true });
+    frame.addEventListener('touchend', onTouchEnd, { passive: false });
+    frame.addEventListener('touchcancel', onTouchCancel, { passive: true });
     frame.addEventListener('focusin', onFocusIn);
     frame.addEventListener('focusout', onFocusOut);
     vv?.addEventListener('resize', schedule);
@@ -280,6 +370,9 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       if (blurTimer) window.clearTimeout(blurTimer);
+      frame.removeEventListener('touchstart', onTouchStart);
+      frame.removeEventListener('touchend', onTouchEnd);
+      frame.removeEventListener('touchcancel', onTouchCancel);
       frame.removeEventListener('focusin', onFocusIn);
       frame.removeEventListener('focusout', onFocusOut);
       vv?.removeEventListener('resize', schedule);
@@ -288,7 +381,11 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
       setVar('--auth-vv-top', '0px');
       setShift(0, 0);
     };
-  }, [frameRef, viewKey]);
+  }, [frameRef]);
+
+  useEffect(() => {
+    resetRef.current();
+  }, [viewKey]);
 }
 
 function OneStrokeCheck({
@@ -488,8 +585,9 @@ function OtpCodeInput({
 
   function focusBox(index: number) {
     const clamped = Math.max(0, Math.min(5, index));
-    // preventScroll keeps iOS WebKit from triggering an unwanted viewport pan on each digit!
-    refs.current[clamped]?.focus({ preventScroll: true });
+    const target = refs.current[clamped];
+    if (!target) return;
+    focusProtectedInput(target, true);
   }
 
   function handleChange(index: number, raw: string) {
@@ -574,7 +672,9 @@ function OtpCodeInput({
           onChange={(event) => handleChange(index, event.target.value)}
           onKeyDown={(event) => handleKeyDown(index, event)}
           onPaste={handlePaste}
-          onFocus={(event) => event.currentTarget.select()}
+          onFocus={(event) => {
+            if (event.currentTarget.value) event.currentTarget.select();
+          }}
         />
       ))}
     </div>
