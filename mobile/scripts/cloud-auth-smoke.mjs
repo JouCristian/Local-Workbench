@@ -576,13 +576,13 @@ try {
     await privacySheet
       .locator('.workbench-sheet-panel')
       .evaluate((el) => getComputedStyle(el).animationDuration),
-    '0.62s',
+    '0.5s',
   );
   assert.equal(
     await privacySheet
       .locator('.workbench-sheet-panel')
       .evaluate((el) => getComputedStyle(el).animationTimingFunction),
-    'cubic-bezier(0.34, 0.18, 0.52, 1)',
+    'cubic-bezier(0.25, 0.1, 0.25, 1)',
   );
   await privacySheet.waitFor({ state: 'detached' });
   await button('使用条款').click();
@@ -591,6 +591,41 @@ try {
   await termsSheet.getByRole('button', { name: '关闭文档' }).click();
   await termsSheet.waitFor({ state: 'detached' });
   assert.equal(page.url(), loginUrl);
+
+  const authStack = page.locator('.auth-screen-stack');
+  const systemCurve = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+  for (const [label, direction, slidingLayer] of [
+    ['创建账户', 'push', 'auth-enter'],
+    ['返回', 'pop', 'auth-leave'],
+  ]) {
+    await button(label).click();
+    assert.equal(await authStack.getAttribute('data-transition'), direction);
+    const animations = await page.evaluate(() =>
+      document.getAnimations().flatMap(({ id, effect }) => {
+        if (!['auth-enter', 'auth-leave', 'auth-step-header'].includes(id)) return [];
+        const { duration, easing } = effect.getTiming();
+        return [
+          { id, duration, easing, frames: effect.getKeyframes().map((frame) => frame.transform) },
+        ];
+      }),
+    );
+    assert.deepEqual(animations.map(({ id }) => id).sort(), [
+      'auth-enter',
+      'auth-leave',
+      'auth-step-header',
+    ]);
+    for (const { id, duration, easing, frames } of animations) {
+      assert.equal(duration, 420, `${direction} layers must finish together`);
+      // WebKit serializes these control points as the equivalent CSS keyword.
+      assert(easing === systemCurve || easing === 'ease');
+      if (id === slidingLayer || id === 'auth-step-header') {
+        assert.match(frames[direction === 'push' ? 0 : 1], /translate3d\(100%,/);
+      }
+    }
+    await page
+      .locator(`.auth-screen-stack[data-transition='${direction}']`)
+      .waitFor({ state: 'detached' });
+  }
 
   // Verify protected focus on iOS touch & smooth GPU keyboard glide without padding-top snaps
   await field('邮箱地址').fill('valid@example.test');

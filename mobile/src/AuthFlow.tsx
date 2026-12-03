@@ -426,7 +426,7 @@ function OneStrokeCheck({
         path.style.strokeDasharray = dash + 'px';
         const current = path.animate(
           [{ strokeDashoffset: dash + padding + 'px' }, { strokeDashoffset: padding + 'px' }],
-          { duration, easing: AUTH_APPLE_EASE, fill: 'both' },
+          { duration, easing: AUTH_EASE, fill: 'both' },
         );
         animation = current;
         path.style.removeProperty('visibility');
@@ -514,7 +514,10 @@ function AuthBrandLockup({
   );
 }
 
-const AUTH_APPLE_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+// QuartzCore's CAMediaTimingFunctionName.default.
+const AUTH_SYSTEM_EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
+const AUTH_NAVIGATION_MS = 420;
+const AUTH_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 function prefersReducedMotionNow(): boolean {
   return (
@@ -526,9 +529,8 @@ function prefersReducedMotionNow(): boolean {
 
 /**
  * Auth-specific Push / Pop motion:
- * - Incoming screen slides cleanly in from right (100% -> 0%) with Apple deceleration.
- * - Underlying old screen stays locked vertically (0px Y shift!) and progressively blurs
- *   from 0px to 8px with the same easing as the incoming screen's slide percentage.
+ * Push and pop keep the sliding page, background, and first-step header on
+ * the same timeline so the depth effect settles as the page reaches its edge.
  */
 function useAuthScreenMotion<T extends HTMLElement>(
   previous: AuthView | null,
@@ -554,12 +556,11 @@ function useAuthScreenMotion<T extends HTMLElement>(
 
     const mode = document.documentElement.dataset.pageTransition;
     const scale = mode === 'snappy' ? 0.7 : 1;
-    const timing = (duration: number, id: string): KeyframeAnimationOptions => ({
-      duration: Math.round(duration * scale),
-      easing: AUTH_APPLE_EASE,
+    const timing: KeyframeAnimationOptions = {
+      duration: Math.round((kind === 'fade' ? 320 : AUTH_NAVIGATION_MS) * scale),
+      easing: kind === 'fade' ? AUTH_EASE : AUTH_SYSTEM_EASE,
       fill: 'both',
-      id,
-    });
+    };
 
     running.current.forEach((animation) => animation.cancel());
 
@@ -571,8 +572,8 @@ function useAuthScreenMotion<T extends HTMLElement>(
     };
     const offRight = { transform: 'translate3d(100%, 0, 0)', opacity: 1, filter: 'blur(0px)' };
 
-    const enterTiming = timing(kind === 'fade' ? 320 : 760, 'auth-enter');
-    const leaveTiming = timing(kind === 'fade' ? 320 : 540, 'auth-leave');
+    const enterTiming = { ...timing, id: 'auth-enter' };
+    const leaveTiming = { ...timing, id: 'auth-leave' };
     const animations =
       kind === 'push'
         ? [
@@ -593,8 +594,7 @@ function useAuthScreenMotion<T extends HTMLElement>(
     if (header && headerMotion) {
       const from = headerMotion === 'enter' ? offRight : clearFrame;
       const to = headerMotion === 'enter' ? clearFrame : offRight;
-      const headerTiming = headerMotion === 'enter' ? enterTiming : leaveTiming;
-      animations.push(header.animate([from, to], { ...headerTiming, id: 'auth-step-header' }));
+      animations.push(header.animate([from, to], { ...timing, id: 'auth-step-header' }));
     }
     running.current = animations;
     let latest = true;
