@@ -76,17 +76,11 @@ body,
 /* iOS may paint the native area outside the home-screen WebView with the page background. */
 :root[data-ios-standalone] {
   --system-background: var(--bg-chrome);
-  --ios-status-bar-shade: linear-gradient(#17222f 0 55%, rgb(23 34 47 / 0.72) 78%, transparent);
 }
 
 :root[data-mobile-auth],
 :root:has(.welcome-scene) {
   --system-background: #000;
-}
-
-:root[data-ios-standalone]:has(.workbench-sheet[data-kind='auth-legal'][open]) {
-  --system-background: var(--bg-surface);
-  background-color: var(--system-background);
 }
 
 *,
@@ -155,16 +149,6 @@ img {
 
 :root[data-mobile-mode='standalone'] {
   --safe-bottom: clamp(4px, calc(var(--device-bottom) - 12px), 22px);
-}
-
-:root[data-ios-standalone][data-theme='light'] .app-frame::before {
-  position: absolute;
-  z-index: 4;
-  inset: 0 0 auto;
-  height: calc(var(--safe-top) * 1.25);
-  background: var(--ios-status-bar-shade);
-  pointer-events: none;
-  content: '';
 }
 
 @media (min-width: 560px) {

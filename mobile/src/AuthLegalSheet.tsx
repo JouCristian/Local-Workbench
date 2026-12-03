@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MobileSheet } from './MobileSheet';
 
 const documents = {
@@ -18,21 +18,6 @@ export function AuthLegalSheet({
   const { title, path } = documents[documentType];
   const [content, setContent] = useState<Element[]>();
   const [failed, setFailed] = useState(false);
-
-  useLayoutEffect(() => {
-    const root = document.documentElement;
-    if (!root.hasAttribute('data-ios-standalone')) return;
-    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-    if (!meta) return;
-
-    // The native Home Screen container can paint below the WebView's layout viewport.
-    const previous = meta.content;
-    const surface = getComputedStyle(root).getPropertyValue('--bg-surface').trim();
-    meta.content = surface;
-    return () => {
-      if (meta.content === surface) meta.content = previous;
-    };
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

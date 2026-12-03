@@ -113,23 +113,6 @@ export function observeViewport() {
       : editing && Math.max(sample.innerHeight, restingHeight) - sample.height > 140;
     root.toggleAttribute('data-mobile-keyboard', keyboardOpen);
 
-    // In portrait Home Screen mode the layout can omit a status-bar-sized strip.
-    // Only calibrate against the screen when it matches the whole phone window.
-    const portraitPhone =
-      iosStandalone &&
-      /iPhone|iPod/i.test(navigator.userAgent) &&
-      screen.height > screen.width &&
-      Math.abs(sample.width - screen.width) <= 2;
-    if (!portraitPhone) root.style.removeProperty('--standalone-auth-height');
-    else if (!keyboardOpen && !editing) {
-      const gap = screen.height - Math.max(sample.innerHeight, root.clientHeight);
-      if (gap >= -2 && gap <= 96) {
-        const height = `${screen.height}px`;
-        if (root.style.getPropertyValue('--standalone-auth-height') !== height)
-          root.style.setProperty('--standalone-auth-height', height);
-      } else root.style.removeProperty('--standalone-auth-height');
-    }
-
     // WebKit can report a shorter visual viewport on standalone launch. Use the
     // full layout viewport until the soft keyboard requires visual viewport sizing.
     if (standalone && !keyboardOpen) {

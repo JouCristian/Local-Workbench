@@ -139,10 +139,8 @@ try {
     'yes',
   );
   assert.equal(
-    await page
-      .locator('meta[name="apple-mobile-web-app-status-bar-style"]')
-      .getAttribute('content'),
-    'black-translucent',
+    await page.locator('meta[name="apple-mobile-web-app-status-bar-style"]').count(),
+    0,
   );
   assert(
     !/viewport-fit=cover/.test(await page.locator('meta[name="viewport"]').getAttribute('content')),
@@ -549,7 +547,7 @@ try {
   await newPage.getByRole('heading', { name: '外观与动效', exact: true }).waitFor();
   assert.equal(await newPage.locator('.tab-bar').count(), 0);
   assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
-  assert.match(
+  assert.doesNotMatch(
     await newPage.locator('meta[name="viewport"]').getAttribute('content'),
     /viewport-fit=cover/,
   );
@@ -598,10 +596,18 @@ try {
   assert.equal(await tabIcon.evaluate((icon) => getComputedStyle(icon).width), '21px');
   await newPage.setViewportSize({ width: 430, height: 932 });
   await checkStandaloneDock(newPage);
-  // If the native container itself is shortened, the buttons must remain
-  // reachable and the page supplied to the native chrome must match the bar.
+  // The installed app uses the layout viewport, even on a taller physical screen.
   await newPage.setViewportSize({ width: 430, height: 873 });
+  await newPage.evaluate(() => {
+    Object.defineProperty(screen, 'height', { configurable: true, value: 932 });
+    document.documentElement.style.setProperty('--device-bottom', '0px');
+  });
   await checkStandaloneDock(newPage);
+  assert.equal(await newPage.locator('.tab-bar').evaluate((bar) => bar.offsetHeight), 70);
+  await newPage.getByRole('link', { name: '日程', exact: true }).tap();
+  await newPage.getByRole('heading', { name: '日程', exact: true, level: 1 }).waitFor();
+  await newPage.getByRole('link', { name: '我的', exact: true }).tap();
+  await newPage.getByRole('heading', { name: '我的', exact: true, level: 1 }).waitFor();
   assert(
     await newPage.evaluate(() => {
       const bar = document.querySelector('.tab-bar');

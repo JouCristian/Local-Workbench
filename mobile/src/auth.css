@@ -51,7 +51,7 @@
   --auth-kb-shift: 0px;
   --auth-kb-pad: 0px;
 
-  /* Lock height to full screen and cancel iOS WebKit native visualViewport pan 1:1 via --auth-vv-top */
+  /* Fill the layout viewport and offset native focus pan via --auth-vv-top. */
   position: fixed;
   top: var(--auth-vv-top, 0px);
   left: 0;
@@ -59,7 +59,7 @@
   display: flex;
   flex-direction: column;
   max-width: var(--content-width);
-  height: var(--standalone-auth-height, 100%);
+  height: 100%;
   margin-inline: auto;
   padding-top: var(--safe-top);
   background: var(--auth-bg);
@@ -265,8 +265,7 @@
   display: flex;
   flex-direction: column;
   padding: 8px calc(24px + var(--safe-right))
-    calc(24px + max(var(--safe-bottom), var(--device-bottom)) + var(--auth-kb-pad, 0px))
-    calc(24px + var(--safe-left));
+    calc(24px + var(--safe-bottom) + var(--auth-kb-pad, 0px)) calc(24px + var(--safe-left));
 }
 
 .auth-scroll-stepped {
@@ -1242,10 +1241,6 @@
   --sheet-exit: 500ms cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
-:root[data-ios-standalone]:not([data-mobile-keyboard]) .workbench-sheet[data-kind='auth-legal'] {
-  height: var(--standalone-auth-height, auto);
-}
-
 .workbench-sheet[data-kind='auth-legal'] .workbench-sheet-grip {
   height: 36px;
   align-items: start;
@@ -1272,7 +1267,6 @@
   display: block;
   flex: 1;
   overflow-y: auto;
-  padding-bottom: calc(20px + max(var(--safe-bottom), var(--device-bottom)));
   padding-inline: max(24px, var(--safe-left)) max(24px, var(--safe-right));
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;

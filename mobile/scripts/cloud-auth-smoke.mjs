@@ -959,6 +959,12 @@ try {
   await oldDevice.addInitScript((appOrigin) => {
     if (location.origin === appOrigin && window === window.top) {
       Object.defineProperty(navigator, 'standalone', { value: true });
+      Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' });
+      // A phone's physical screen can extend beyond the drawable WebView.
+      Object.defineProperties(screen, {
+        width: { get: () => innerWidth },
+        height: { get: () => innerHeight + 59 },
+      });
       localStorage.setItem(
         'workbench:mobile-preferences:v1',
         JSON.stringify({ themeMode: 'light' }),
@@ -969,35 +975,30 @@ try {
   const reducedScene = oldDevice.locator('.welcome-scene');
   await reducedScene.getByRole('button', { name: '继续' }).waitFor();
   assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'dark');
-  assert.match(
+  assert.doesNotMatch(
     await oldDevice.locator('meta[name="viewport"]').getAttribute('content'),
     /viewport-fit=cover/,
   );
-  await oldDevice.evaluate(() => {
-    Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' });
-    Object.defineProperties(screen, {
-      width: { value: innerWidth },
-      height: { value: innerHeight + 59 },
-    });
-    window.dispatchEvent(new Event('resize'));
-  });
-  await oldDevice.waitForFunction(
-    () =>
-      document.documentElement.style.getPropertyValue('--standalone-auth-height') ===
-      `${screen.height}px`,
-  );
   const canvas = await reducedScene.evaluate((scene) => {
     const root = document.documentElement;
-    root.style.setProperty('--device-bottom', '34px');
     const backdrop = scene.querySelector('.welcome-backdrop').getBoundingClientRect();
-    const action = scene.querySelector('.welcome-continue').getBoundingClientRect();
+    const button = scene.querySelector('.welcome-continue');
+    const action = button.getBoundingClientRect();
     return {
-      fullHeight: Math.abs(backdrop.bottom - screen.height) < 1 && backdrop.top === 0,
-      safeAction: backdrop.bottom - action.bottom >= 34,
+      fillsViewport: Math.abs(backdrop.bottom - innerHeight) < 1 && backdrop.top === 0,
+      safeAction: action.top >= 0 && action.bottom <= innerHeight - 28,
+      bottomEdgeClickable: button.contains(
+        document.elementFromPoint(action.left + action.width / 2, action.bottom - 2),
+      ),
       canvasColor: getComputedStyle(root).backgroundColor,
     };
   });
-  assert.deepEqual(canvas, { fullHeight: true, safeAction: true, canvasColor: 'rgb(0, 0, 0)' });
+  assert.deepEqual(canvas, {
+    fillsViewport: true,
+    safeAction: true,
+    bottomEdgeClickable: true,
+    canvasColor: 'rgb(0, 0, 0)',
+  });
   await captureAuth(oldDevice, 'welcome-standalone');
   assert.equal(
     await oldDevice
@@ -1017,9 +1018,13 @@ try {
     oldDevice.evaluate(() => {
       const frame = document.querySelector('.auth-frame');
       const footer = document.querySelector('.auth-screen[data-current] .auth-footer');
+      const scroll = footer.closest('.auth-scroll');
       return (
-        Math.abs(frame.getBoundingClientRect().bottom - screen.height) < 1 &&
-        Math.abs(screen.height - footer.getBoundingClientRect().bottom - 58) < 1
+        Math.abs(frame.getBoundingClientRect().bottom - innerHeight) < 1 &&
+        Math.abs(
+          innerHeight - footer.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom),
+        ) < 1 &&
+        parseFloat(getComputedStyle(scroll).paddingBottom) <= 46
       );
     });
   assert(await checkFooter());
@@ -1031,7 +1036,7 @@ try {
     await oldDevice.getByRole('button', { name: label, exact: true }).click();
     const legalSheet = oldDevice.getByRole('dialog', { name: label });
     await legalSheet.getByRole('heading', { name: heading }).waitFor();
-    assert.equal(await standaloneThemeColor.getAttribute('content'), '#1c1c1e');
+    assert.equal(await standaloneThemeColor.getAttribute('content'), '#000000');
     assert.deepEqual(
       await legalSheet.locator('.workbench-sheet-panel').evaluate((panel) => {
         const background = (element) => getComputedStyle(element).backgroundColor;
@@ -1042,18 +1047,19 @@ try {
           document.querySelector('.auth-frame'),
         ].map(background);
       }),
-      ['rgb(28, 28, 30)', 'rgb(28, 28, 30)', 'rgb(28, 28, 30)', 'rgb(0, 0, 0)'],
-      'the native canvas must match the sheet while the login frame stays black',
+      ['rgb(28, 28, 30)', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 0)'],
+      'only the moving sheet panel should paint the drawer surface',
     );
     await oldDevice.waitForFunction(
       () =>
         Math.abs(
           document.querySelector('.workbench-sheet-panel').getBoundingClientRect().bottom -
-            screen.height,
+            innerHeight,
         ) < 1,
     );
     await legalSheet.getByRole('button', { name: '关闭文档' }).click();
     await legalSheet.waitFor({ state: 'detached' });
+    assert(await checkFooter());
     assert.equal(await standaloneThemeColor.getAttribute('content'), '#000000');
     assert.equal(
       await oldDevice.evaluate(() => getComputedStyle(document.documentElement).backgroundColor),

@@ -7,7 +7,6 @@
 .welcome-scene {
   position: fixed;
   inset: 0;
-  height: var(--standalone-auth-height, auto);
   z-index: 10;
   overflow: hidden;
   isolation: isolate;
