@@ -520,6 +520,8 @@ try {
   assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
 
+  assert.equal(await authScreen().locator('input:focus').count(), 0);
+  assert.equal(await authScreen().locator('.auth-login-title .auth-split-glyph').count(), 4);
   await captureAuth(page, 'login');
   const loginUrl = page.url();
   await button('隐私政策').click();
@@ -527,6 +529,7 @@ try {
   await privacySheet.getByRole('heading', { name: '账户与邮箱' }).waitFor();
   assert.equal(await privacySheet.getByText('email_off', { exact: false }).count(), 0);
   assert.equal(page.url(), loginUrl, 'opening a policy must keep the sign-in page');
+  assert((await privacySheet.locator('.auth-legal-document h3 .auth-split-glyph').count()) > 0);
   assert(
     await privacySheet.locator('.workbench-sheet-content').evaluate((body) => {
       body.scrollTop = 120;
@@ -553,6 +556,17 @@ try {
   assert(
     checkBox && Math.abs(checkBox.width - checkBox.height) < 1,
     'valid checkmark must be circular',
+  );
+  const outlined = page.locator('.auth-valid-check .auth-stroke');
+  await outlined.locator('.auth-stroke-tick').waitFor();
+  await page.locator('.auth-valid-check .auth-stroke[data-drawn]').waitFor();
+  assert(
+    await outlined.evaluate(
+      (node) =>
+        [...node.querySelectorAll('path')].every((path) => !path.style.strokeDasharray) &&
+        getComputedStyle(node).animationName === 'auth-check-glow',
+    ),
+    'the full outline must be visible before the glow',
   );
   await field('邮箱地址').fill('');
 
@@ -779,6 +793,14 @@ try {
   const loginTopBefore = (await page.locator('.auth-screen[data-current]').boundingBox()).y;
   await button('忘记密码?').click();
   await page.getByRole('heading', { name: '重置你的密码', exact: true }).waitFor();
+  assert(
+    await page
+      .locator('.auth-chrome-top')
+      .evaluate((el) =>
+        el.getAnimations().some((animation) => animation.id === 'auth-step-header'),
+      ),
+    'the first header must slide in with its page',
+  );
   const outgoingLogin = page.locator('.auth-screen[inert]');
   if (await outgoingLogin.count()) {
     const outgoingTop = (await outgoingLogin.first().boundingBox()).y;
@@ -799,6 +821,15 @@ try {
     await stepHeaderHandle.evaluate((el) => el === document.querySelector('.auth-chrome-top')),
     'step header must stay mounted across step transitions',
   );
+  assert.equal(
+    await page
+      .locator('.auth-chrome-top')
+      .evaluate((el) =>
+        el.getAnimations().some((animation) => animation.id === 'auth-step-header'),
+      ),
+    false,
+    'subsequent steps must keep the header still',
+  );
   await page.waitForFunction(
     () =>
       document.querySelectorAll('.auth-chrome-top .auth-progress-track[data-filled]').length === 2,
@@ -807,6 +838,11 @@ try {
   assert.equal(await authScreen().locator('.auth-otp-cell[data-filled]').count(), 6);
   const codeField = field('邮箱验证码');
   assert.equal(await codeField.getAttribute('autocomplete'), 'one-time-code');
+  assert.equal(await codeField.evaluate((el) => getComputedStyle(el).outlineStyle), 'none');
+  assert.equal(
+    await authScreen().locator('.auth-otp-group:focus-within .auth-otp-cell[data-active]').count(),
+    1,
+  );
   await codeField.press('End');
   await codeField.press('Backspace');
   assert.equal(await codeField.inputValue(), '00000');
@@ -829,7 +865,7 @@ try {
   assert.equal(await page.locator('.auth-check-item[data-met]').count(), 3);
   await button('重置密码').click();
   await page.getByRole('heading', { name: '密码重置成功', exact: true }).waitFor();
-  assert.equal(await authScreen().locator('.auth-success-hero circle').count(), 1);
+  assert.equal(await authScreen().locator('.auth-success-hero .auth-stroke-ring').count(), 1);
   assert.equal(await authScreen().locator('.auth-success-pulse').count(), 2);
   await captureAuth(page, 'success');
   await button('返回登录').click();

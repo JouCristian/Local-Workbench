@@ -26,6 +26,7 @@ import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { normalizeAccountName, useCloudAccount } from './cloud-auth';
 import type { ScreenTransition } from './navigation';
 import { AuthLegalSheet, type LegalDocument } from './AuthLegalSheet';
+import { AuthSplitText } from './AuthSplitText';
 import { refreshViewport } from './platform';
 import type { ResolvedTheme } from './preferences';
 import './auth.css';
@@ -381,25 +382,84 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
 function OneStrokeCheck({
   strokeWidth = 1.75,
   className = '',
+  large = false,
 }: {
   strokeWidth?: number;
   className?: string;
+  large?: boolean;
 }) {
+  const icon = useRef<SVGSVGElement>(null);
+
+  useLayoutEffect(() => {
+    const svg = icon.current;
+    if (!svg || prefersReducedMotionNow() || !svg.animate) return;
+    const ring = svg.querySelector<SVGPathElement>('.auth-stroke-ring');
+    const tick = svg.querySelector<SVGPathElement>('.auth-stroke-tick');
+    if (!ring || !tick) return;
+
+    const delay = parseFloat(getComputedStyle(svg).getPropertyValue('--check-delay')) || 0;
+    const ringTime = large ? 480 : 260;
+    const tickTime = large ? 260 : 200;
+    const draw = (path: SVGPathElement, duration: number, start: number) => {
+      const length = path.getTotalLength();
+      path.style.strokeDasharray = String(length);
+      return path.animate([{ strokeDashoffset: length }, { strokeDashoffset: 0 }], {
+        duration,
+        delay: start,
+        easing: AUTH_APPLE_EASE,
+        fill: 'both',
+      });
+    };
+
+    const animations = [draw(ring, ringTime, delay), draw(tick, tickTime, delay + ringTime)];
+    let active = true;
+    const unlock = () => {
+      ring.style.removeProperty('stroke-dasharray');
+      tick.style.removeProperty('stroke-dasharray');
+      animations.forEach((animation) => animation.cancel());
+    };
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const stopForReducedMotion = () => {
+      if (motion.matches) unlock();
+    };
+    motion.addEventListener('change', stopForReducedMotion);
+    void Promise.all(animations.map((animation) => animation.finished)).then(
+      () => {
+        if (!active) return;
+        unlock();
+        svg.dataset.drawn = '';
+      },
+      () => {
+        if (active) unlock();
+      },
+    );
+
+    return () => {
+      active = false;
+      motion.removeEventListener('change', stopForReducedMotion);
+      delete svg.dataset.drawn;
+      unlock();
+    };
+  }, [large]);
+
   return (
-    <svg viewBox="0 0 24 24" fill="none" className={'auth-stroke ' + className} aria-hidden="true">
-      <circle
+    <svg
+      ref={icon}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={'auth-stroke ' + className}
+      aria-hidden="true"
+    >
+      <path
         className="auth-stroke-ring"
-        cx="12"
-        cy="12"
-        r="10"
-        pathLength={1}
+        d="M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20Z"
         stroke="currentColor"
         strokeWidth={strokeWidth}
+        strokeLinecap="round"
       />
       <path
         className="auth-stroke-tick"
         d="M7.6 12.15L10.55 15.15L16.55 9.15"
-        pathLength={1}
         stroke="currentColor"
         strokeWidth={strokeWidth}
         strokeLinecap="round"
@@ -458,10 +518,12 @@ function prefersReducedMotionNow(): boolean {
 function useAuthScreenMotion<T extends HTMLElement>(
   previous: AuthView | null,
   kind: ScreenTransition,
+  headerMotion: 'enter' | 'leave' | undefined,
   onSettled: () => void,
 ) {
   const incoming = useRef<T>(null);
   const outgoing = useRef<T>(null);
+  const stepHeader = useRef<HTMLDivElement>(null);
   const running = useRef<Animation[]>([]);
 
   useLayoutEffect(() => {
@@ -512,6 +574,13 @@ function useAuthScreenMotion<T extends HTMLElement>(
               last.animate([{ opacity: 1 }, { opacity: 0 }], leaveTiming),
             ];
 
+    const header = stepHeader.current;
+    if (header && headerMotion) {
+      const from = headerMotion === 'enter' ? offRight : clearFrame;
+      const to = headerMotion === 'enter' ? clearFrame : offRight;
+      const headerTiming = headerMotion === 'enter' ? enterTiming : leaveTiming;
+      animations.push(header.animate([from, to], { ...headerTiming, id: 'auth-step-header' }));
+    }
     running.current = animations;
     let latest = true;
     const complete = () => {
@@ -527,28 +596,35 @@ function useAuthScreenMotion<T extends HTMLElement>(
       animations.forEach((animation) => animation.cancel());
       preference.removeEventListener('change', onMotionPreference);
     };
-  }, [previous, kind, onSettled]);
+  }, [previous, kind, headerMotion, onSettled]);
 
-  return { incoming, outgoing };
+  return { incoming, outgoing, stepHeader };
 }
 
 function StepHeader({
   title,
   step,
   filledStep,
-  entering,
+  headerRef,
+  leaving,
   onBack,
   backDisabled,
 }: {
   title: string;
   step: 1 | 2 | 3;
   filledStep: 0 | 1 | 2 | 3;
-  entering?: boolean;
+  headerRef: RefObject<HTMLDivElement | null>;
+  leaving: boolean;
   onBack?: () => void;
   backDisabled?: boolean;
 }) {
   return (
-    <div className="auth-chrome-top" data-entering={entering ? '' : undefined}>
+    <div
+      ref={headerRef}
+      className="auth-chrome-top"
+      inert={leaving}
+      aria-hidden={leaving || undefined}
+    >
       <header className="auth-topbar">
         {onBack ? (
           <button type="button" className="auth-back-btn" onClick={onBack} disabled={backDisabled}>
@@ -608,7 +684,7 @@ function SuccessCheckHero() {
     <div className="auth-success-hero" aria-hidden="true">
       <span className="auth-success-pulse" />
       <span className="auth-success-pulse auth-success-pulse-delayed" />
-      <OneStrokeCheck className="auth-success-check" strokeWidth={1.15} />
+      <OneStrokeCheck className="auth-success-check" strokeWidth={1.15} large />
     </div>
   );
 }
@@ -728,7 +804,7 @@ function PasswordChecklist({ password, confirm }: { password: string; confirm: s
       {items.map((item) => (
         <li key={item.label} className="auth-check-item" data-met={item.met ? '' : undefined}>
           <span className="auth-check-circle" aria-hidden="true">
-            <OneStrokeCheck />
+            {item.met && <OneStrokeCheck />}
           </span>
           <span>{item.label}</span>
         </li>
@@ -773,6 +849,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   const [busy, setBusy] = useState(false);
 
   const frameRef = useRef<HTMLDivElement>(null);
+  const loginHeading = useRef<HTMLHeadingElement>(null);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
 
   const effectiveView: AuthView =
@@ -820,20 +897,38 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     setTransition((prev) => ({ ...prev, previous: null }));
   }, []);
 
-  const { incoming: currentScreenRef, outgoing: previousScreenRef } =
-    useAuthScreenMotion<HTMLDivElement>(transition.previous, transition.kind, settleView);
-
   const targetStepMeta = getStepHeaderMeta(transition.current, state.status === 'invite');
   const prevStepMeta = transition.previous
     ? getStepHeaderMeta(transition.previous, state.status === 'invite')
     : null;
+  const headerMotion =
+    transition.previous && targetStepMeta && !prevStepMeta
+      ? 'enter'
+      : prevStepMeta && !targetStepMeta
+        ? 'leave'
+        : undefined;
+  const {
+    incoming: currentScreenRef,
+    outgoing: previousScreenRef,
+    stepHeader,
+  } = useAuthScreenMotion<HTMLDivElement>(
+    transition.previous,
+    transition.kind,
+    headerMotion,
+    settleView,
+  );
+
+  useLayoutEffect(() => {
+    if (transition.current === 'login') loginHeading.current?.focus({ preventScroll: true });
+  }, [transition.current]);
+
   const [filledStep, setFilledStep] = useState<0 | 1 | 2 | 3>(() =>
     targetStepMeta && prefersReducedMotionNow() ? targetStepMeta.step : 0,
   );
 
   useEffect(() => {
     if (!targetStepMeta) {
-      setFilledStep(0);
+      if (!prevStepMeta) setFilledStep(0);
       return;
     }
     if (prefersReducedMotionNow()) {
@@ -1032,13 +1127,22 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       const emailValid = isEmailFormatValid(loginEmail);
       return (
         <div className="auth-scroll">
+          <div className="auth-login-rays" aria-hidden="true" />
           <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-enter-1">
               <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
             </div>
             <header className="auth-header auth-enter-2">
-              <h1 className="auth-title">欢迎回来</h1>
-              <p className="auth-subtitle">登录你的个人工作台</p>
+              <h1
+                ref={active ? loginHeading : undefined}
+                tabIndex={-1}
+                className="auth-title auth-login-title"
+              >
+                <AuthSplitText text="欢迎回来" />
+              </h1>
+              <p className="auth-subtitle auth-login-caption">
+                <AuthSplitText text="登录你的个人工作台" />
+              </p>
             </header>
 
             <form
@@ -2067,8 +2171,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   }
 
   const backAction = handleBackFor(transition.current);
-  const stepMeta = targetStepMeta;
-  const enteringSteppedFromRoot = Boolean(stepMeta && transition.previous && !prevStepMeta);
+  const stepMeta = targetStepMeta ?? prevStepMeta;
   const viewsToRender = transition.previous
     ? [transition.previous, transition.current]
     : [transition.current];
@@ -2080,7 +2183,8 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           title={stepMeta.title}
           step={stepMeta.step}
           filledStep={filledStep}
-          entering={enteringSteppedFromRoot}
+          headerRef={stepHeader}
+          leaving={!targetStepMeta}
           onBack={backAction}
           backDisabled={busy}
         />
