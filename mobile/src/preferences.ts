@@ -139,9 +139,9 @@ export function resolveTheme(mode: ThemeMode, systemLight: boolean): ResolvedThe
   return mode;
 }
 
-export function applyPreferences(prefs: MobilePreferences, systemLight: boolean): ResolvedTheme {
+function applyPreferences(prefs: MobilePreferences, resolved: ResolvedTheme, showingAuth: boolean) {
   const root = document.documentElement;
-  const resolved = resolveTheme(prefs.themeMode, systemLight);
+  root.toggleAttribute('data-mobile-auth', showingAuth);
   root.dataset.theme = resolved;
   root.dataset.themeMode = prefs.themeMode;
   root.dataset.accent = prefs.accent;
@@ -151,7 +151,10 @@ export function applyPreferences(prefs: MobilePreferences, systemLight: boolean)
 
   const option = accentOptions.find((item) => item.id === prefs.accent) ?? accentOptions[0];
   root.style.setProperty('--accent', resolved === 'light' ? option.light : option.dark);
-  root.style.setProperty('--accent-soft', resolved === 'light' ? option.lightSoft : option.darkSoft);
+  root.style.setProperty(
+    '--accent-soft',
+    resolved === 'light' ? option.lightSoft : option.darkSoft,
+  );
 
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (colorScheme) colorScheme.content = resolved;
@@ -159,7 +162,6 @@ export function applyPreferences(prefs: MobilePreferences, systemLight: boolean)
   if (themeColor) {
     themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
   }
-  return resolved;
 }
 
 export function savePreferences(prefs: MobilePreferences) {
@@ -171,7 +173,7 @@ export function savePreferences(prefs: MobilePreferences) {
   }
 }
 
-export function useMobilePreferences() {
+export function useMobilePreferences(showingAuth: boolean) {
   const [preferences, setPreferences] = useState<MobilePreferences>(readPreferences);
   const [systemLight, setSystemLight] = useState(
     () => matchMedia('(prefers-color-scheme: light)').matches,
@@ -184,12 +186,12 @@ export function useMobilePreferences() {
     return () => query.removeEventListener('change', onChange);
   }, []);
 
-  const resolvedTheme = resolveTheme(preferences.themeMode, systemLight);
+  const resolvedTheme = showingAuth ? 'dark' : resolveTheme(preferences.themeMode, systemLight);
 
   useLayoutEffect(() => {
-    applyPreferences(preferences, systemLight);
+    applyPreferences(preferences, resolvedTheme, showingAuth);
     savePreferences(preferences);
-  }, [preferences, systemLight]);
+  }, [preferences, resolvedTheme, showingAuth]);
 
   function updatePreferences(patch: Partial<MobilePreferences>) {
     setPreferences((current) => ({ ...current, ...patch }));

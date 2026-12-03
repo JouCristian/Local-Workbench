@@ -124,8 +124,9 @@ function Install({ standalone }: { standalone: boolean }) {
 }
 
 export function App() {
-  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
   const { state: cloud, notice } = useCloudAccount();
+  const showingAuth = cloud.status !== 'ready' && cloud.status !== 'disabled';
+  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences(showingAuth);
 
   useLayoutEffect(() => {
     if (cloud.status === 'ready') rememberMobileWelcome();
@@ -138,9 +139,7 @@ export function App() {
   if (cloud.status !== 'disabled' && cloud.status !== 'ready') {
     return (
       <AuthEntry
-        resolvedTheme={resolvedTheme}
         allowWelcome={cloud.status === 'signed-out' && !notice && !hasPendingCloudEmailLink()}
-        onThemeChange={(themeMode) => updatePreferences({ themeMode })}
       />
     );
   }

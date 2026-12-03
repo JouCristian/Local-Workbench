@@ -79,6 +79,10 @@ body,
   --ios-status-bar-shade: linear-gradient(#17222f 0 55%, rgb(23 34 47 / 0.72) 78%, transparent);
 }
 
+:root[data-mobile-auth] {
+  --system-background: #000;
+}
+
 *,
 *::before,
 *::after {

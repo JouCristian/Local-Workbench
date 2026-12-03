@@ -23,12 +23,10 @@ import {
   User,
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
-import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { normalizeAccountName, useCloudAccount } from './cloud-auth';
 import type { ScreenTransition } from './navigation';
 import { AuthLegalSheet, type LegalDocument } from './AuthLegalSheet';
 import { refreshViewport } from './platform';
-import type { ResolvedTheme } from './preferences';
 import './auth.css';
 
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -493,28 +491,16 @@ function CheckBadge() {
 }
 
 function AuthBrandLockup({
-  resolvedTheme,
   variant,
   markRef,
 }: {
-  resolvedTheme: ResolvedTheme;
   variant: 'hero' | 'footer';
   markRef?: RefObject<HTMLImageElement | null>;
 }) {
   const size = variant === 'hero' ? 50 : 22;
-  const mark = (
-    <img
-      ref={markRef}
-      src={variant === 'hero' || resolvedTheme === 'dark' ? welcomeMarkDark : welcomeMarkLight}
-      alt=""
-      width={size}
-      height={size}
-      decoding="async"
-    />
-  );
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
-      {variant === 'hero' ? <span className="auth-brand-mark">{mark}</span> : mark}
+      <img ref={markRef} src={welcomeMarkDark} alt="" width={size} height={size} decoding="async" />
       <span className="auth-brand-name">Local Workbench</span>
     </div>
   );
@@ -836,11 +822,9 @@ function PasswordChecklist({ password, confirm }: { password: string; confirm: s
 }
 
 export function AuthFlow({
-  resolvedTheme,
   welcomeHandoff = false,
   loginMarkRef,
 }: {
-  resolvedTheme: ResolvedTheme;
   welcomeHandoff?: boolean;
   loginMarkRef?: RefObject<HTMLImageElement | null>;
 }) {
@@ -1163,11 +1147,7 @@ export function AuthFlow({
         <div className="auth-scroll">
           <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-login-brand" data-login-layer="0">
-              <AuthBrandLockup
-                resolvedTheme={resolvedTheme}
-                variant="hero"
-                markRef={active ? loginMarkRef : undefined}
-              />
+              <AuthBrandLockup variant="hero" markRef={active ? loginMarkRef : undefined} />
             </div>
             <header className="auth-header">
               <h1
@@ -1703,7 +1683,7 @@ export function AuthFlow({
               />
             </div>
 
-            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
+            <AuthBrandLockup variant="footer" />
           </div>
         </div>
       );
@@ -2042,7 +2022,7 @@ export function AuthFlow({
               />
             </div>
 
-            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
+            <AuthBrandLockup variant="footer" />
           </div>
         </div>
       );

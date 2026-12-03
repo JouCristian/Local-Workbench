@@ -6,18 +6,16 @@ import {
   useState,
   type CSSProperties,
 } from 'react';
-import { Moon, Sun } from 'lucide-react';
-import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import { AUTH_EASE, AuthFlow, prefersReducedMotionNow } from './AuthFlow';
-import type { ResolvedTheme } from './preferences';
 import metalMark from './welcome-metal.svg';
 import { wordmarkGlyphs, wordmarkViewBox } from './welcome-wordmark';
 import './welcome.css';
 
 const welcomeKey = 'workbench:mobile-welcome-seen:v1';
-const welcomeExitMs = 540;
-const logoFlightMs = 760;
+const welcomeExitMs = 760;
+const logoFlightMs = 960;
+const loginRevealDelayMs = welcomeExitMs + Math.round(logoFlightMs * 0.45);
 let seenInMemory = false;
 
 function hasSeenWelcome() {
@@ -86,20 +84,13 @@ function WelcomeWordmark() {
 
 type Handoff = { left: number; top: number; width: number; opacity: number };
 
-export function AuthEntry({
-  resolvedTheme,
-  allowWelcome,
-  onThemeChange,
-}: {
-  resolvedTheme: ResolvedTheme;
-  allowWelcome: boolean;
-  onThemeChange: (theme: ResolvedTheme) => void;
-}) {
+export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
   const [phase, setPhase] = useState<'welcome' | 'leaving' | 'login'>(() =>
     allowWelcome && !hasSeenWelcome() ? 'welcome' : 'login',
   );
   const handoff = useRef<Handoff>(null);
   const scene = useRef<HTMLElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLDivElement>(null);
   const action = useRef<HTMLDivElement>(null);
   const hero = useRef<HTMLDivElement>(null);
@@ -113,11 +104,12 @@ export function AuthEntry({
   if (!allowWelcome && phase !== 'login') setPhase('login');
 
   useEffect(() => {
+    if (!showWelcome) return;
     const onVisibility = () => setVisible(!document.hidden);
     onVisibility();
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, []);
+  }, [showWelcome]);
 
   const settle = useCallback(() => setPhase('login'), []);
 
@@ -172,6 +164,14 @@ export function AuthEntry({
     };
     const flight = plane.animate(flightFrames(), { ...incoming, id: 'welcome-logo-flight' });
     const animations = [flight];
+    if (backdrop.current) {
+      animations.push(
+        backdrop.current.animate(
+          [{ opacity: getComputedStyle(backdrop.current).opacity }, { opacity: 0 }],
+          { ...incoming, id: 'welcome-backdrop-exit' },
+        ),
+      );
+    }
     if (polishedMark.current)
       animations.push(polishedMark.current.animate([{ opacity: 1 }, { opacity: 0 }], incoming));
     if (title.current)
@@ -179,7 +179,7 @@ export function AuthEntry({
         title.current.animate(
           [
             { opacity: 1, transform: 'none' },
-            { opacity: 0, transform: 'translate3d(0,-90px,0)' },
+            { opacity: 0, transform: 'translate3d(0,-64px,0)' },
           ],
           { ...outgoing, id: 'welcome-title-exit' },
         ),
@@ -190,7 +190,7 @@ export function AuthEntry({
         action.current.animate(
           [
             { opacity, transform },
-            { opacity: 0, transform: 'translate3d(0,90px,0)' },
+            { opacity: 0, transform: 'translate3d(0,64px,0)' },
           ],
           { ...outgoing, id: 'welcome-action-exit' },
         ),
@@ -226,28 +226,10 @@ export function AuthEntry({
   return (
     <div
       className="auth-entry"
-      data-welcome-origin={showWelcome || undefined}
-      data-soft={!showWelcome || leaving || undefined}
-      data-leaving={leaving || undefined}
       data-suspended={!visible || undefined}
-      style={{ '--welcome-exit-time': `${welcomeExitMs}ms` } as CSSProperties}
+      style={{ '--welcome-form-delay': `${loginRevealDelayMs}ms` } as CSSProperties}
     >
-      <div className="welcome-backdrop" aria-hidden="true">
-        <div className="welcome-wall" />
-      </div>
-      <button
-        className="auth-theme-toggle"
-        type="button"
-        aria-label={resolvedTheme === 'dark' ? '切换到浅色模式' : '切换到深色模式'}
-        disabled={leaving}
-        onClick={() => onThemeChange(resolvedTheme === 'dark' ? 'light' : 'dark')}
-      >
-        <Sun className="auth-theme-sun" aria-hidden="true" />
-        <Moon className="auth-theme-moon" aria-hidden="true" />
-      </button>
-      {(!showWelcome || leaving) && (
-        <AuthFlow resolvedTheme={resolvedTheme} welcomeHandoff={leaving} loginMarkRef={loginMark} />
-      )}
+      {(!showWelcome || leaving) && <AuthFlow welcomeHandoff={leaving} loginMarkRef={loginMark} />}
       {showWelcome && (
         <main
           ref={scene}
@@ -256,14 +238,15 @@ export function AuthEntry({
           inert={leaving}
           aria-hidden={leaving || undefined}
         >
+          <div ref={backdrop} className="welcome-backdrop" aria-hidden="true">
+            <div className="welcome-wall" />
+          </div>
           <div ref={title} className="welcome-title-slot">
             <WelcomeWordmark />
           </div>
           <div ref={hero} className="welcome-hero" style={landingStyle} aria-hidden="true">
             <div ref={floatingMark} className="welcome-mark">
-              {leaving && (
-                <img src={resolvedTheme === 'light' ? welcomeMarkLight : welcomeMarkDark} alt="" />
-              )}
+              {leaving && <img src={welcomeMarkDark} alt="" />}
               <img
                 ref={polishedMark}
                 className="welcome-polished"

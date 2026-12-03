@@ -525,7 +525,7 @@ try {
   const wallpaper = page.locator('.welcome-wall');
   await welcome.getByRole('heading', { name: 'WorkBench' }).waitFor();
   assert.equal(await page.locator('.auth-frame').count(), 0);
-  const wallpaperNode = await wallpaper.elementHandle();
+  assert.equal(await page.locator('.auth-theme-toggle').count(), 0);
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
@@ -550,22 +550,17 @@ try {
   );
   assert(entrance[0] < entrance[1] && entrance[1] === entrance[2]);
   await captureAuth(page, 'welcome');
-  await button('切换到浅色模式').click();
-  await page.locator('html[data-theme="light"]').waitFor();
-  await page.waitForFunction(
-    () => getComputedStyle(document.querySelector('.welcome-backdrop'), '::before').opacity === '1',
-  );
-  await button('切换到深色模式').click();
-  await page.locator('html[data-theme="dark"]').waitFor();
   await welcome.getByRole('button', { name: '继续' }).click();
   const landing = await page.evaluate(() => {
     const animations = document.getAnimations();
     const flight = animations.find(({ id }) => id === 'welcome-logo-flight');
     const titleExit = animations.find(({ id }) => id === 'welcome-title-exit');
     const actionExit = animations.find(({ id }) => id === 'welcome-action-exit');
+    const backgroundExit = animations.find(({ id }) => id === 'welcome-backdrop-exit');
     const destination = document.querySelector('.auth-brand-hero img');
-    if (!flight || !destination || !titleExit || !actionExit) return null;
+    if (!flight || !destination || !titleExit || !actionExit || !backgroundExit) return null;
     const { delay, duration } = flight.effect.getTiming();
+    const elapsed = flight.currentTime;
     flight.pause();
     flight.currentTime = delay - 1;
     const stillAtOrigin = new DOMMatrixReadOnly(getComputedStyle(flight.effect.target).transform)
@@ -573,13 +568,19 @@ try {
     flight.currentTime = delay + duration - 1;
     const target = destination.getBoundingClientRect();
     const moving = flight.effect.target.getBoundingClientRect();
+    flight.currentTime = elapsed;
     flight.play();
     return {
       hidden: getComputedStyle(destination).visibility === 'hidden',
       twoStages:
         stillAtOrigin &&
+        delay === 760 &&
+        duration === 960 &&
         delay === titleExit.effect.getTiming().duration &&
         delay === actionExit.effect.getTiming().duration,
+      backgroundFades:
+        backgroundExit.effect.getTiming().delay === delay &&
+        backgroundExit.effect.getKeyframes().at(-1).opacity === '0',
       aligned: ['x', 'y', 'width', 'height'].every(
         (key) => Math.abs(target[key] - moving[key]) < 1,
       ),
@@ -587,16 +588,13 @@ try {
   });
   assert.deepEqual(
     landing,
-    { hidden: true, aligned: true, twoStages: true },
+    { hidden: true, aligned: true, twoStages: true, backgroundFades: true },
     'the single moving Logo must land on the login Logo',
   );
   await welcome.waitFor({ state: 'detached' });
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
-  assert(await wallpaperNode.evaluate((wall) => wall === document.querySelector('.welcome-wall')));
-  await page.waitForFunction(
-    () =>
-      getComputedStyle(document.querySelector('.welcome-wall'), '::before').filter === 'blur(8px)',
-  );
+  assert.equal(await wallpaper.count(), 0);
+  assert.equal(await page.locator('.welcome-backdrop').count(), 0);
   assert.equal(
     await page
       .locator('.auth-brand-hero img')
@@ -949,12 +947,24 @@ try {
   await oldDevice.goto(`${origin}/#/me/profile`);
   const reducedScene = oldDevice.locator('.welcome-scene');
   await reducedScene.getByRole('button', { name: '继续' }).waitFor();
-  assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
+  assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'dark');
   assert.match(
     await oldDevice.locator('meta[name="viewport"]').getAttribute('content'),
     /viewport-fit=cover/,
   );
-  await captureAuth(oldDevice, 'welcome-light');
+  const canvas = await reducedScene.evaluate((scene) => {
+    const root = document.documentElement;
+    root.style.setProperty('--device-bottom', '34px');
+    const backdrop = scene.querySelector('.welcome-backdrop').getBoundingClientRect();
+    const action = scene.querySelector('.welcome-continue').getBoundingClientRect();
+    return {
+      fullHeight: Math.abs(backdrop.bottom - innerHeight) < 1 && backdrop.top === 0,
+      safeAction: backdrop.bottom - action.bottom >= 34,
+      canvasColor: getComputedStyle(root).backgroundColor,
+    };
+  });
+  assert.deepEqual(canvas, { fullHeight: true, safeAction: true, canvasColor: 'rgb(0, 0, 0)' });
+  await captureAuth(oldDevice, 'welcome-standalone');
   assert.equal(
     await oldDevice
       .locator('.welcome-wall')
@@ -973,6 +983,7 @@ try {
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
   await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
   await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
+  assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
   await oldDeviceContext.setOffline(true);
 
   // On primary device, Bob changes password via Email OTP
@@ -1271,7 +1282,7 @@ try {
   assert(users.has(alice.email));
   assert(users.has(bob.email));
 
-  // Verify Light Mode renders cleanly with no horizontal overflow on standalone auth
+  // Stored workspace appearance must leave the authentication screens dark.
   await reopened.addInitScript((appOrigin) => {
     if (location.origin === appOrigin && window === window.top) {
       localStorage.setItem(
@@ -1282,7 +1293,7 @@ try {
   }, origin);
   await reopened.reload();
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
-  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'light');
+  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
   assert(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
   const linkSignup = {
