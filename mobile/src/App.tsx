@@ -32,7 +32,7 @@ import {
   useToday,
 } from './platform';
 import { useMobilePreferences, type MobilePreferences, type ResolvedTheme } from './preferences';
-import { AuthEntry, rememberMobileWelcome } from './AuthWelcome';
+import { AuthEntry } from './AuthWelcome';
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
@@ -127,10 +127,12 @@ export function App() {
   const { state: cloud, notice } = useCloudAccount();
   const showingAuth = cloud.status !== 'ready' && cloud.status !== 'disabled';
   const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences(showingAuth);
+  const [offerStartupWelcome, setOfferStartupWelcome] = useState(true);
+  const finishStartupWelcome = useCallback(() => setOfferStartupWelcome(false), []);
 
   useLayoutEffect(() => {
-    if (cloud.status === 'ready') rememberMobileWelcome();
-  }, [cloud.status]);
+    if (showingAuth && cloud.status !== 'loading') finishStartupWelcome();
+  }, [showingAuth, cloud.status, finishStartupWelcome]);
 
   if (cloud.status === 'loading') {
     return <div className="app-frame auth-boot" aria-busy="true" aria-label="正在加载会话" />;
@@ -139,17 +141,28 @@ export function App() {
   if (cloud.status !== 'disabled' && cloud.status !== 'ready') {
     return (
       <AuthEntry
+        key="auth"
         allowWelcome={cloud.status === 'signed-out' && !notice && !hasPendingCloudEmailLink()}
       />
     );
   }
 
-  return (
+  const workspace = (
     <WorkspaceShell
       preferences={preferences}
       resolvedTheme={resolvedTheme}
       updatePreferences={updatePreferences}
     />
+  );
+  return cloud.status === 'ready' ? (
+    <AuthEntry
+      key="workspace"
+      allowWelcome={offerStartupWelcome && !hasPendingCloudEmailLink()}
+      onWelcomeComplete={finishStartupWelcome}
+      workspace={workspace}
+    />
+  ) : (
+    workspace
   );
 }
 

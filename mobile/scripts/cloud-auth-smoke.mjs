@@ -508,6 +508,11 @@ try {
     await field('密码').fill(secret);
     await authButton('登录').click();
   }
+  async function continueFromWelcome(target = page) {
+    const splash = target.locator('.welcome-scene');
+    await splash.getByRole('button', { name: '继续' }).click();
+    await splash.waitFor({ state: 'detached' });
+  }
   async function captureAuth(targetPage, name) {
     const dir = process.env.WORKBENCH_AUTH_QA_DIR;
     if (dir)
@@ -524,6 +529,7 @@ try {
   const welcome = page.locator('.welcome-scene');
   const wallpaper = page.locator('.welcome-wall');
   await welcome.getByRole('heading', { name: 'WorkBench' }).waitFor();
+  assert(await welcome.getByText('欢迎使用您的智能工作台', { exact: true }).isVisible());
   assert.equal(await page.locator('.auth-frame').count(), 0);
   assert.equal(await page.locator('.auth-theme-toggle').count(), 0);
   await page.evaluate(() => {
@@ -560,6 +566,18 @@ try {
     const destination = document.querySelector('.auth-brand-hero img');
     if (!flight || !destination || !titleExit || !actionExit || !backgroundExit) return null;
     const { delay, duration } = flight.effect.getTiming();
+    const startsSmoothly = [titleExit, actionExit, flight].every((animation) => {
+      const time = animation.currentTime;
+      const { delay: starts } = animation.effect.getTiming();
+      animation.pause();
+      animation.currentTime = starts;
+      const y = animation.effect.target.getBoundingClientRect().top;
+      animation.currentTime = starts + 16;
+      const movement = Math.abs(animation.effect.target.getBoundingClientRect().top - y);
+      animation.currentTime = time;
+      animation.play();
+      return movement < 2;
+    });
     const elapsed = flight.currentTime;
     flight.pause();
     flight.currentTime = delay - 1;
@@ -572,6 +590,7 @@ try {
     flight.play();
     return {
       hidden: getComputedStyle(destination).visibility === 'hidden',
+      startsSmoothly,
       twoStages:
         stillAtOrigin &&
         delay === 760 &&
@@ -588,7 +607,7 @@ try {
   });
   assert.deepEqual(
     landing,
-    { hidden: true, aligned: true, twoStages: true, backgroundFades: true },
+    { hidden: true, aligned: true, twoStages: true, backgroundFades: true, startsSmoothly: true },
     'the single moving Logo must land on the login Logo',
   );
   await welcome.waitFor({ state: 'detached' });
@@ -601,12 +620,12 @@ try {
       .evaluate((mark) => getComputedStyle(mark).visibility),
     'visible',
   );
-  assert.equal(
-    await page.evaluate(() => localStorage.getItem('workbench:mobile-welcome-seen:v1')),
-    '1',
-  );
   await page.reload();
-  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  await continueFromWelcome();
+  // Take a fresh view of the regular login entrance after finishing the cold-start handoff.
+  await button('创建账户').click();
+  await button('返回').click();
+  await page.locator('.auth-screen-stack[data-transition]').waitFor({ state: 'detached' });
   assert.equal(await welcome.count(), 0);
   assert.equal(await page.locator('.tab-bar').count(), 0);
   assert.equal(await page.locator('.auth-ambient').count(), 0);
@@ -896,11 +915,13 @@ try {
     localStorage.setItem(key, JSON.stringify(session));
   });
   await page.reload();
+  await continueFromWelcome();
   await page.getByRole('heading', { name: alice.name }).waitFor();
   assert.equal(await page.evaluate(() => window.__sawLoginFlash), false);
   assert(refreshed > 0);
   cloudUnavailable = true;
   await button('退出云端登录').click();
+  await continueFromWelcome();
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await page.locator('.tab-bar').count(), 0);
   assert.equal(await page.getByText(alice.name, { exact: true }).count(), 0);
@@ -952,13 +973,26 @@ try {
     await oldDevice.locator('meta[name="viewport"]').getAttribute('content'),
     /viewport-fit=cover/,
   );
+  await oldDevice.evaluate(() => {
+    Object.defineProperty(navigator, 'userAgent', { value: 'iPhone' });
+    Object.defineProperties(screen, {
+      width: { value: innerWidth },
+      height: { value: innerHeight + 59 },
+    });
+    window.dispatchEvent(new Event('resize'));
+  });
+  await oldDevice.waitForFunction(
+    () =>
+      document.documentElement.style.getPropertyValue('--standalone-auth-height') ===
+      `${screen.height}px`,
+  );
   const canvas = await reducedScene.evaluate((scene) => {
     const root = document.documentElement;
     root.style.setProperty('--device-bottom', '34px');
     const backdrop = scene.querySelector('.welcome-backdrop').getBoundingClientRect();
     const action = scene.querySelector('.welcome-continue').getBoundingClientRect();
     return {
-      fullHeight: Math.abs(backdrop.bottom - innerHeight) < 1 && backdrop.top === 0,
+      fullHeight: Math.abs(backdrop.bottom - screen.height) < 1 && backdrop.top === 0,
       safeAction: backdrop.bottom - action.bottom >= 34,
       canvasColor: getComputedStyle(root).backgroundColor,
     };
@@ -979,6 +1013,32 @@ try {
     ),
     false,
   );
+  const checkFooter = () =>
+    oldDevice.evaluate(() => {
+      const frame = document.querySelector('.auth-frame');
+      const footer = document.querySelector('.auth-screen[data-current] .auth-footer');
+      return (
+        Math.abs(frame.getBoundingClientRect().bottom - screen.height) < 1 &&
+        Math.abs(screen.height - footer.getBoundingClientRect().bottom - 58) < 1
+      );
+    });
+  assert(await checkFooter());
+  await oldDevice.getByRole('button', { name: '使用条款' }).click();
+  const standaloneTerms = oldDevice.getByRole('dialog', { name: '使用条款' });
+  await standaloneTerms.getByRole('heading', { name: '账户与验证码' }).waitFor();
+  await oldDevice.waitForFunction(
+    () =>
+      Math.abs(
+        document.querySelector('.workbench-sheet-panel').getBoundingClientRect().bottom -
+          screen.height,
+      ) < 1,
+  );
+  await standaloneTerms.getByRole('button', { name: '关闭文档' }).click();
+  await standaloneTerms.waitFor({ state: 'detached' });
+  await oldDevice.getByRole('button', { name: '创建账户' }).click();
+  await oldDevice.getByRole('heading', { name: '注册账号', exact: true }).waitFor();
+  assert(await checkFooter());
+  await oldDevice.getByRole('button', { name: '返回', exact: true }).click();
   await oldDevice.getByLabel('邮箱地址', { exact: true }).fill(bob.email);
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
   await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
@@ -1035,6 +1095,7 @@ try {
 
   // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1) with zero-shift blur transition & delayed Apple progress light-up
   await button('退出云端登录').click();
+  await continueFromWelcome();
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await welcome.count(), 0);
   const loginTopBefore = (await page.locator('.auth-screen[data-current]').boundingBox()).y;
@@ -1147,6 +1208,7 @@ try {
   await button('登录').click();
   await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   await button('退出云端登录').click();
+  await continueFromWelcome();
 
   // 5. New User Registration (Screens 1 -> 2 -> 3 -> 4 -> 5 -> 1)
   const newEmail = 'newcomer@example.test';
@@ -1292,6 +1354,7 @@ try {
     }
   }, origin);
   await reopened.reload();
+  await continueFromWelcome(reopened);
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'dark');
   assert(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

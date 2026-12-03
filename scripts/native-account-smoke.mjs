@@ -1005,6 +1005,7 @@ try {
   await iphone.getByText(jcAddedTitle, { exact: true }).first().waitFor();
   await iphone.goto(`${mobileOrigin}/#/me/profile`);
   await iphone.getByRole('button', { name: '退出云端登录' }).click();
+  await iphone.getByRole('button', { name: '继续', exact: true }).click();
 
   await desktopLogout();
   assert.equal(

@@ -7,6 +7,7 @@
 .welcome-scene {
   position: fixed;
   inset: 0;
+  height: var(--standalone-auth-height, auto);
   z-index: 10;
   overflow: hidden;
   isolation: isolate;
@@ -106,13 +107,25 @@
   animation: none;
 }
 
+.welcome-scene[data-leaving] .welcome-action {
+  animation: none;
+}
+
 .welcome-action {
   position: absolute;
   inset-inline: max(6.25%, var(--safe-left)) max(6.25%, var(--safe-right));
   bottom: max(5.5dvh, 28px, calc(var(--device-bottom) + 20px));
   display: grid;
   justify-items: center;
+  gap: 13px;
   animation: welcome-rise 650ms var(--welcome-ease) 520ms both;
+}
+
+.welcome-hint {
+  color: #a8afbe;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  text-align: center;
 }
 
 .welcome-continue {

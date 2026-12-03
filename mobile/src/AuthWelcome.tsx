@@ -5,35 +5,18 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
-import { AUTH_EASE, AuthFlow, prefersReducedMotionNow } from './AuthFlow';
+import { AuthFlow, prefersReducedMotionNow } from './AuthFlow';
 import metalMark from './welcome-metal.svg';
 import { wordmarkGlyphs, wordmarkViewBox } from './welcome-wordmark';
 import './welcome.css';
 
-const welcomeKey = 'workbench:mobile-welcome-seen:v1';
 const welcomeExitMs = 760;
 const logoFlightMs = 960;
+const welcomeExitEase = 'cubic-bezier(0.42, 0, 0.38, 1)';
 const loginRevealDelayMs = welcomeExitMs + Math.round(logoFlightMs * 0.45);
-let seenInMemory = false;
-
-function hasSeenWelcome() {
-  try {
-    return seenInMemory || localStorage.getItem(welcomeKey) === '1';
-  } catch {
-    return seenInMemory;
-  }
-}
-
-export function rememberMobileWelcome() {
-  seenInMemory = true;
-  try {
-    localStorage.setItem(welcomeKey, '1');
-  } catch {
-    // The current visit can still proceed when private storage is unavailable.
-  }
-}
 
 function WelcomeWordmark() {
   return (
@@ -82,11 +65,27 @@ function WelcomeWordmark() {
   );
 }
 
-type Handoff = { left: number; top: number; width: number; opacity: number };
+type Handoff = {
+  left: number;
+  top: number;
+  width: number;
+  opacity: number;
+  action: { transform: string; opacity: string };
+  backdropOpacity: string;
+};
 
-export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
+export function AuthEntry({
+  allowWelcome,
+  workspace,
+  onWelcomeComplete,
+}: {
+  allowWelcome: boolean;
+  workspace?: ReactNode;
+  onWelcomeComplete?: () => void;
+}) {
+  const opensWorkspace = workspace !== undefined;
   const [phase, setPhase] = useState<'welcome' | 'leaving' | 'login'>(() =>
-    allowWelcome && !hasSeenWelcome() ? 'welcome' : 'login',
+    allowWelcome ? 'welcome' : 'login',
   );
   const handoff = useRef<Handoff>(null);
   const scene = useRef<HTMLElement>(null);
@@ -111,22 +110,34 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, [showWelcome]);
 
-  const settle = useCallback(() => setPhase('login'), []);
+  const settle = useCallback(() => {
+    setPhase('login');
+    onWelcomeComplete?.();
+  }, [onWelcomeComplete]);
 
   function continueToLogin() {
     if (phase !== 'welcome') return;
-    rememberMobileWelcome();
-    if (prefersReducedMotionNow() || !floatingMark.current || !hero.current || !scene.current) {
+    if (
+      prefersReducedMotionNow() ||
+      !floatingMark.current ||
+      !hero.current ||
+      !scene.current ||
+      !action.current ||
+      !backdrop.current
+    ) {
       settle();
       return;
     }
     const from = floatingMark.current.getBoundingClientRect();
     const root = scene.current.getBoundingClientRect();
+    const { transform, opacity } = getComputedStyle(action.current);
     handoff.current = {
       left: from.left - root.left,
       top: from.top - root.top,
       width: from.width,
       opacity: Number(getComputedStyle(hero.current).opacity),
+      action: { transform, opacity },
+      backdropOpacity: getComputedStyle(backdrop.current).opacity,
     };
     setPhase('leaving');
   }
@@ -137,25 +148,28 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
     const landing = loginMark.current;
     const plane = hero.current;
     const root = scene.current;
-    if (!start || !landing || !plane || !root || !start.width || prefersReducedMotionNow()) {
+    if (!start || !plane || !root || !start.width || prefersReducedMotionNow()) {
       settle();
       return;
     }
 
-    const outgoing = { duration: welcomeExitMs, easing: AUTH_EASE, fill: 'both' } as const;
+    const outgoing = { duration: welcomeExitMs, easing: welcomeExitEase, fill: 'both' } as const;
     const incoming = {
       duration: logoFlightMs,
       delay: welcomeExitMs,
-      easing: AUTH_EASE,
+      easing: welcomeExitEase,
       fill: 'both',
     } as const;
     const flightFrames = () => {
+      const first = { transform: 'translate3d(0, 0, 0) scale(1)', opacity: start.opacity };
+      if (!landing)
+        return [first, { transform: 'translate3d(0, -32px, 0) scale(.96)', opacity: 0 }];
       const end = landing.getBoundingClientRect();
       const viewportRect = root.getBoundingClientRect();
       const x = end.left - viewportRect.left - start.left;
       const y = end.top - viewportRect.top - start.top;
       return [
-        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: start.opacity },
+        first,
         {
           transform: `translate3d(${x}px, ${y}px, 0) scale(${end.width / start.width})`,
           opacity: 1,
@@ -166,13 +180,13 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
     const animations = [flight];
     if (backdrop.current) {
       animations.push(
-        backdrop.current.animate(
-          [{ opacity: getComputedStyle(backdrop.current).opacity }, { opacity: 0 }],
-          { ...incoming, id: 'welcome-backdrop-exit' },
-        ),
+        backdrop.current.animate([{ opacity: start.backdropOpacity }, { opacity: 0 }], {
+          ...incoming,
+          id: 'welcome-backdrop-exit',
+        }),
       );
     }
-    if (polishedMark.current)
+    if (landing && polishedMark.current)
       animations.push(polishedMark.current.animate([{ opacity: 1 }, { opacity: 0 }], incoming));
     if (title.current)
       animations.push(
@@ -185,15 +199,11 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
         ),
       );
     if (action.current) {
-      const { opacity, transform } = getComputedStyle(action.current);
       animations.push(
-        action.current.animate(
-          [
-            { opacity, transform },
-            { opacity: 0, transform: 'translate3d(0,64px,0)' },
-          ],
-          { ...outgoing, id: 'welcome-action-exit' },
-        ),
+        action.current.animate([start.action, { opacity: 0, transform: 'translate3d(0,64px,0)' }], {
+          ...outgoing,
+          id: 'welcome-action-exit',
+        }),
       );
     }
 
@@ -229,7 +239,14 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
       data-suspended={!visible || undefined}
       style={{ '--welcome-form-delay': `${loginRevealDelayMs}ms` } as CSSProperties}
     >
-      {(!showWelcome || leaving) && <AuthFlow welcomeHandoff={leaving} loginMarkRef={loginMark} />}
+      {(!showWelcome || leaving) &&
+        (opensWorkspace ? (
+          <div inert={leaving} aria-hidden={leaving || undefined}>
+            {workspace}
+          </div>
+        ) : (
+          <AuthFlow welcomeHandoff={leaving} loginMarkRef={loginMark} />
+        ))}
       {showWelcome && (
         <main
           ref={scene}
@@ -246,7 +263,7 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
           </div>
           <div ref={hero} className="welcome-hero" style={landingStyle} aria-hidden="true">
             <div ref={floatingMark} className="welcome-mark">
-              {leaving && <img src={welcomeMarkDark} alt="" />}
+              {leaving && !opensWorkspace && <img src={welcomeMarkDark} alt="" />}
               <img
                 ref={polishedMark}
                 className="welcome-polished"
@@ -257,6 +274,7 @@ export function AuthEntry({ allowWelcome }: { allowWelcome: boolean }) {
             </div>
           </div>
           <div ref={action} className="welcome-action">
+            <p className="welcome-hint">欢迎使用您的智能工作台</p>
             <button className="welcome-continue" type="button" onClick={continueToLogin}>
               继续
             </button>
