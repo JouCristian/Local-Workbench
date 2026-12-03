@@ -502,17 +502,20 @@ function AuthBrandLockup({
   markRef?: RefObject<HTMLImageElement | null>;
 }) {
   const size = variant === 'hero' ? 50 : 22;
+  const mark = (
+    <img
+      ref={markRef}
+      src={variant === 'hero' || resolvedTheme === 'dark' ? welcomeMarkDark : welcomeMarkLight}
+      alt=""
+      width={size}
+      height={size}
+      decoding="async"
+    />
+  );
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
-      <img
-        ref={markRef}
-        src={resolvedTheme === 'light' ? welcomeMarkLight : welcomeMarkDark}
-        alt=""
-        width={size}
-        height={size}
-        decoding="async"
-      />
-      <span>Local Workbench</span>
+      {variant === 'hero' ? <span className="auth-brand-mark">{mark}</span> : mark}
+      <span className="auth-brand-name">Local Workbench</span>
     </div>
   );
 }

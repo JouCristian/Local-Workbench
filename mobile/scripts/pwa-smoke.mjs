@@ -138,7 +138,12 @@ try {
     await page.locator('meta[name="apple-mobile-web-app-capable"]').getAttribute('content'),
     'yes',
   );
-  assert.equal(await page.locator('meta[name="apple-mobile-web-app-status-bar-style"]').count(), 0);
+  assert.equal(
+    await page
+      .locator('meta[name="apple-mobile-web-app-status-bar-style"]')
+      .getAttribute('content'),
+    'black-translucent',
+  );
   assert(
     !/viewport-fit=cover/.test(await page.locator('meta[name="viewport"]').getAttribute('content')),
   );
@@ -544,6 +549,10 @@ try {
   await newPage.getByRole('heading', { name: '外观与动效', exact: true }).waitFor();
   assert.equal(await newPage.locator('.tab-bar').count(), 0);
   assert.equal(await newPage.locator('html').getAttribute('data-mobile-mode'), 'standalone');
+  assert.match(
+    await newPage.locator('meta[name="viewport"]').getAttribute('content'),
+    /viewport-fit=cover/,
+  );
   assert.equal(await newPage.locator('html').getAttribute('data-theme'), 'light');
   // Verify the web colors supplied to iOS. The native indicators require a real device.
   const standaloneAppearance = newPage.getByRole('radiogroup', { name: '主题' });

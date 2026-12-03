@@ -1,3 +1,55 @@
+.auth-entry {
+  --welcome-ease: var(--auth-ease);
+  --wall-width: 160px;
+  --wall-height: 156px;
+  --auth-theme-motion: 540ms var(--welcome-ease);
+}
+
+.auth-theme-toggle {
+  position: fixed;
+  z-index: 11;
+  top: calc(var(--visible-top, 0px) + var(--safe-top) + 2px);
+  right: max(calc(var(--safe-right) + 9px), calc((100% - var(--content-width)) / 2 + 9px));
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #ebeff8;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    color var(--auth-theme-motion),
+    background-color 140ms var(--welcome-ease);
+}
+
+.auth-theme-toggle:active {
+  background: var(--fill-press);
+}
+
+.auth-theme-toggle svg {
+  grid-area: 1 / 1;
+  width: 18px;
+  height: 18px;
+  transition: opacity var(--auth-theme-motion);
+}
+
+.auth-theme-moon,
+:root[data-theme='light'] .auth-theme-sun {
+  opacity: 0;
+}
+
+:root[data-theme='light'] .auth-theme-toggle {
+  color: #34445d;
+}
+
+:root[data-theme='light'] .auth-theme-moon {
+  opacity: 1;
+}
+
 .welcome-scene {
   position: fixed;
   inset: 0;
@@ -5,9 +57,6 @@
   height: 100dvh;
   overflow: hidden;
   isolation: isolate;
-  --welcome-ease: var(--auth-ease);
-  --wall-width: 160px;
-  --wall-height: 156px;
 }
 
 .welcome-scene[data-leaving] {
@@ -15,17 +64,56 @@
 }
 
 .welcome-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 24% 4.6% at 50% 61%, rgb(67 99 197 / 0.23), transparent 100%),
+    radial-gradient(ellipse at 51% 18%, #0e131f 0%, #05070d 42%, #000 76%);
+}
+
+.auth-entry[data-welcome-origin] .welcome-backdrop {
+  animation: welcome-fade 760ms var(--welcome-ease) both;
+}
+
+.welcome-backdrop::before {
   position: absolute;
   inset: 0;
-  overflow: hidden;
-  background: radial-gradient(ellipse at 51% 18%, #0e131f 0%, #05070d 42%, #000 76%);
-  animation: welcome-fade 760ms var(--welcome-ease) both;
+  opacity: 0;
+  background:
+    radial-gradient(ellipse 25% 5% at 50% 61%, rgb(64 83 135 / 0.24), transparent 100%),
+    radial-gradient(ellipse at 51% 20%, #e1e7f2, #f3f5fa 59%, #fff 93%);
+  transition: opacity var(--auth-theme-motion);
+  content: '';
+}
+
+:root[data-theme='light'] .welcome-backdrop::before {
+  opacity: 1;
+}
+
+:root[data-ios-standalone] .auth-entry::before {
+  position: fixed;
+  z-index: 4;
+  inset: 0 0 auto;
+  height: calc(var(--safe-top) * 1.25);
+  opacity: 0;
+  background: var(--ios-status-bar-shade);
+  pointer-events: none;
+  transition: opacity var(--auth-theme-motion);
+  content: '';
+}
+
+:root[data-ios-standalone][data-theme='light'] .auth-entry::before {
+  opacity: 0.82;
 }
 
 .welcome-wall {
   position: absolute;
   inset: 0;
-  opacity: 0.37;
+  opacity: var(--wall-opacity, 0.37);
+  transition: opacity var(--auth-theme-motion);
   mask-image: linear-gradient(#000 4%, #000 29%, rgb(0 0 0 / 0.62) 49%, transparent 73%);
 }
 
@@ -33,18 +121,29 @@
   position: absolute;
   inset: calc(-1 * var(--wall-height)) calc(-1 * var(--wall-width));
   background: url('./welcome-wall.svg') 0 0 / var(--wall-width) var(--wall-height) repeat;
+  filter: blur(var(--wall-blur, 0px));
+  transition: filter var(--auth-theme-motion);
   animation: welcome-wall-drift 26s linear infinite;
   will-change: transform;
   content: '';
 }
 
-.welcome-backdrop::after {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(ellipse 25% 20% at 50% 51%, rgb(7 10 16 / 0.78), transparent 100%),
-    radial-gradient(ellipse 24% 4.6% at 50% 61%, rgb(67 99 197 / 0.23), transparent 100%);
-  content: '';
+.auth-entry[data-soft] .welcome-wall {
+  --wall-blur: 8px;
+  --wall-opacity: 0.27;
+}
+
+.auth-entry[data-leaving] .welcome-wall,
+.auth-entry[data-leaving] .welcome-wall::before {
+  transition-delay: var(--welcome-exit-time);
+}
+
+:root[data-theme='light'] .auth-entry .welcome-wall {
+  --wall-opacity: 0.13;
+}
+
+:root[data-theme='light'] .auth-entry[data-soft] .welcome-wall {
+  --wall-opacity: 0.1;
 }
 
 .welcome-title-slot {
@@ -66,11 +165,11 @@
 }
 
 .welcome-glyph {
-  animation: welcome-glyph-rise 650ms var(--welcome-ease) calc(160ms + var(--glyph) * 70ms) both;
+  animation: welcome-glyph-rise 650ms var(--welcome-ease) calc(520ms + var(--glyph) * 70ms) both;
 }
 
 .welcome-word-sweep {
-  animation: welcome-shine 1000ms var(--welcome-ease) 1150ms both;
+  animation: welcome-shine 1000ms var(--welcome-ease) 1510ms both;
 }
 
 .welcome-hero {
@@ -81,13 +180,13 @@
   width: min(35vw, 16.2dvh, 180px);
   aspect-ratio: 1;
   translate: -50% -50%;
-  animation: welcome-logo-in 1000ms var(--welcome-ease) 380ms both;
+  animation: welcome-logo-in 1000ms var(--welcome-ease) 60ms both;
 }
 
 .welcome-mark {
   position: absolute;
   inset: 0;
-  animation: welcome-float 6s var(--welcome-ease) 1300ms infinite;
+  animation: welcome-float 6s var(--welcome-ease) 1060ms infinite;
   will-change: transform;
 }
 
@@ -122,7 +221,7 @@
   width: min(100%, 420px);
   min-height: 52px;
   padding: 8px 22px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 999px;
   background: #fff;
   color: #08090b;
@@ -131,7 +230,8 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background-color 140ms var(--welcome-ease),
+    background-color var(--auth-theme-motion),
+    border-color var(--auth-theme-motion),
     transform 140ms var(--welcome-ease);
 }
 
@@ -145,24 +245,21 @@
   outline-offset: 4px;
 }
 
-:root[data-theme='light'] .welcome-backdrop {
-  background: radial-gradient(ellipse at 51% 20%, #e1e7f2, #f3f5fa 59%, #fff 93%);
-}
-
-:root[data-theme='light'] .welcome-wall {
-  opacity: 0.13;
-}
-
-:root[data-theme='light'] .welcome-backdrop::after {
-  background: radial-gradient(ellipse 25% 5% at 50% 61%, rgb(64 83 135 / 0.27), transparent 100%);
-}
-
 :root[data-theme='light'] .welcome-wordmark {
   filter: drop-shadow(0 1px 0 #576680) drop-shadow(0 3px 6px rgb(35 51 88 / 0.24));
 }
 
 :root[data-theme='light'] .welcome-polished {
   filter: drop-shadow(0 3px 6px rgb(25 46 85 / 0.2));
+}
+
+.welcome-wordmark,
+.welcome-polished {
+  transition: filter var(--auth-theme-motion);
+}
+
+#welcome-word-metal stop {
+  transition: stop-color var(--auth-theme-motion);
 }
 
 :root[data-theme='light'] #welcome-word-metal stop:nth-child(1) {
@@ -182,11 +279,11 @@
 }
 
 :root[data-theme='light'] .welcome-continue {
-  border: 1px solid #c9d0de;
+  border-color: #c9d0de;
 }
 
-.welcome-scene[data-suspended] :is(.welcome-mark, .welcome-word-sweep),
-.welcome-scene[data-suspended] .welcome-wall::before {
+.auth-entry[data-suspended] :is(.welcome-mark, .welcome-word-sweep),
+.auth-entry[data-suspended] .welcome-wall::before {
   animation-play-state: paused;
 }
 
@@ -228,11 +325,11 @@
 @keyframes welcome-logo-in {
   from {
     opacity: 0;
-    transform: scale(0.92);
+    transform: translate3d(0, 60dvh, 0) scale(0.92);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -273,15 +370,25 @@
 }
 
 :root:is([data-reduced-motion], [data-page-transition='off']) .welcome-scene *,
-:root:is([data-reduced-motion], [data-page-transition='off']) .welcome-wall::before {
+:root:is([data-reduced-motion], [data-page-transition='off']) .welcome-wall::before,
+:root:is([data-reduced-motion], [data-page-transition='off']) .welcome-backdrop {
   animation: none;
   transition: none;
   will-change: auto;
 }
 
+:root:is([data-reduced-motion], [data-page-transition='off']) .auth-entry {
+  --auth-theme-motion: 0ms linear;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .auth-entry {
+    --auth-theme-motion: 0ms linear;
+  }
+
   .welcome-scene *,
-  .welcome-wall::before {
+  .welcome-wall::before,
+  .welcome-backdrop {
     animation: none;
     transition: none;
     will-change: auto;

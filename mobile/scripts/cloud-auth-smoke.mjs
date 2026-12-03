@@ -522,14 +522,16 @@ try {
   // 1. Standalone login gate (no Tab Bar / workspace nav / bottom arc), smooth keyboard lift, validation & Alice synced workspace
   await page.goto(`${origin}/`);
   const welcome = page.locator('.welcome-scene');
+  const wallpaper = page.locator('.welcome-wall');
   await welcome.getByRole('heading', { name: 'WorkBench' }).waitFor();
   assert.equal(await page.locator('.auth-frame').count(), 0);
+  const wallpaperNode = await wallpaper.elementHandle();
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await page.locator('.welcome-scene[data-suspended]').waitFor();
-  await welcome.locator('.welcome-wall').evaluate((wall) => {
+  await page.locator('.auth-entry[data-suspended]').waitFor({ state: 'attached' });
+  await wallpaper.evaluate((wall) => {
     if (getComputedStyle(wall, '::before').animationPlayState !== 'paused') {
       throw new Error('the Logo wall must pause in the background');
     }
@@ -537,25 +539,47 @@ try {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   assert.equal(
-    await welcome
-      .locator('.welcome-wall')
-      .evaluate((wall) => getComputedStyle(wall, '::before').animationTimingFunction),
+    await wallpaper.evaluate((wall) => getComputedStyle(wall, '::before').animationTimingFunction),
     'linear',
   );
   await page.waitForFunction(() => document.querySelector('.welcome-polished')?.naturalWidth > 0);
+  const entrance = await welcome.evaluate((scene) =>
+    ['.welcome-hero', '.welcome-glyph', '.welcome-action'].map((selector) =>
+      parseFloat(getComputedStyle(scene.querySelector(selector)).animationDelay),
+    ),
+  );
+  assert(entrance[0] < entrance[1] && entrance[1] === entrance[2]);
   await captureAuth(page, 'welcome');
+  await button('切换到浅色模式').click();
+  await page.locator('html[data-theme="light"]').waitFor();
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.welcome-backdrop'), '::before').opacity === '1',
+  );
+  await button('切换到深色模式').click();
+  await page.locator('html[data-theme="dark"]').waitFor();
   await welcome.getByRole('button', { name: '继续' }).click();
   const landing = await page.evaluate(() => {
-    const flight = document.getAnimations().find(({ id }) => id === 'welcome-logo-flight');
+    const animations = document.getAnimations();
+    const flight = animations.find(({ id }) => id === 'welcome-logo-flight');
+    const titleExit = animations.find(({ id }) => id === 'welcome-title-exit');
+    const actionExit = animations.find(({ id }) => id === 'welcome-action-exit');
     const destination = document.querySelector('.auth-brand-hero img');
-    if (!flight || !destination) return null;
+    if (!flight || !destination || !titleExit || !actionExit) return null;
+    const { delay, duration } = flight.effect.getTiming();
     flight.pause();
-    flight.currentTime = 759;
+    flight.currentTime = delay - 1;
+    const stillAtOrigin = new DOMMatrixReadOnly(getComputedStyle(flight.effect.target).transform)
+      .isIdentity;
+    flight.currentTime = delay + duration - 1;
     const target = destination.getBoundingClientRect();
     const moving = flight.effect.target.getBoundingClientRect();
     flight.play();
     return {
       hidden: getComputedStyle(destination).visibility === 'hidden',
+      twoStages:
+        stillAtOrigin &&
+        delay === titleExit.effect.getTiming().duration &&
+        delay === actionExit.effect.getTiming().duration,
       aligned: ['x', 'y', 'width', 'height'].every(
         (key) => Math.abs(target[key] - moving[key]) < 1,
       ),
@@ -563,11 +587,16 @@ try {
   });
   assert.deepEqual(
     landing,
-    { hidden: true, aligned: true },
+    { hidden: true, aligned: true, twoStages: true },
     'the single moving Logo must land on the login Logo',
   );
   await welcome.waitFor({ state: 'detached' });
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert(await wallpaperNode.evaluate((wall) => wall === document.querySelector('.welcome-wall')));
+  await page.waitForFunction(
+    () =>
+      getComputedStyle(document.querySelector('.welcome-wall'), '::before').filter === 'blur(8px)',
+  );
   assert.equal(
     await page
       .locator('.auth-brand-hero img')
@@ -603,7 +632,7 @@ try {
       .locator('.auth-brand-hero')
       .evaluate((brand) => {
         const image = brand.querySelector('img').getBoundingClientRect();
-        const name = brand.querySelector('span').getBoundingClientRect();
+        const name = brand.querySelector('.auth-brand-name').getBoundingClientRect();
         return (
           name.top >= image.bottom &&
           Math.abs(image.left + image.width / 2 - name.left - name.width / 2) < 1
@@ -910,6 +939,7 @@ try {
   await oldDevice.emulateMedia({ reducedMotion: 'reduce' });
   await oldDevice.addInitScript((appOrigin) => {
     if (location.origin === appOrigin && window === window.top) {
+      Object.defineProperty(navigator, 'standalone', { value: true });
       localStorage.setItem(
         'workbench:mobile-preferences:v1',
         JSON.stringify({ themeMode: 'light' }),
@@ -920,9 +950,13 @@ try {
   const reducedScene = oldDevice.locator('.welcome-scene');
   await reducedScene.getByRole('button', { name: '继续' }).waitFor();
   assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
+  assert.match(
+    await oldDevice.locator('meta[name="viewport"]').getAttribute('content'),
+    /viewport-fit=cover/,
+  );
   await captureAuth(oldDevice, 'welcome-light');
   assert.equal(
-    await reducedScene
+    await oldDevice
       .locator('.welcome-wall')
       .evaluate((wall) => getComputedStyle(wall, '::before').animationName),
     'none',

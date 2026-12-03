@@ -140,6 +140,7 @@ export function App() {
       <AuthEntry
         resolvedTheme={resolvedTheme}
         allowWelcome={cloud.status === 'signed-out' && !notice && !hasPendingCloudEmailLink()}
+        onThemeChange={(themeMode) => updatePreferences({ themeMode })}
       />
     );
   }

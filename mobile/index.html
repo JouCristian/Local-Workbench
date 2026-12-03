@@ -8,11 +8,16 @@
     <meta name="workbench-release" content="development" />
     <meta name="description" content="Local Workbench 移动工作台" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Workbench" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <script>
+      if (navigator.standalone === true) {
+        var viewport = document.querySelector('meta[name="viewport"]');
+        viewport.content += ', viewport-fit=cover';
+      }
       try {
         var raw = localStorage.getItem('workbench:mobile-preferences:v1');
         var prefs = raw ? JSON.parse(raw) : null;
