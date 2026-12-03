@@ -330,11 +330,11 @@
   animation: none;
 }
 
-.auth-frame[data-welcome-arrival] .auth-brand-hero .auth-brand-name {
-  animation: auth-login-rise 650ms var(--auth-ease) var(--welcome-form-delay) both;
+.auth-frame[data-welcome-arrival]:not([data-welcome-handoff]) .auth-brand-letter {
+  animation: auth-fade-up 480ms var(--auth-ease) calc(var(--brand-letter) * 26ms) both;
 }
 
-.auth-frame[data-welcome-handoff] .auth-brand-hero img {
+.auth-frame[data-welcome-handoff] .auth-brand-hero :is(img, .auth-brand-name) {
   visibility: hidden;
 }
 
@@ -440,6 +440,28 @@
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+}
+
+.auth-brand-spoken {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.auth-brand-word,
+.auth-brand-letter {
+  display: inline-block;
+}
+
+.auth-brand-word {
+  overflow: clip;
+}
+
+.auth-brand-word + .auth-brand-word {
+  margin-inline-start: 0.25em;
 }
 
 .auth-brand-footer {

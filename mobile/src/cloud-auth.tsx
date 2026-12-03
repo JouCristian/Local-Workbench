@@ -325,20 +325,20 @@ function messageFor(error: { code?: string; status?: number; name?: string; mess
   }
   if (error.status === 429) return '操作过于频繁，请稍后重试。';
   const msg = error.message?.toLowerCase() ?? '';
+  if (!navigator.onLine) return '设备当前离线，请联网后重试。';
+  if (msg.includes('error sending') && msg.includes('email')) {
+    return '验证码邮件暂时未能发出，请稍后重新发送。';
+  }
+  if ((error.status ?? 0) >= 500 || error.code === 'unexpected_failure') {
+    return '云端认证服务暂时异常，请稍后重试。';
+  }
   if (
-    !navigator.onLine ||
     error.name === 'AuthRetryableFetchError' ||
     msg.includes('failed to fetch') ||
     msg.includes('load failed') ||
-    msg.includes('networkerror') ||
-    error.status === 502 ||
-    error.status === 503 ||
-    error.status === 504
+    msg.includes('networkerror')
   )
-    return '暂时无法连接云端，请检查网络后重试。';
-  if ((error.status ?? 0) >= 500 || error.code === 'unexpected_failure') {
-    return '云端服务暂时异常，请稍后重试。';
-  }
+    return '暂时无法连接云端认证服务，请稍后重试。';
   return '云端操作未完成，请重试。';
 }
 

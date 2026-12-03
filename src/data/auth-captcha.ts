@@ -1,5 +1,23 @@
 const siteKey = (import.meta.env.VITE_WORKBENCH_TURNSTILE_SITE_KEY ?? '').trim();
 
+function challengeError(reason: unknown, value: unknown) {
+  const code = typeof value === 'string' && /^\d{6}$/.test(value) ? value : '';
+  if (reason === 'script' || code === '200500') {
+    return `Cloudflare 人机验证组件加载失败，请重试（代码 ${code || 'LOAD'}）。`;
+  }
+  if (reason === 'expired' || code === '110600' || code === '110620') {
+    return '人机验证已超时或过期，请重新验证。';
+  }
+  if (['110100', '110110', '110200', '400020', '400021', '400070'].includes(code)) {
+    return `网站的人机验证配置异常，请联系支持（代码 ${code}）。`;
+  }
+  if (code === '110500') {
+    return '当前浏览器无法完成人机验证，请在 Safari 或新版浏览器中重试（代码 110500）。';
+  }
+  if (code) return `Cloudflare 未通过本次人机验证，请重试（代码 ${code}）。`;
+  return '无法完成人机验证，请重新验证。';
+}
+
 function challengeOrigin() {
   if (!('__TAURI_INTERNALS__' in window)) return location.origin;
   const host =
@@ -28,6 +46,7 @@ export async function requestAuthCaptcha({
     requestId,
     siteKey,
     parentOrigin: location.origin,
+    progress: '1',
   }).toString();
   if (interactionOnly) challenge.searchParams.set('appearance', 'interaction-only');
   const dialog = document.createElement('dialog');
@@ -40,6 +59,13 @@ export async function requestAuthCaptcha({
   header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
   const heading = document.createElement('strong');
   heading.textContent = '人机验证';
+  heading.tabIndex = -1;
+  heading.autofocus = true;
+  heading.style.outline = 'none';
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  status.textContent = '正在加载人机验证…';
+  status.style.cssText = 'margin:10px 0 0;font:400 13px/1.4 system-ui;opacity:.74';
   const iframe = document.createElement('iframe');
   iframe.title = 'Cloudflare 安全验证';
   iframe.style.cssText = 'display:block;width:100%;border:0;margin:12px 0 0';
@@ -52,10 +78,11 @@ export async function requestAuthCaptcha({
   cancel.style.cssText =
     'display:grid;place-items:center;width:44px;height:44px;margin:-8px -8px -8px 0;padding:0;border:0;border-radius:10px;background:transparent;color:inherit;font:400 24px/1 system-ui;cursor:pointer;touch-action:manipulation';
   header.append(heading, cancel);
-  dialog.append(header, iframe);
+  dialog.append(header, status, iframe);
 
   return new Promise((resolve, reject) => {
     let finishing = false;
+    let timeout: number;
     const finish = (token?: string, message = '验证已取消。') => {
       if (finishing) return;
       finishing = true;
@@ -102,10 +129,20 @@ export async function requestAuthCaptcha({
       dialog.style.removeProperty('opacity');
       dialog.style.removeProperty('pointer-events');
       dialog.showModal();
+      heading.focus({ preventScroll: true });
     };
     const receive = (event: MessageEvent) => {
       if (event.origin !== origin || event.source !== iframe.contentWindow) return;
       if (event.data?.kind !== 'workbench-turnstile' || event.data.requestId !== requestId) return;
+      if (event.data.phase === 'rendered') {
+        status.textContent = '正在等待 Cloudflare 验证…';
+        window.clearTimeout(timeout);
+        timeout = window.setTimeout(
+          () => finish(undefined, '人机验证已超时，请重新验证。'),
+          120_000,
+        );
+        return;
+      }
       if (event.data.phase === 'interactive') {
         try {
           present();
@@ -116,9 +153,12 @@ export async function requestAuthCaptcha({
       }
       const token = event.data.token;
       if (typeof token === 'string' && token.length > 0 && token.length <= 2048) finish(token);
-      else finish(undefined, '暂时无法验证，请检查网络后重试。');
+      else finish(undefined, challengeError(event.data.reason, event.data.code));
     };
-    const timeout = window.setTimeout(() => finish(undefined, '验证超时，请重试。'), 120_000);
+    timeout = window.setTimeout(
+      () => finish(undefined, '人机验证组件加载超时，请重试（代码 LOAD_TIMEOUT）。'),
+      30_000,
+    );
     cancel.addEventListener('click', () => finish());
     dialog.addEventListener('cancel', (event) => {
       event.preventDefault();

@@ -126,22 +126,34 @@ let lastIssuedRecoveryOtpToken = '';
 const usedChallengeTokens = new Set();
 let solveChallenge = true;
 let interactiveChallenge = false;
+let challengeErrorCode = '';
+let challengeScriptFailures = 0;
 
 async function installChallengeFixture(context) {
   await context.route(
     'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-    (route) =>
-      route.fulfill({
+    (route) => {
+      if (challengeScriptFailures > 0) {
+        challengeScriptFailures--;
+        return route.abort();
+      }
+      return route.fulfill({
         contentType: 'application/javascript',
         body: `window.turnstile = { render: (container, options) => {
         if (${interactiveChallenge}) {
           if (options.appearance !== 'interaction-only') throw new Error('expected interaction-only mode');
           options['before-interactive-callback']();
+        } else if (${JSON.stringify(challengeErrorCode)}) {
+          const fail = () => options['error-callback'](${JSON.stringify(challengeErrorCode)});
+          window.turnstile.reset = fail;
+          queueMicrotask(fail);
         } else if (${solveChallenge}) {
           options.callback('fixture-challenge-' + crypto.randomUUID());
         }
+        return 'fixture-widget';
       }};`,
-      }),
+      });
+    },
   );
 }
 
@@ -564,7 +576,9 @@ try {
     const actionExit = animations.find(({ id }) => id === 'welcome-action-exit');
     const backgroundExit = animations.find(({ id }) => id === 'welcome-backdrop-exit');
     const destination = document.querySelector('.auth-brand-hero img');
-    if (!flight || !destination || !titleExit || !actionExit || !backgroundExit) return null;
+    const name = document.querySelector('.auth-brand-hero .auth-brand-name');
+    if (!flight || !destination || !titleExit || !actionExit || !backgroundExit || !name)
+      return null;
     const { delay, duration } = flight.effect.getTiming();
     const startsSmoothly = [titleExit, actionExit, flight].every((animation) => {
       const time = animation.currentTime;
@@ -590,6 +604,9 @@ try {
     flight.play();
     return {
       hidden: getComputedStyle(destination).visibility === 'hidden',
+      nameHidden:
+        getComputedStyle(name).visibility === 'hidden' &&
+        !name.getAnimations({ subtree: true }).length,
       startsSmoothly,
       twoStages:
         stillAtOrigin &&
@@ -607,13 +624,34 @@ try {
   });
   assert.deepEqual(
     landing,
-    { hidden: true, aligned: true, twoStages: true, backgroundFades: true, startsSmoothly: true },
+    {
+      hidden: true,
+      nameHidden: true,
+      aligned: true,
+      twoStages: true,
+      backgroundFades: true,
+      startsSmoothly: true,
+    },
     'the single moving Logo must land on the login Logo',
   );
   await welcome.waitFor({ state: 'detached' });
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert.equal(await wallpaper.count(), 0);
   assert.equal(await page.locator('.welcome-backdrop').count(), 0);
+  const nameLetters = page.locator('.auth-brand-hero .auth-brand-letter');
+  assert.equal(await nameLetters.count(), 14);
+  assert(
+    await nameLetters.evaluateAll((letters) => {
+      const styles = letters.map((letter) => getComputedStyle(letter));
+      return styles.every(
+        (style, index) =>
+          style.animationName === 'auth-fade-up' &&
+          (index === 0 ||
+            parseFloat(style.animationDelay) > parseFloat(styles[index - 1].animationDelay)),
+      );
+    }),
+    'the name must animate letter by letter only after the Logo arrives',
+  );
   assert.equal(
     await page
       .locator('.auth-brand-hero img')
@@ -829,14 +867,32 @@ try {
   interactiveChallenge = true;
   const beforeLoginCancel = usedChallengeTokens.size;
   await login(alice.email, basePassword);
-  await page
-    .getByRole('dialog', { name: '人机验证' })
-    .getByRole('button', { name: '取消' })
-    .click();
+  const loginCaptcha = page.getByRole('dialog', { name: '人机验证' });
+  const loginCaptchaCancel = loginCaptcha.getByRole('button', { name: '取消' });
+  await loginCaptcha.getByRole('status').getByText('正在等待 Cloudflare 验证…').waitFor();
+  assert.equal(await loginCaptcha.locator('strong:focus').count(), 1);
+  if (!useWebKit) {
+    await page.keyboard.press('Tab');
+    assert.equal(
+      await loginCaptchaCancel.evaluate((button) => button === document.activeElement),
+      true,
+    );
+  }
+  await loginCaptchaCancel.click();
   await page.getByRole('alert').getByText('验证已取消。').waitFor();
   assert.equal(usedChallengeTokens.size, beforeLoginCancel);
   interactiveChallenge = false;
 
+  challengeErrorCode = '200500';
+  await login(alice.email, basePassword);
+  await page
+    .getByRole('alert')
+    .getByText(/验证组件加载失败.*200500/)
+    .waitFor();
+  assert.equal(usedChallengeTokens.size, beforeLoginCancel);
+  challengeErrorCode = '';
+
+  challengeScriptFailures = 1;
   const loginChallenge = page.waitForRequest((request) => {
     const url = new URL(request.url());
     return (
@@ -857,6 +913,7 @@ try {
   await login(alice.email, 'incorrect-fixture-password');
   await loginChallenge;
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
+  assert.equal(challengeScriptFailures, 0, 'the blocked script must be retried');
   await login(unverified.email, basePassword);
   await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
   await login(alice.email, basePassword);
@@ -1022,7 +1079,9 @@ try {
       return (
         Math.abs(frame.getBoundingClientRect().bottom - innerHeight) < 1 &&
         Math.abs(
-          innerHeight - footer.getBoundingClientRect().bottom - parseFloat(getComputedStyle(scroll).paddingBottom),
+          innerHeight -
+            footer.getBoundingClientRect().bottom -
+            parseFloat(getComputedStyle(scroll).paddingBottom),
         ) < 1 &&
         parseFloat(getComputedStyle(scroll).paddingBottom) <= 46
       );

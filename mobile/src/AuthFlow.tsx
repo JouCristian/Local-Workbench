@@ -493,15 +493,40 @@ function CheckBadge() {
 function AuthBrandLockup({
   variant,
   markRef,
+  splitName = false,
 }: {
   variant: 'hero' | 'footer';
   markRef?: RefObject<HTMLImageElement | null>;
+  splitName?: boolean;
 }) {
   const size = variant === 'hero' ? 50 : 22;
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
       <img ref={markRef} src={welcomeMarkDark} alt="" width={size} height={size} decoding="async" />
-      <span className="auth-brand-name">Local Workbench</span>
+      <span className="auth-brand-name">
+        {splitName ? (
+          <>
+            <span className="auth-brand-spoken">Local Workbench</span>
+            <span aria-hidden="true">
+              {['Local', 'Workbench'].map((word, wordIndex) => (
+                <span className="auth-brand-word" key={word}>
+                  {Array.from(word, (letter, index) => (
+                    <span
+                      className="auth-brand-letter"
+                      key={index}
+                      style={{ '--brand-letter': index + wordIndex * 5 } as CSSProperties}
+                    >
+                      {letter}
+                    </span>
+                  ))}
+                </span>
+              ))}
+            </span>
+          </>
+        ) : (
+          'Local Workbench'
+        )}
+      </span>
     </div>
   );
 }
@@ -1147,7 +1172,11 @@ export function AuthFlow({
         <div className="auth-scroll">
           <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-login-brand" data-login-layer="0">
-              <AuthBrandLockup variant="hero" markRef={active ? loginMarkRef : undefined} />
+              <AuthBrandLockup
+                variant="hero"
+                markRef={active ? loginMarkRef : undefined}
+                splitName={welcomeArrival}
+              />
             </div>
             <header className="auth-header">
               <h1
