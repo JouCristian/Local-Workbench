@@ -370,6 +370,8 @@ export type AccountState =
       passwordReady: boolean;
       message?: string;
     }
+  | { status: 'register-success'; email: string; accountName: string }
+  | { status: 'reset-success'; email: string }
   | { status: 'setup'; email: string; name: string; message?: string }
   | { status: 'error'; message: string }
   | { status: 'ready'; profile: CloudProfile };
@@ -378,6 +380,7 @@ export interface CloudAccount {
   state: AccountState;
   notice: string;
   clearNotice(): void;
+  acknowledgeSuccess(): void;
   login(email: string, password: string): Promise<void>;
   registerStart(email: string): Promise<string>;
   registerResend(email: string): Promise<void>;
@@ -469,6 +472,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   const pendingLink = useRef(hasPendingCloudEmailLink());
   const resetProof = useRef<ResetProofState | null>(null);
   const revalidating = useRef(false);
+  const mutatingFlow = useRef(false);
 
   const [avatar, setAvatar] = useState<{ uid: string; image: string | null }>();
   const avatarCursor = useRef<{ uid: string; tag: string } | undefined>(undefined);
@@ -540,7 +544,13 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       if (generation.current === request) setState(next);
     };
     if (!session) {
-      publish({ status: 'signed-out' });
+      if (generation.current === request) {
+        setState((previous) =>
+          previous.status === 'register-success' || previous.status === 'reset-success'
+            ? previous
+            : { status: 'signed-out' },
+        );
+      }
       return;
     }
     const uid = session.user.id;
@@ -701,11 +711,22 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         return;
       }
       const subscription = loaded.auth.onAuthStateChange((event, session) => {
-        if (!active || !initialized || pendingLink.current || event === 'INITIAL_SESSION') return;
+        if (
+          !active ||
+          !initialized ||
+          pendingLink.current ||
+          mutatingFlow.current ||
+          event === 'INITIAL_SESSION'
+        )
+          return;
         clearTimeout(timer);
         if (!session) {
           ++generation.current;
-          setState({ status: 'signed-out' });
+          setState((previous) =>
+            previous.status === 'register-success' || previous.status === 'reset-success'
+              ? previous
+              : { status: 'signed-out' },
+          );
         } else {
           ++generation.current;
           setState((previous) =>
@@ -766,6 +787,11 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
     clearNotice() {
       setNotice('');
     },
+    acknowledgeSuccess() {
+      ++generation.current;
+      setNotice('');
+      setState({ status: 'signed-out' });
+    },
     retry,
     async finishLink(confirm, email) {
       if (!pendingLink.current) return;
@@ -823,32 +849,37 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
     async registerVerify(email, code) {
       const normalizedEmail = normalizeEmail(email);
       const otp = normalizeOtp(code);
-      const result = await requireClient().auth.verifyOtp({
-        email: normalizedEmail,
-        token: otp,
-        type: 'signup',
-      });
-      if (result.error) throw new Error(messageFor(result.error));
-      const user = result.data.session?.user;
-      if (!user?.email_confirmed_at || !user.email) {
-        await requireClient().auth.signOut({ scope: 'local' });
-        throw new Error('邮箱尚未完成验证，请重试。');
+      mutatingFlow.current = true;
+      try {
+        const result = await requireClient().auth.verifyOtp({
+          email: normalizedEmail,
+          token: otp,
+          type: 'signup',
+        });
+        if (result.error) throw new Error(messageFor(result.error));
+        const user = result.data.session?.user;
+        if (!user?.email_confirmed_at || !user.email) {
+          await requireClient().auth.signOut({ scope: 'local' });
+          throw new Error('邮箱尚未完成验证，请重试。');
+        }
+        writePendingRegistration({
+          uid: user.id,
+          email: user.email,
+          accountName: '',
+          passwordReady: false,
+          updatedAt: Date.now(),
+        });
+        ++generation.current;
+        setState({
+          status: 'register-resume',
+          email: user.email,
+          accountName: '',
+          passwordReady: false,
+        });
+        return user.email;
+      } finally {
+        mutatingFlow.current = false;
       }
-      writePendingRegistration({
-        uid: user.id,
-        email: user.email,
-        accountName: '',
-        passwordReady: false,
-        updatedAt: Date.now(),
-      });
-      ++generation.current;
-      setState({
-        status: 'register-resume',
-        email: user.email,
-        accountName: '',
-        passwordReady: false,
-      });
-      return user.email;
     },
     async registerSetName(name) {
       const normalized = normalizeAccountName(name);
@@ -880,60 +911,82 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const pending = readPendingRegistration();
       if (!pending) throw new Error('邮箱验证已过期，请重新获取验证码。');
 
-      if (!pending.passwordReady) {
-        requirePassword(password);
-        const captchaToken = await requestAuthCaptcha();
-        const updated = await requireClient().auth.updateUser({ password });
-        if (updated.error && updated.error.code !== 'same_password') {
-          throw new Error(messageFor(updated.error));
-        }
-        const formal = await requireClient().auth.signInWithPassword({
-          email: pending.email,
-          password,
-          options: { captchaToken },
-        });
-        if (formal.error || !formal.data.session) {
-          throw new Error(messageFor(formal.error ?? {}));
-        }
-        const revoke = await requireClient().auth.signOut({ scope: 'others' });
-        if (revoke.error) {
-          throw new Error('密码已设置，但未能清理验证会话，请重试。');
-        }
-        writePendingRegistration({
-          ...pending,
-          accountName: normalized,
-          passwordReady: true,
-          updatedAt: Date.now(),
-        });
-      }
-
-      const created = await profileInsert(pending.uid, normalized);
-      if (created.error) {
-        if (created.error.code === '23505') {
-          const own = await requireClient()
-            .from('workbench_profiles')
-            .select(profileFields)
-            .eq('id', pending.uid)
-            .maybeSingle<RawCloudProfile>();
-          if (own.data) {
-            writePendingRegistration(null);
-            await retry();
-            return;
+      mutatingFlow.current = true;
+      try {
+        if (!pending.passwordReady) {
+          requirePassword(password);
+          const captchaToken = await requestAuthCaptcha();
+          const updated = await requireClient().auth.updateUser({ password });
+          if (updated.error && updated.error.code !== 'same_password') {
+            throw new Error(messageFor(updated.error));
           }
+          const formal = await requireClient().auth.signInWithPassword({
+            email: pending.email,
+            password,
+            options: { captchaToken },
+          });
+          if (formal.error || !formal.data.session) {
+            throw new Error(messageFor(formal.error ?? {}));
+          }
+          const revoke = await requireClient().auth.signOut({ scope: 'others' });
+          if (revoke.error) {
+            throw new Error('密码已设置，但未能清理验证会话，请重试。');
+          }
+          writePendingRegistration({
+            ...pending,
+            accountName: normalized,
+            passwordReady: true,
+            updatedAt: Date.now(),
+          });
         }
+
+        const created = await profileInsert(pending.uid, normalized);
+        if (created.error) {
+          if (created.error.code === '23505') {
+            const own = await requireClient()
+              .from('workbench_profiles')
+              .select(profileFields)
+              .eq('id', pending.uid)
+              .maybeSingle<RawCloudProfile>();
+            if (own.data) {
+              writePendingRegistration(null);
+              await requireClient()
+                .auth.signOut({ scope: 'local' })
+                .catch(() => {});
+              ++generation.current;
+              setNotice('');
+              setState({
+                status: 'register-success',
+                email: pending.email,
+                accountName: own.data.account_name,
+              });
+              return;
+            }
+          }
+          ++generation.current;
+          setState({
+            status: 'register-resume',
+            email: pending.email,
+            accountName: normalized,
+            passwordReady: true,
+            message: messageFor(created.error),
+          });
+          throw new Error(messageFor(created.error));
+        }
+        writePendingRegistration(null);
+        await requireClient()
+          .auth.signOut({ scope: 'local' })
+          .catch(() => {});
         ++generation.current;
+        setNotice('');
         setState({
-          status: 'register-resume',
+          status: 'register-success',
           email: pending.email,
           accountName: normalized,
-          passwordReady: true,
-          message: messageFor(created.error),
         });
-        throw new Error(messageFor(created.error));
+      } finally {
+        mutatingFlow.current = false;
       }
-      writePendingRegistration(null);
-      setNotice('注册已完成，已建立正式登录会话。');
-      await retry();
     },
     async cancelRegistration() {
       ++generation.current;
@@ -980,28 +1033,37 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         resetProof.current = null;
         throw new Error('验证码验证状态已过期，请重新获取验证码。');
       }
-      const captchaToken = await requestAuthCaptcha();
-      const transient = await getTransientClient();
-      const updated = await transient.auth.updateUser({ password });
-      if (updated.error) throw new Error(messageFor(updated.error));
-      resetProof.current = null;
+      mutatingFlow.current = true;
+      try {
+        const captchaToken = await requestAuthCaptcha();
+        const transient = await getTransientClient();
+        const updated = await transient.auth.updateUser({ password });
+        if (updated.error) throw new Error(messageFor(updated.error));
+        resetProof.current = null;
 
-      const formal = await requireClient().auth.signInWithPassword({
-        email: proof.email,
-        password,
-        options: { captchaToken },
-      });
-      if (formal.error || !formal.data.session) {
-        throw new Error(messageFor(formal.error ?? {}));
+        const formal = await requireClient().auth.signInWithPassword({
+          email: proof.email,
+          password,
+          options: { captchaToken },
+        });
+        if (formal.error || !formal.data.session) {
+          throw new Error(messageFor(formal.error ?? {}));
+        }
+        const revoke = await requireClient().auth.signOut({ scope: 'others' });
+        if (revoke.error) {
+          throw new Error('密码已重置，但未能撤销其他设备的登录状态，请重新登录。');
+        }
+        await transient.auth.signOut({ scope: 'local' }).catch(() => {});
+        await requireClient()
+          .auth.signOut({ scope: 'local' })
+          .catch(() => {});
+        setPendingPasswordLink(null);
+        ++generation.current;
+        setNotice('');
+        setState({ status: 'reset-success', email: proof.email });
+      } finally {
+        mutatingFlow.current = false;
       }
-      const revoke = await requireClient().auth.signOut({ scope: 'others' });
-      if (revoke.error) {
-        throw new Error('密码已重置，但未能撤销其他设备的登录状态，请重新登录。');
-      }
-      await transient.auth.signOut({ scope: 'local' }).catch(() => {});
-      setPendingPasswordLink(null);
-      setNotice('密码已重置，其他设备的登录状态已撤销。');
-      await synchronize(formal.data.session);
     },
     async changePasswordStart() {
       if (state.status !== 'ready') throw new Error('请先登录账户。');
@@ -1055,25 +1117,40 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       if (state.status !== 'recovery' && state.status !== 'invite') {
         throw new Error('当前不在邮件密码设置流程中。');
       }
+      const mode = state.status;
       const email = state.email;
-      const captchaToken = await requestAuthCaptcha();
-      const { error } = await requireClient().auth.updateUser({ password });
-      if (error) throw new Error(messageFor(error));
-      const formal = await requireClient().auth.signInWithPassword({
-        email,
-        password,
-        options: { captchaToken },
-      });
-      if (formal.error || !formal.data.session) {
-        throw new Error(messageFor(formal.error ?? {}));
+      mutatingFlow.current = true;
+      try {
+        const captchaToken = await requestAuthCaptcha();
+        const { error } = await requireClient().auth.updateUser({ password });
+        if (error) throw new Error(messageFor(error));
+        const formal = await requireClient().auth.signInWithPassword({
+          email,
+          password,
+          options: { captchaToken },
+        });
+        if (formal.error || !formal.data.session) {
+          throw new Error(messageFor(formal.error ?? {}));
+        }
+        const revoke = await requireClient().auth.signOut({ scope: 'others' });
+        if (revoke.error) {
+          throw new Error('密码已设置，但未能撤销其他会话，请重试。');
+        }
+        setPendingPasswordLink(null);
+        if (mode === 'recovery') {
+          await requireClient()
+            .auth.signOut({ scope: 'local' })
+            .catch(() => {});
+          ++generation.current;
+          setNotice('');
+          setState({ status: 'reset-success', email });
+        } else {
+          setNotice('密码已更新，其他设备的登录状态已撤销。');
+          await synchronize(formal.data.session);
+        }
+      } finally {
+        mutatingFlow.current = false;
       }
-      const revoke = await requireClient().auth.signOut({ scope: 'others' });
-      if (revoke.error) {
-        throw new Error('密码已设置，但未能撤销其他会话，请重试。');
-      }
-      setPendingPasswordLink(null);
-      setNotice('密码已更新，其他设备的登录状态已撤销。');
-      await synchronize(formal.data.session);
     },
     async updateAccountName(name) {
       if (state.status !== 'ready') throw new Error('请先登录账户。');

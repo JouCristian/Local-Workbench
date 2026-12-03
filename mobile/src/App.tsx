@@ -31,7 +31,8 @@ import {
   useStandalone,
   useToday,
 } from './platform';
-import { useMobilePreferences } from './preferences';
+import { useMobilePreferences, type MobilePreferences, type ResolvedTheme } from './preferences';
+import { AuthFlow } from './AuthFlow';
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
@@ -123,6 +124,35 @@ function Install({ standalone }: { standalone: boolean }) {
 }
 
 export function App() {
+  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
+  const cloud = useCloudAccount().state;
+
+  if (cloud.status === 'loading') {
+    return <div className="app-frame auth-boot" aria-busy="true" aria-label="正在加载会话" />;
+  }
+
+  if (cloud.status !== 'disabled' && cloud.status !== 'ready') {
+    return <AuthFlow resolvedTheme={resolvedTheme} />;
+  }
+
+  return (
+    <WorkspaceShell
+      preferences={preferences}
+      resolvedTheme={resolvedTheme}
+      updatePreferences={updatePreferences}
+    />
+  );
+}
+
+function WorkspaceShell({
+  preferences,
+  resolvedTheme,
+  updatePreferences,
+}: {
+  preferences: MobilePreferences;
+  resolvedTheme: ResolvedTheme;
+  updatePreferences: (patch: Partial<MobilePreferences>) => void;
+}) {
   const today = useToday();
   const route = readLocation(useHash(), today);
   const { screen, installFrom } = route;
@@ -132,10 +162,9 @@ export function App() {
   const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
   const syncedWorkspace = useCloudWorkspace(demoUid, `${screen}:${route.date}`, online);
   const workspace: WorkspaceView =
-    demoUid || cloud.status === 'disabled' || cloud.status === 'signed-out'
+    demoUid || cloud.status === 'disabled'
       ? syncedWorkspace
-      : { phase: cloud.status === 'loading' ? 'loading' : 'account' };
-  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
+      : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);

@@ -1,0 +1,1785 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
+import {
+  AlertCircle,
+  Check,
+  ChevronLeft,
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
+import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
+import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
+import { normalizeAccountName, useCloudAccount } from './cloud-auth';
+import type { ScreenTransition } from './navigation';
+import { refreshViewport } from './platform';
+import type { ResolvedTheme } from './preferences';
+import { useScreenMotion } from './screen-motion';
+import './auth.css';
+
+const RESEND_COOLDOWN_SECONDS = 60;
+const PASSWORD_MIN_LENGTH = 10;
+
+type FlowView =
+  | 'login'
+  | 'register-email'
+  | 'register-otp'
+  | 'reset-email'
+  | 'reset-otp'
+  | 'reset-password';
+
+type AuthView =
+  | FlowView
+  | 'register-details'
+  | 'register-success'
+  | 'reset-success'
+  | 'confirmation'
+  | 'setup'
+  | 'error';
+
+const viewDepth: Record<AuthView, number> = {
+  login: 0,
+  'register-email': 1,
+  'reset-email': 1,
+  confirmation: 1,
+  error: 1,
+  'register-otp': 2,
+  'reset-otp': 2,
+  'register-details': 3,
+  'reset-password': 3,
+  setup: 3,
+  'register-success': 4,
+  'reset-success': 4,
+};
+
+const viewTitle: Record<AuthView, string> = {
+  login: '登录',
+  'register-email': '注册账号',
+  'register-otp': '验证邮箱',
+  'register-details': '设置账户信息',
+  'register-success': '账户创建成功',
+  'reset-email': '找回密码',
+  'reset-otp': '验证邮箱',
+  'reset-password': '设置新密码',
+  'reset-success': '密码重置成功',
+  confirmation: '确认邮件验证',
+  setup: '设置账户名称',
+  error: '云端连接异常',
+};
+
+const emailLinkLabels = {
+  invite: {
+    title: '确认测试账户邀请',
+    subtitle: '点击下方按钮以确认邮件邀请并继续设置密码。',
+    accept: '继续设置密码',
+  },
+  recovery: {
+    title: '确认密码重置链接',
+    subtitle: '点击下方按钮以确认本次重置请求并设置新密码。',
+    accept: '继续重置密码',
+  },
+  signup: {
+    title: '确认邮箱验证链接',
+    subtitle: '点击下方按钮以确认邮箱归属并继续完成账户设置。',
+    accept: '继续验证邮箱',
+  },
+} as const;
+
+function getAuthTransition(prev: AuthView, next: AuthView): ScreenTransition {
+  if (prev === next) return 'fade';
+  if ((prev === 'register-success' || prev === 'reset-success') && next === 'login') return 'pop';
+  if (viewDepth[next] > viewDepth[prev]) return 'push';
+  if (viewDepth[next] < viewDepth[prev]) return 'pop';
+  return 'fade';
+}
+
+function isAccountNameLocallyValid(input: string): boolean {
+  if (!input.trim()) return false;
+  try {
+    normalizeAccountName(input);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function passwordChecks(password: string, confirm: string) {
+  return {
+    minLength: password.length >= PASSWORD_MIN_LENGTH && password.length <= 128,
+    letterAndDigit: /[A-Za-z]/.test(password) && /\d/.test(password),
+    matches: password.length > 0 && password === confirm,
+  };
+}
+
+function ensureFieldVisible(element: HTMLElement) {
+  window.setTimeout(() => {
+    element.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, 180);
+}
+
+function AuthBrandLockup({
+  resolvedTheme,
+  variant,
+}: {
+  resolvedTheme: ResolvedTheme;
+  variant: 'hero' | 'footer';
+}) {
+  const size = variant === 'hero' ? 32 : 22;
+  return (
+    <div className={`auth-brand auth-brand-${variant}`}>
+      <img
+        src={resolvedTheme === 'light' ? welcomeMarkLight : welcomeMarkDark}
+        alt=""
+        width={size}
+        height={size}
+        decoding="async"
+      />
+      <span>Local Workbench</span>
+    </div>
+  );
+}
+
+function AuthAmbientArc() {
+  return (
+    <div className="auth-ambient" aria-hidden="true">
+      <svg
+        className="auth-ambient-arc"
+        viewBox="0 0 600 160"
+        fill="none"
+        preserveAspectRatio="none"
+      >
+        <defs>
+          <linearGradient id="auth-arc-stroke" x1="0" y1="80" x2="600" y2="80" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#0a84ff" stopOpacity="0" />
+            <stop offset="22%" stopColor="#1b6ff0" stopOpacity="0.45" />
+            <stop offset="50%" stopColor="#52a8ff" stopOpacity="0.92" />
+            <stop offset="78%" stopColor="#1b6ff0" stopOpacity="0.45" />
+            <stop offset="100%" stopColor="#0a84ff" stopOpacity="0" />
+          </linearGradient>
+          <filter id="auth-arc-blur" x="-10%" y="-40%" width="120%" height="180%">
+            <feGaussianBlur stdDeviation="8" />
+          </filter>
+        </defs>
+        <path
+          d="M -20 42 Q 300 176 620 42"
+          stroke="url(#auth-arc-stroke)"
+          strokeWidth="12"
+          opacity="var(--auth-arc-glow-opacity)"
+          filter="url(#auth-arc-blur)"
+        />
+        <path
+          d="M -20 42 Q 300 176 620 42"
+          stroke="url(#auth-arc-stroke)"
+          strokeWidth="1.5"
+          opacity="var(--auth-arc-stroke-opacity)"
+        />
+      </svg>
+    </div>
+  );
+}
+
+function StepHeader({
+  title,
+  step,
+  onBack,
+  backDisabled,
+}: {
+  title: string;
+  step: 1 | 2 | 3;
+  onBack?: () => void;
+  backDisabled?: boolean;
+}) {
+  return (
+    <>
+      <header className="auth-topbar">
+        {onBack ? (
+          <button
+            type="button"
+            className="auth-back-btn"
+            onClick={onBack}
+            disabled={backDisabled}
+          >
+            <ChevronLeft aria-hidden="true" />
+            <span>返回</span>
+          </button>
+        ) : (
+          <span />
+        )}
+        <span className="auth-topbar-title">{title}</span>
+        <span className="auth-step-indicator" aria-label={`第 ${step} 步，共 3 步`}>
+          {step} / 3
+        </span>
+      </header>
+      <div className="auth-progress" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={step}>
+        {[1, 2, 3].map((segment) => (
+          <div
+            key={segment}
+            className="auth-progress-track"
+            data-filled={segment <= step ? '' : undefined}
+          >
+            <span className="auth-progress-fill" />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function GlowingTile({ icon, badge }: { icon: ReactNode; badge?: ReactNode }) {
+  return (
+    <div className="auth-icon-wrap" aria-hidden="true">
+      <div className="auth-icon-tile">
+        {icon}
+        {badge && <span className="auth-icon-badge">{badge}</span>}
+      </div>
+    </div>
+  );
+}
+
+function SuccessCheckHero() {
+  return (
+    <div className="auth-success-hero" aria-hidden="true">
+      <span className="auth-success-ring auth-success-ring-outer" />
+      <span className="auth-success-ring auth-success-ring-inner" />
+      <div className="auth-success-tile">
+        <svg className="auth-success-check" viewBox="0 0 36 36" fill="none">
+          <path
+            d="M8.5 18.8L15 25.2L27.8 11.8"
+            stroke="currentColor"
+            strokeWidth="3.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function PrimaryButton({
+  label,
+  loadingLabel,
+  busy,
+  disabled,
+  type = 'submit',
+  onClick,
+}: {
+  label: string;
+  loadingLabel?: string;
+  busy?: boolean;
+  disabled?: boolean;
+  type?: 'submit' | 'button';
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type={type}
+      className="auth-primary-btn"
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
+      onClick={onClick}
+    >
+      {busy && <span className="auth-spinner" aria-hidden="true" />}
+      <span>{busy ? (loadingLabel ?? label) : label}</span>
+    </button>
+  );
+}
+
+function OtpCodeInput({
+  value,
+  onChange,
+  hasError,
+  shakeKey,
+  disabled,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  hasError: boolean;
+  shakeKey: number;
+  disabled: boolean;
+}) {
+  const refs = useRef<Array<HTMLInputElement | null>>([]);
+  const digits = Array.from({ length: 6 }, (_, i) => value[i] ?? '');
+
+  function focusBox(index: number) {
+    const clamped = Math.max(0, Math.min(5, index));
+    refs.current[clamped]?.focus();
+  }
+
+  function handleChange(index: number, raw: string) {
+    const clean = raw.replace(/\D/g, '');
+    if (clean.length > 1) {
+      const next = clean.slice(0, 6);
+      onChange(next);
+      focusBox(Math.min(next.length, 5));
+      return;
+    }
+    const nextDigits = [...digits];
+    if (clean.length === 1) {
+      nextDigits[index] = clean;
+      const joined = nextDigits.join('').slice(0, 6);
+      onChange(joined);
+      if (index < 5) focusBox(index + 1);
+    } else {
+      nextDigits[index] = '';
+      onChange(nextDigits.join(''));
+    }
+  }
+
+  function handleKeyDown(index: number, event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Backspace') {
+      event.preventDefault();
+      const nextDigits = [...digits];
+      if (nextDigits[index]) {
+        nextDigits[index] = '';
+        onChange(nextDigits.join(''));
+      } else if (index > 0) {
+        nextDigits[index - 1] = '';
+        onChange(nextDigits.join(''));
+        focusBox(index - 1);
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft' && index > 0) {
+      event.preventDefault();
+      focusBox(index - 1);
+    } else if (event.key === 'ArrowRight' && index < 5) {
+      event.preventDefault();
+      focusBox(index + 1);
+    }
+  }
+
+  function handlePaste(event: ClipboardEvent<HTMLInputElement>) {
+    const pasted = event.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!pasted) return;
+    event.preventDefault();
+    onChange(pasted);
+    focusBox(Math.min(pasted.length, 5));
+  }
+
+  return (
+    <div
+      key={shakeKey}
+      className="auth-otp-group"
+      role="group"
+      aria-label="邮箱验证码"
+      data-shake={shakeKey > 0 ? '' : undefined}
+    >
+      {digits.map((digit, index) => (
+        <input
+          key={index}
+          ref={(el) => {
+            refs.current[index] = el;
+          }}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete={index === 0 ? 'one-time-code' : 'off'}
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          maxLength={6}
+          value={digit}
+          disabled={disabled}
+          aria-label={`第 ${index + 1} 位验证码`}
+          className="auth-otp-cell"
+          data-filled={digit ? '' : undefined}
+          data-error={hasError ? '' : undefined}
+          onChange={(event) => handleChange(index, event.target.value)}
+          onKeyDown={(event) => handleKeyDown(index, event)}
+          onPaste={handlePaste}
+          onFocus={(event) => {
+            event.currentTarget.select();
+            ensureFieldVisible(event.currentTarget);
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
+function PasswordChecklist({
+  password,
+  confirm,
+}: {
+  password: string;
+  confirm: string;
+}) {
+  const checks = passwordChecks(password, confirm);
+  const items = [
+    { label: `至少 ${PASSWORD_MIN_LENGTH} 个字符`, met: checks.minLength },
+    { label: '包含字母和数字', met: checks.letterAndDigit },
+    { label: '两次输入的密码一致', met: checks.matches },
+  ];
+  return (
+    <ul className="auth-checklist" aria-label="密码要求">
+      {items.map((item) => (
+        <li key={item.label} className="auth-check-item" data-met={item.met ? '' : undefined}>
+          <span className="auth-check-circle" aria-hidden="true">
+            <Check />
+          </span>
+          <span>{item.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
+  const cloud = useCloudAccount();
+  const { state, notice } = cloud;
+
+  const [flowView, setFlowView] = useState<FlowView>('login');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  const [regEmail, setRegEmail] = useState('');
+  const [regOtp, setRegOtp] = useState('');
+  const [regName, setRegName] = useState('');
+  const [regPassword, setRegPassword] = useState('');
+  const [regConfirm, setRegConfirm] = useState('');
+  const [showRegPassword, setShowRegPassword] = useState(false);
+  const [showRegConfirm, setShowRegConfirm] = useState(false);
+
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirm, setResetConfirm] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  const [setupName, setSetupName] = useState('');
+  const [confirmLinkEmail, setConfirmLinkEmail] = useState('');
+
+  const [cooldown, setCooldown] = useState(0);
+  const [error, setError] = useState('');
+  const [otpError, setOtpError] = useState(false);
+  const [otpShakeKey, setOtpShakeKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+
+  const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
+
+  const effectiveView: AuthView =
+    state.status === 'confirmation'
+      ? 'confirmation'
+      : state.status === 'setup'
+        ? 'setup'
+        : state.status === 'error'
+          ? 'error'
+          : state.status === 'register-resume'
+            ? 'register-details'
+            : state.status === 'register-success'
+              ? 'register-success'
+              : state.status === 'reset-success'
+                ? 'reset-success'
+                : state.status === 'recovery' || state.status === 'invite'
+                  ? 'reset-password'
+                  : flowView;
+
+  const [transition, setTransition] = useState<{
+    current: AuthView;
+    previous: AuthView | null;
+    kind: ScreenTransition;
+    foreground: AuthView;
+  }>({
+    current: effectiveView,
+    previous: null,
+    kind: 'fade',
+    foreground: effectiveView,
+  });
+
+  if (transition.current !== effectiveView) {
+    const nextKind = getAuthTransition(transition.current, effectiveView);
+    setTransition({
+      current: effectiveView,
+      previous: transition.current,
+      kind: nextKind,
+      foreground: nextKind === 'pop' ? transition.current : effectiveView,
+    });
+  }
+
+  const settleView = useCallback(() => {
+    setTransition((prev) => ({ ...prev, previous: null }));
+  }, []);
+
+  const { incoming: currentScreenRef, outgoing: previousScreenRef } =
+    useScreenMotion<HTMLDivElement>(
+      transition.previous ? { view: transition.previous } : null,
+      transition.kind,
+      settleView,
+    );
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldown((value) => (value > 1 ? value - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
+
+  useEffect(() => {
+    if (state.status === 'register-resume') {
+      setRegEmail(state.email);
+      if (state.accountName) setRegName(state.accountName);
+    } else if (state.status === 'setup' && state.name) {
+      setSetupName(state.name);
+    } else if (state.status === 'register-success') {
+      setLoginEmail(state.email);
+      setLoginPassword('');
+    } else if (state.status === 'reset-success') {
+      setLoginEmail(state.email);
+      setLoginPassword('');
+    }
+  }, [state]);
+
+  useLayoutEffect(() => {
+    document.title = `${viewTitle[effectiveView]} · Local Workbench`;
+    refreshViewport();
+  }, [effectiveView]);
+
+  async function run(action: () => Promise<void>, opts?: { shakeOtpOnError?: boolean }) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setOtpError(false);
+    try {
+      await action();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '操作未完成，请重试。';
+      setError(msg);
+      if (opts?.shakeOtpOnError) {
+        setOtpError(true);
+        setOtpShakeKey((k) => k + 1);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function goTo(next: FlowView) {
+    setError('');
+    setOtpError(false);
+    cloud.clearNotice();
+    setFlowView(next);
+  }
+
+  function returnToLoginFromSuccess(prefillEmail?: string) {
+    setError('');
+    setOtpError(false);
+    if (prefillEmail) setLoginEmail(prefillEmail);
+    setLoginPassword('');
+    setRegOtp('');
+    setRegPassword('');
+    setRegConfirm('');
+    setResetOtp('');
+    setResetPassword('');
+    setResetConfirm('');
+    setFlowView('login');
+    cloud.acknowledgeSuccess();
+  }
+
+  function handleBackFor(view: AuthView): (() => void) | undefined {
+    if (view === 'register-email') return () => goTo('login');
+    if (view === 'register-otp') {
+      return () => {
+        setRegOtp('');
+        goTo('register-email');
+      };
+    }
+    if (view === 'register-details') {
+      return () => {
+        void run(async () => {
+          await cloud.cancelRegistration();
+          setRegOtp('');
+          setRegName('');
+          setRegPassword('');
+          setRegConfirm('');
+          setCooldown(0);
+          setFlowView('register-email');
+        });
+      };
+    }
+    if (view === 'reset-email') return () => goTo('login');
+    if (view === 'reset-otp') {
+      return () => {
+        setResetOtp('');
+        goTo('reset-email');
+      };
+    }
+    if (view === 'reset-password') {
+      if (state.status === 'recovery' || state.status === 'invite') {
+        return () => {
+          void run(async () => {
+            await cloud.logout();
+            setResetPassword('');
+            setResetConfirm('');
+            setFlowView('login');
+          });
+        };
+      }
+      return () => {
+        setResetPassword('');
+        setResetConfirm('');
+        goTo('reset-email');
+      };
+    }
+    if (view === 'reset-success') {
+      return () =>
+        returnToLoginFromSuccess(state.status === 'reset-success' ? state.email : resetEmail);
+    }
+    return undefined;
+  }
+
+  function renderErrorBanner(active: boolean, extraNotice?: string) {
+    if (!active) return null;
+    if (error) {
+      return (
+        <div className="auth-banner auth-banner-error" role="alert">
+          <AlertCircle aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      );
+    }
+    const text = extraNotice || notice;
+    if (text) {
+      return (
+        <div className="auth-banner auth-banner-notice" role="status">
+          <ShieldCheck aria-hidden="true" />
+          <span>{text}</span>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  function renderView(view: AuthView, active: boolean) {
+    /* 1. 独立登录界面 */
+    if (view === 'login') {
+      return (
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-login">
+            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
+            <header className="auth-header">
+              <h1 className="auth-title">欢迎回来</h1>
+              <p className="auth-subtitle">登录你的个人工作台</p>
+            </header>
+
+            <form
+              className="auth-form"
+              noValidate
+              onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                void run(async () => {
+                  if (!loginEmail.trim()) throw new Error('请输入有效的邮箱地址。');
+                  if (!loginPassword) throw new Error('请输入密码。');
+                  await cloud.login(loginEmail, loginPassword);
+                  setLoginPassword('');
+                });
+              }}
+            >
+              <label className="auth-field">
+                <span className="auth-field-icon" aria-hidden="true">
+                  <Mail />
+                </span>
+                <span className="auth-field-divider" aria-hidden="true" />
+                <input
+                  name="email"
+                  type="email"
+                  placeholder="邮箱地址"
+                  aria-label="邮箱地址"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={254}
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                  required
+                />
+              </label>
+
+              <div className="auth-field">
+                <span className="auth-field-icon" aria-hidden="true">
+                  <Lock />
+                </span>
+                <span className="auth-field-divider" aria-hidden="true" />
+                <input
+                  name="password"
+                  type={showLoginPassword ? 'text' : 'password'}
+                  placeholder="密码"
+                  aria-label="密码"
+                  autoComplete="current-password"
+                  maxLength={128}
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="auth-eye-btn"
+                  aria-label={showLoginPassword ? '隐藏密码' : '显示密码'}
+                  onClick={() => setShowLoginPassword((v) => !v)}
+                >
+                  {showLoginPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                </button>
+              </div>
+
+              <div className="auth-forgot-row">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    if (loginEmail && !resetEmail) setResetEmail(loginEmail);
+                    goTo('reset-email');
+                  }}
+                >
+                  忘记密码?
+                </button>
+              </div>
+
+              {renderErrorBanner(active)}
+
+              <PrimaryButton label="登录" loadingLabel="正在登录…" busy={busy} />
+            </form>
+
+            <div className="auth-inline-prompt">
+              <span>还没有账户？</span>
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => goTo('register-email')}
+              >
+                创建账户
+              </button>
+            </div>
+
+            <footer className="auth-footer">
+              <a href="/privacy.html">隐私政策</a>
+              <span aria-hidden="true">·</span>
+              <a href="/beta.html">使用条款</a>
+            </footer>
+          </div>
+        </div>
+      );
+    }
+
+    /* 2. 注册：输入邮箱 (1 / 3) */
+    if (view === 'register-email') {
+      return (
+        <>
+          <StepHeader
+            title="创建账户"
+            step={1}
+            onBack={handleBackFor('register-email')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-step">
+              <GlowingTile icon={<Mail />} />
+              <header className="auth-header">
+                <h1 className="auth-title">注册账号</h1>
+                <p className="auth-subtitle">
+                  当前仅支持邮箱注册，
+                  <br />
+                  我们将向你输入的邮箱发送验证码。
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => {
+                    const normalized = await cloud.registerStart(regEmail);
+                    setRegEmail(normalized);
+                    setRegOtp('');
+                    setRegName('');
+                    setRegPassword('');
+                    setRegConfirm('');
+                    setCooldown(RESEND_COOLDOWN_SECONDS);
+                    setFlowView('register-otp');
+                  });
+                }}
+              >
+                <label className="auth-field">
+                  <span className="auth-field-icon" aria-hidden="true">
+                    <Mail />
+                  </span>
+                  <span className="auth-field-divider" aria-hidden="true" />
+                  <input
+                    name="email"
+                    type="email"
+                    placeholder="邮箱地址"
+                    aria-label="邮箱地址"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={254}
+                    value={regEmail}
+                    onChange={(e) => setRegEmail(e.target.value)}
+                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    required
+                  />
+                </label>
+
+                {renderErrorBanner(active)}
+
+                <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
+              </form>
+
+              <div className="auth-secondary-stack">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  disabled={busy}
+                  onClick={() => goTo('login')}
+                >
+                  返回登录
+                </button>
+              </div>
+
+              <footer className="auth-footer">
+                <ShieldCheck aria-hidden="true" />
+                <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
+              </footer>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 3. 注册：验证邮箱 (2 / 3) */
+    if (view === 'register-otp') {
+      return (
+        <>
+          <StepHeader
+            title="创建账户"
+            step={2}
+            onBack={handleBackFor('register-otp')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-step">
+              <GlowingTile icon={<Mail />} badge={<Check />} />
+              <header className="auth-header auth-header-compact">
+                <h1 className="auth-title">验证邮箱</h1>
+                <p className="auth-subtitle">
+                  验证码已发送至
+                  <span className="auth-email-highlight">{regEmail}</span>
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(
+                    async () => {
+                      const verifiedEmail = await cloud.registerVerify(regEmail, regOtp);
+                      setRegEmail(verifiedEmail);
+                      setRegOtp('');
+                    },
+                    { shakeOtpOnError: true },
+                  );
+                }}
+              >
+                <OtpCodeInput
+                  value={regOtp}
+                  onChange={(next) => {
+                    setRegOtp(next);
+                    if (otpError) setOtpError(false);
+                    if (error) setError('');
+                  }}
+                  hasError={otpError}
+                  shakeKey={otpShakeKey}
+                  disabled={busy}
+                />
+
+                <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
+
+                {renderErrorBanner(active)}
+
+                <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
+              </form>
+
+              <div className="auth-secondary-stack">
+                {cooldown > 0 ? (
+                  <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="auth-link-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await cloud.registerResend(regEmail);
+                        setCooldown(RESEND_COOLDOWN_SECONDS);
+                      })
+                    }
+                  >
+                    重新发送验证码
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setRegOtp('');
+                    goTo('register-email');
+                  }}
+                >
+                  更换邮箱
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 4. 注册：设置账户名称与密码 (3 / 3) */
+    if (view === 'register-details') {
+      const targetEmail = state.status === 'register-resume' ? state.email : regEmail;
+      const passwordReady = state.status === 'register-resume' && state.passwordReady;
+      const resumeMessage = state.status === 'register-resume' ? state.message : undefined;
+      const nameValid = isAccountNameLocallyValid(regName);
+      const checks = passwordChecks(regPassword, regConfirm);
+
+      return (
+        <>
+          <StepHeader
+            title="创建账户"
+            step={3}
+            onBack={handleBackFor('register-details')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-dense">
+              <GlowingTile icon={<User />} badge={<Plus />} />
+              <header className="auth-header auth-header-compact">
+                <h1 className="auth-title">设置账户信息</h1>
+                <div className="auth-verified-pill">
+                  <span className="auth-verified-dot" aria-hidden="true">
+                    <Check />
+                  </span>
+                  <span>邮箱已验证</span>
+                  {targetEmail && (
+                    <>
+                      <span className="auth-verified-email" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="auth-verified-email">{targetEmail}</span>
+                    </>
+                  )}
+                </div>
+                <p className="auth-subtitle">
+                  {passwordReady
+                    ? '密码已设置，请更换一个可用的账户名称以完成创建。'
+                    : '完成账户名称和密码设置，即可创建你的账户。'}
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => {
+                    const normalized = normalizeAccountName(regName);
+                    if (!passwordReady) {
+                      if (!checks.minLength) {
+                        throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
+                      }
+                      if (!checks.letterAndDigit) {
+                        throw new Error('密码需同时包含字母和数字。');
+                      }
+                      if (!checks.matches) {
+                        throw new Error('两次输入的密码不一致。');
+                      }
+                      const confirmedName = await cloud.registerSetName(normalized);
+                      setRegName(confirmedName);
+                      await cloud.registerComplete(confirmedName, regPassword);
+                    } else {
+                      await cloud.registerComplete(normalized, '');
+                    }
+                    setRegPassword('');
+                    setRegConfirm('');
+                  });
+                }}
+              >
+                <label className="auth-labeled-field">
+                  <span className="auth-labeled-main">
+                    <span className="auth-labeled-title">账户名称</span>
+                    <input
+                      name="accountName"
+                      type="text"
+                      placeholder="3–32 位字母、数字、连字符或下划线"
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      maxLength={32}
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      required
+                    />
+                  </span>
+                  {nameValid && (
+                    <span className="auth-valid-check" aria-hidden="true">
+                      <Check />
+                    </span>
+                  )}
+                </label>
+
+                {!passwordReady && (
+                  <>
+                    <div className="auth-labeled-field">
+                      <label className="auth-labeled-main">
+                        <span className="auth-labeled-title">设置密码</span>
+                        <input
+                          name="password"
+                          type={showRegPassword ? 'text' : 'password'}
+                          placeholder="请输入登录密码"
+                          autoComplete="new-password"
+                          maxLength={128}
+                          value={regPassword}
+                          onChange={(e) => setRegPassword(e.target.value)}
+                          onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                          required
+                        />
+                      </label>
+                      <span className="auth-field-actions">
+                        <button
+                          type="button"
+                          className="auth-eye-btn"
+                          aria-label={showRegPassword ? '隐藏密码' : '显示密码'}
+                          onClick={() => setShowRegPassword((v) => !v)}
+                        >
+                          {showRegPassword ? (
+                            <EyeOff aria-hidden="true" />
+                          ) : (
+                            <Eye aria-hidden="true" />
+                          )}
+                        </button>
+                      </span>
+                    </div>
+
+                    <div className="auth-labeled-field">
+                      <label className="auth-labeled-main">
+                        <span className="auth-labeled-title">确认密码</span>
+                        <input
+                          name="confirm"
+                          type={showRegConfirm ? 'text' : 'password'}
+                          placeholder="请再次输入密码"
+                          autoComplete="new-password"
+                          maxLength={128}
+                          value={regConfirm}
+                          onChange={(e) => setRegConfirm(e.target.value)}
+                          onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                          required
+                        />
+                      </label>
+                      <span className="auth-field-actions">
+                        <button
+                          type="button"
+                          className="auth-eye-btn"
+                          aria-label={showRegConfirm ? '隐藏确认密码' : '显示确认密码'}
+                          onClick={() => setShowRegConfirm((v) => !v)}
+                        >
+                          {showRegConfirm ? (
+                            <EyeOff aria-hidden="true" />
+                          ) : (
+                            <Eye aria-hidden="true" />
+                          )}
+                        </button>
+                        {checks.matches && checks.minLength && (
+                          <span className="auth-valid-check" aria-hidden="true">
+                            <Check />
+                          </span>
+                        )}
+                      </span>
+                    </div>
+
+                    <PasswordChecklist password={regPassword} confirm={regConfirm} />
+                  </>
+                )}
+
+                {renderErrorBanner(active, resumeMessage)}
+
+                <PrimaryButton
+                  label="创建账户"
+                  loadingLabel="正在创建账户…"
+                  busy={busy}
+                />
+              </form>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 5. 注册成功 */
+    if (view === 'register-success') {
+      const createdEmail = state.status === 'register-success' ? state.email : regEmail;
+      return (
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-success">
+            <SuccessCheckHero />
+            <header className="auth-header auth-stagger-1">
+              <h1 className="auth-title">账户创建成功</h1>
+              <p className="auth-subtitle">属于你的工作台，已经准备就绪。</p>
+            </header>
+
+            <div className="auth-summary-card auth-stagger-2" role="list">
+              <div className="auth-summary-row" role="listitem">
+                <span className="auth-summary-icon" aria-hidden="true">
+                  <User />
+                </span>
+                <span className="auth-summary-label">账户已创建</span>
+                <span className="auth-summary-check" aria-hidden="true">
+                  <Check />
+                </span>
+              </div>
+              <div className="auth-summary-row" role="listitem">
+                <span className="auth-summary-icon" aria-hidden="true">
+                  <Mail />
+                </span>
+                <span className="auth-summary-label">邮箱已验证</span>
+                <span className="auth-summary-check" aria-hidden="true">
+                  <Check />
+                </span>
+              </div>
+              <div className="auth-summary-row" role="listitem">
+                <span className="auth-summary-icon" aria-hidden="true">
+                  <Lock />
+                </span>
+                <span className="auth-summary-label">密码已设置</span>
+                <span className="auth-summary-check" aria-hidden="true">
+                  <Check />
+                </span>
+              </div>
+            </div>
+
+            <div className="auth-stagger-3">
+              <PrimaryButton
+                type="button"
+                label="前往登录"
+                onClick={() => returnToLoginFromSuccess(createdEmail)}
+              />
+            </div>
+
+            <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
+          </div>
+        </div>
+      );
+    }
+
+    /* 6. 找回密码：输入邮箱 (1 / 3) */
+    if (view === 'reset-email') {
+      return (
+        <>
+          <StepHeader
+            title="找回密码"
+            step={1}
+            onBack={handleBackFor('reset-email')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-step">
+              <GlowingTile icon={<Lock />} />
+              <header className="auth-header">
+                <h1 className="auth-title">重置你的密码</h1>
+                <p className="auth-subtitle">
+                  输入注册时使用的邮箱，我们将发送验证码以验证你的身份。
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => {
+                    const normalized = await cloud.passwordResetStart(resetEmail);
+                    setResetEmail(normalized);
+                    setResetOtp('');
+                    setResetPassword('');
+                    setResetConfirm('');
+                    setCooldown(RESEND_COOLDOWN_SECONDS);
+                    setFlowView('reset-otp');
+                  });
+                }}
+              >
+                <label className="auth-field">
+                  <span className="auth-field-icon" aria-hidden="true">
+                    <Mail />
+                  </span>
+                  <span className="auth-field-divider" aria-hidden="true" />
+                  <input
+                    name="email"
+                    type="email"
+                    placeholder="邮箱地址"
+                    aria-label="邮箱地址"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={254}
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    required
+                  />
+                </label>
+
+                {renderErrorBanner(active)}
+
+                <PrimaryButton label="发送验证码" loadingLabel="正在发送…" busy={busy} />
+              </form>
+
+              <div className="auth-secondary-stack">
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  disabled={busy}
+                  onClick={() => goTo('login')}
+                >
+                  返回登录
+                </button>
+              </div>
+
+              <footer className="auth-footer">
+                <ShieldCheck aria-hidden="true" />
+                <span>验证码有效期为 10 分钟，60 秒后可重新发送。</span>
+              </footer>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 7. 找回密码：验证邮箱 (2 / 3) */
+    if (view === 'reset-otp') {
+      return (
+        <>
+          <StepHeader
+            title="找回密码"
+            step={2}
+            onBack={handleBackFor('reset-otp')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-step">
+              <GlowingTile icon={<Mail />} badge={<Check />} />
+              <header className="auth-header auth-header-compact">
+                <h1 className="auth-title">验证邮箱</h1>
+                <p className="auth-subtitle">
+                  验证码已发送至
+                  <span className="auth-email-highlight">{resetEmail}</span>
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(
+                    async () => {
+                      await cloud.passwordResetVerify(resetEmail, resetOtp);
+                      setResetOtp('');
+                      setFlowView('reset-password');
+                    },
+                    { shakeOtpOnError: true },
+                  );
+                }}
+              >
+                <OtpCodeInput
+                  value={resetOtp}
+                  onChange={(next) => {
+                    setResetOtp(next);
+                    if (otpError) setOtpError(false);
+                    if (error) setError('');
+                  }}
+                  hasError={otpError}
+                  shakeKey={otpShakeKey}
+                  disabled={busy}
+                />
+
+                <p className="auth-otp-caption">验证码将在 10 分钟后失效。</p>
+
+                {renderErrorBanner(active)}
+
+                <PrimaryButton label="验证" loadingLabel="正在验证…" busy={busy} />
+              </form>
+
+              <div className="auth-secondary-stack">
+                {cooldown > 0 ? (
+                  <span className="auth-cooldown-text">重新发送（{cooldown} 秒）</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="auth-link-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await cloud.passwordResetStart(resetEmail);
+                        setCooldown(RESEND_COOLDOWN_SECONDS);
+                      })
+                    }
+                  >
+                    重新发送验证码
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="auth-link-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setResetOtp('');
+                    goTo('reset-email');
+                  }}
+                >
+                  更换邮箱
+                </button>
+              </div>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 8. 设置新密码 (3 / 3) */
+    if (view === 'reset-password') {
+      const fromLink = state.status === 'recovery' || state.status === 'invite';
+      const isInvite = state.status === 'invite';
+      const checks = passwordChecks(resetPassword, resetConfirm);
+
+      return (
+        <>
+          <StepHeader
+            title={isInvite ? '设置密码' : '找回密码'}
+            step={3}
+            onBack={handleBackFor('reset-password')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-step">
+              <GlowingTile icon={<Lock />} badge={<RefreshCw />} />
+              <header className="auth-header auth-header-compact">
+                <h1 className="auth-title">{isInvite ? '设置登录密码' : '设置新密码'}</h1>
+                <p className="auth-subtitle">
+                  {isInvite
+                    ? '请输入登录密码，完成账户激活。'
+                    : '请输入你的新密码，完成密码重置。'}
+                </p>
+              </header>
+
+              <form
+                className="auth-form"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void run(async () => {
+                    if (!checks.minLength) {
+                      throw new Error(`密码需为 ${PASSWORD_MIN_LENGTH}–128 位字符。`);
+                    }
+                    if (!checks.letterAndDigit) {
+                      throw new Error('密码需同时包含字母和数字。');
+                    }
+                    if (!checks.matches) {
+                      throw new Error('两次输入的密码不一致。');
+                    }
+                    if (fromLink) {
+                      await cloud.completeLinkPassword(resetPassword);
+                    } else {
+                      await cloud.passwordResetComplete(resetPassword);
+                    }
+                    setResetPassword('');
+                    setResetConfirm('');
+                  });
+                }}
+              >
+                <div className="auth-labeled-field">
+                  <label className="auth-labeled-main">
+                    <span className="auth-labeled-title">新密码</span>
+                    <input
+                      name="password"
+                      type={showResetPassword ? 'text' : 'password'}
+                      placeholder="请输入新密码"
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={resetPassword}
+                      onChange={(e) => setResetPassword(e.target.value)}
+                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      required
+                    />
+                  </label>
+                  <span className="auth-field-actions">
+                    <button
+                      type="button"
+                      className="auth-eye-btn"
+                      aria-label={showResetPassword ? '隐藏新密码' : '显示新密码'}
+                      onClick={() => setShowResetPassword((v) => !v)}
+                    >
+                      {showResetPassword ? (
+                        <EyeOff aria-hidden="true" />
+                      ) : (
+                        <Eye aria-hidden="true" />
+                      )}
+                    </button>
+                  </span>
+                </div>
+
+                <div className="auth-labeled-field">
+                  <label className="auth-labeled-main">
+                    <span className="auth-labeled-title">确认新密码</span>
+                    <input
+                      name="confirm"
+                      type={showResetConfirm ? 'text' : 'password'}
+                      placeholder="请再次输入新密码"
+                      autoComplete="new-password"
+                      maxLength={128}
+                      value={resetConfirm}
+                      onChange={(e) => setResetConfirm(e.target.value)}
+                      onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                      required
+                    />
+                  </label>
+                  <span className="auth-field-actions">
+                    <button
+                      type="button"
+                      className="auth-eye-btn"
+                      aria-label={showResetConfirm ? '隐藏确认新密码' : '显示确认新密码'}
+                      onClick={() => setShowResetConfirm((v) => !v)}
+                    >
+                      {showResetConfirm ? (
+                        <EyeOff aria-hidden="true" />
+                      ) : (
+                        <Eye aria-hidden="true" />
+                      )}
+                    </button>
+                    {checks.matches && checks.minLength && (
+                      <span className="auth-valid-check" aria-hidden="true">
+                        <Check />
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                <PasswordChecklist password={resetPassword} confirm={resetConfirm} />
+
+                {renderErrorBanner(active)}
+
+                <PrimaryButton
+                  label={isInvite ? '保存密码' : '重置密码'}
+                  loadingLabel="正在重置密码…"
+                  busy={busy}
+                />
+              </form>
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 9. 密码重置成功 */
+    if (view === 'reset-success') {
+      const recoveredEmail = state.status === 'reset-success' ? state.email : resetEmail;
+      return (
+        <>
+          <StepHeader
+            title="找回密码"
+            step={3}
+            onBack={handleBackFor('reset-success')}
+            backDisabled={busy}
+          />
+          <div className="auth-scroll">
+            <div className="auth-content auth-content-success-step">
+              <SuccessCheckHero />
+              <header className="auth-header auth-stagger-1">
+                <h1 className="auth-title">密码重置成功</h1>
+                <p className="auth-subtitle">你的密码已更新，现在可以使用新密码登录。</p>
+              </header>
+
+              <div className="auth-summary-card auth-stagger-2" role="list">
+                <div className="auth-summary-row" role="listitem">
+                  <span className="auth-summary-icon" aria-hidden="true">
+                    <Lock />
+                  </span>
+                  <span className="auth-summary-label">密码已更新</span>
+                  <span className="auth-summary-check" aria-hidden="true">
+                    <Check />
+                  </span>
+                </div>
+                <div className="auth-summary-row" role="listitem">
+                  <span className="auth-summary-icon" aria-hidden="true">
+                    <ShieldCheck />
+                  </span>
+                  <span className="auth-summary-label">账户安全已保障</span>
+                  <span className="auth-summary-check" aria-hidden="true">
+                    <Check />
+                  </span>
+                </div>
+              </div>
+
+              <div className="auth-stagger-3">
+                <PrimaryButton
+                  type="button"
+                  label="返回登录"
+                  onClick={() => returnToLoginFromSuccess(recoveredEmail)}
+                />
+              </div>
+
+              <AuthBrandLockup resolvedTheme={resolvedTheme} variant="footer" />
+            </div>
+          </div>
+        </>
+      );
+    }
+
+    /* 兼容邮件链接确认回调 */
+    if (view === 'confirmation' && state.status === 'confirmation') {
+      const copy = emailLinkLabels[state.mode];
+      return (
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-login">
+            <GlowingTile icon={<Mail />} badge={<Check />} />
+            <header className="auth-header">
+              <h1 className="auth-title">{copy.title}</h1>
+              <p className="auth-subtitle">{copy.subtitle}</p>
+            </header>
+
+            <form
+              className="auth-form"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(() =>
+                  cloud.finishLink(true, state.needsEmail ? confirmLinkEmail : undefined),
+                );
+              }}
+            >
+              {state.needsEmail && (
+                <label className="auth-field">
+                  <span className="auth-field-icon" aria-hidden="true">
+                    <Mail />
+                  </span>
+                  <span className="auth-field-divider" aria-hidden="true" />
+                  <input
+                    name="email"
+                    type="email"
+                    placeholder="接收邮件的邮箱"
+                    aria-label="接收邮件的邮箱"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    maxLength={254}
+                    value={confirmLinkEmail}
+                    onChange={(e) => setConfirmLinkEmail(e.target.value)}
+                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    required
+                  />
+                </label>
+              )}
+
+              {renderErrorBanner(active)}
+
+              <PrimaryButton label={copy.accept} loadingLabel="正在验证…" busy={busy} />
+            </form>
+
+            <div className="auth-secondary-stack">
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => void run(() => cloud.finishLink(false))}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* 兼容补全账户名称 */
+    if (view === 'setup' && state.status === 'setup') {
+      const nameValid = isAccountNameLocallyValid(setupName);
+      return (
+        <div className="auth-scroll">
+          <div className="auth-content auth-content-login">
+            <GlowingTile icon={<User />} badge={<Plus />} />
+            <header className="auth-header">
+              <h1 className="auth-title">设置账户名称</h1>
+              <p className="auth-subtitle">
+                {state.message ?? '为你的云端工作台设置唯一的账户名称。'}
+              </p>
+            </header>
+
+            <form
+              className="auth-form"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void run(() => cloud.setup(setupName));
+              }}
+            >
+              <label className="auth-labeled-field">
+                <span className="auth-labeled-main">
+                  <span className="auth-labeled-title">账户名称</span>
+                  <input
+                    name="name"
+                    type="text"
+                    placeholder="3–32 位字母、数字、连字符或下划线"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    maxLength={32}
+                    value={setupName}
+                    onChange={(e) => setSetupName(e.target.value)}
+                    onFocus={(e) => ensureFieldVisible(e.currentTarget)}
+                    required
+                  />
+                </span>
+                {nameValid && (
+                  <span className="auth-valid-check" aria-hidden="true">
+                    <Check />
+                  </span>
+                )}
+              </label>
+
+              {renderErrorBanner(active)}
+
+              <PrimaryButton label="保存账户名称" loadingLabel="正在保存…" busy={busy} />
+            </form>
+
+            <div className="auth-secondary-stack">
+              <button
+                type="button"
+                className="auth-link-btn"
+                disabled={busy}
+                onClick={() => void run(cloud.logout)}
+              >
+                退出云端登录
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    /* 云端连接异常恢复界面 */
+    return (
+      <div className="auth-scroll">
+        <div className="auth-content auth-content-login">
+          <GlowingTile icon={<AlertCircle />} />
+          <header className="auth-header">
+            <h1 className="auth-title">暂时无法连接云端</h1>
+            <p className="auth-subtitle">
+              {state.status === 'error' ? state.message : '请检查网络连接后重试。'}
+            </p>
+          </header>
+
+          <div className="auth-form">
+            {renderErrorBanner(active)}
+            <PrimaryButton
+              type="button"
+              label="重新连接"
+              loadingLabel="正在重连…"
+              busy={busy}
+              onClick={() => void run(cloud.retry)}
+            />
+          </div>
+
+          <div className="auth-secondary-stack">
+            <button
+              type="button"
+              className="auth-link-btn"
+              disabled={busy}
+              onClick={() => void run(cloud.logout)}
+            >
+              退出云端登录
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const backAction = handleBackFor(transition.current);
+  const viewsToRender = transition.previous
+    ? [transition.previous, transition.current]
+    : [transition.current];
+
+  return (
+    <div className="auth-frame" data-auth-screen={transition.current}>
+      <AuthAmbientArc />
+      <main
+        className="auth-screen-stack"
+        id="main"
+        data-transition={transition.previous ? transition.kind : undefined}
+        onTouchStart={(event) => {
+          if (!backAction || busy || event.touches.length !== 1) {
+            edgeSwipe.current = null;
+            return;
+          }
+          const touch = event.touches[0];
+          edgeSwipe.current = touch.clientX <= 28 ? { x: touch.clientX, y: touch.clientY } : null;
+        }}
+        onTouchEnd={(event) => {
+          const start = edgeSwipe.current;
+          edgeSwipe.current = null;
+          if (!start || !backAction || busy || event.touches.length || !event.changedTouches.length)
+            return;
+          const touch = event.changedTouches[0];
+          const dx = touch.clientX - start.x;
+          const dy = Math.abs(touch.clientY - start.y);
+          if (dx >= 64 && dx > dy * 1.5) backAction();
+        }}
+        onTouchCancel={() => {
+          edgeSwipe.current = null;
+        }}
+      >
+        {viewsToRender.map((view) => {
+          const active = view === transition.current;
+          return (
+            <div
+              key={view}
+              ref={active ? currentScreenRef : previousScreenRef}
+              className="auth-screen"
+              data-current={active || undefined}
+              data-foreground={view === transition.foreground || undefined}
+              aria-hidden={active ? undefined : true}
+              inert={!active}
+            >
+              {renderView(view, active)}
+            </div>
+          );
+        })}
+      </main>
+    </div>
+  );
+}

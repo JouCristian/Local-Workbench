@@ -478,8 +478,12 @@ try {
 
   const page = await context.newPage();
   page.setDefaultTimeout(15_000);
+  const authScreen = (target = page) => target.locator('.auth-screen[data-current]');
   const button = (text) => page.getByRole('button', { name: text, exact: true });
-  const field = (text) => page.getByLabel(text, { exact: true });
+  const authButton = (text, target = page) =>
+    authScreen(target).getByRole('button', { name: text, exact: true });
+  const field = (text, target = page) =>
+    authScreen(target).getByLabel(text, { exact: true });
   const checkConsumedCode = async (email, token, type) => {
     const status = await page.evaluate(
       async ({ url, email, token, type }) =>
@@ -495,34 +499,31 @@ try {
     assert.equal(status, 400);
   };
   async function login(email, secret) {
-    await field('邮箱').fill(email);
+    await field('邮箱地址').fill(email);
     await field('密码').fill(secret);
-    await button('登录').click();
+    await authButton('登录').click();
+  }
+  async function fillOtp(targetPage, code) {
+    const firstBox = field('第 1 位验证码', targetPage);
+    await firstBox.waitFor();
+    await firstBox.fill(code);
   }
 
-  // 1. Login validation & Alice synced workspace + tab-switch refresh
-  await page.goto(`${origin}/#/me/profile`);
-  await button('注册账户').waitFor();
+  // 1. Standalone login gate (no Tab Bar / workspace nav), validation & Alice synced workspace + tab-switch refresh
+  await page.goto(`${origin}/`);
+  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
+  await button('创建账户').waitFor();
   await login(alice.email, 'incorrect-fixture-password');
   await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
   await login(unverified.email, basePassword);
   await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
   await login(alice.email, basePassword);
-  await page.getByRole('heading', { name: alice.name }).waitFor();
-  assert.equal(
-    await page.locator('.me-profile-hero img').getAttribute('src'),
-    profiles.get(alice.id).avatar_url,
-  );
-  // Read-only email displayed, single account_name displayed, no separate "显示名称" row
-  assert.equal(await page.getByText('显示名称', { exact: true }).count(), 0);
-  assert(await page.getByText(alice.email, { exact: true }).isVisible());
-
-  await page.getByRole('link', { name: '我的', exact: true }).click();
-  const tab = (name) =>
-    page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
-  await tab('工作台').click();
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
   assert.equal(await button(`标记完成：${workspaceTitle}`).count(), 0);
+
+  const tab = (name) =>
+    page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
   workspaceRevision++;
   workspaceTitle = 'Windows 已更新任务';
   await tab('日程').click();
@@ -532,14 +533,33 @@ try {
   await tab('工作台').click();
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
 
+  await page.goto(`${origin}/#/me/profile`);
+  await page.getByRole('heading', { name: alice.name }).waitFor();
+  assert.equal(
+    await page.locator('.me-profile-hero img').getAttribute('src'),
+    profiles.get(alice.id).avatar_url,
+  );
+  // Read-only email displayed, single account_name displayed, no separate "显示名称" row
+  assert.equal(await page.getByText('显示名称', { exact: true }).count(), 0);
+  assert(await page.getByText(alice.email, { exact: true }).isVisible());
+
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('textbox', { name: '输入消息' }).fill('测试账户甲的会话');
   await button('发送消息').click();
   await page.getByText('测试账户甲的会话', { exact: true }).waitFor();
 
-  // Token refresh & offline logout
+  // Token refresh without login-screen flash & offline logout
   await page.goto(`${origin}/#/me/profile`);
   await page.getByRole('heading', { name: alice.name }).waitFor();
+  await page.addInitScript(() => {
+    window.__sawLoginFlash = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('[data-auth-screen="login"]')) {
+        window.__sawLoginFlash = true;
+      }
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+  });
   await page.evaluate(() => {
     const key = Object.keys(localStorage).find(
       (k) => k.startsWith('workbench:cloud-auth:') && !k.endsWith('code-verifier'),
@@ -550,10 +570,12 @@ try {
   });
   await page.reload();
   await page.getByRole('heading', { name: alice.name }).waitFor();
+  assert.equal(await page.evaluate(() => window.__sawLoginFlash), false);
   assert(refreshed > 0);
   cloudUnavailable = true;
   await button('退出云端登录').click();
-  await field('邮箱').waitFor();
+  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await page.locator('.tab-bar').count(), 0);
   assert.equal(await page.getByText(alice.name, { exact: true }).count(), 0);
   cloudUnavailable = false;
 
@@ -586,7 +608,7 @@ try {
   await oldDeviceContext.route(`${project}/**`, routeAuth);
   const oldDevice = await oldDeviceContext.newPage();
   await oldDevice.goto(`${origin}/#/me/profile`);
-  await oldDevice.getByLabel('邮箱', { exact: true }).fill(bob.email);
+  await oldDevice.getByLabel('邮箱地址', { exact: true }).fill(bob.email);
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
   await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
   await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
@@ -606,7 +628,6 @@ try {
     .getByText(/验证码错误或已过期/)
     .waitFor();
 
-  // Re-populate OTP (since wrong code didn't consume it, wait: in our mock wrong code didn't delete it)
   await sheet.getByLabel('邮箱验证码').fill('654321');
   await sheet.getByRole('button', { name: '保存新密码' }).click();
   await sheet.waitFor({ state: 'hidden' });
@@ -636,34 +657,48 @@ try {
   // Old device reconnects to the network -> automatically invalidated and asked to re-login!
   await oldDeviceContext.setOffline(false);
   await oldDevice.evaluate(() => window.dispatchEvent(new Event('online')));
-  await oldDevice.getByLabel('邮箱', { exact: true }).waitFor();
+  await oldDevice.getByLabel('邮箱地址', { exact: true }).waitFor();
   await oldDevice.getByText(/登录状态已失效/).waitFor();
   await oldDeviceContext.close();
 
-  // 4. Forgot password via Email OTP
+  // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1)
   await button('退出云端登录').click();
-  await button('忘记密码').click();
-  await field('邮箱').fill(bob.email);
+  await button('忘记密码?').click();
+  await page.getByRole('heading', { name: '重置你的密码', exact: true }).waitFor();
+  await field('邮箱地址').fill(bob.email);
   await button('发送验证码').click();
-  await field('邮箱验证码').fill('654321');
-  await button('验证验证码').click();
-  await field('新密码').waitFor();
+  await page.getByRole('heading', { name: '验证邮箱', exact: true }).waitFor();
+  await fillOtp(page, '000000');
+  await button('验证').click();
+  await page.getByRole('alert').getByText(/验证码错误或已过期/).waitFor();
+  await page.locator('.auth-otp-group[data-shake]').waitFor();
+  await fillOtp(page, '654321');
+  await button('验证').click();
+  await page.getByRole('heading', { name: '设置新密码', exact: true }).waitFor();
   await checkConsumedCode(bob.email, '654321', 'recovery');
   const recoveredPassword = `${basePassword}-recovered`;
   await field('新密码').fill(recoveredPassword);
-  await field('确认密码').fill(recoveredPassword);
-  await button('保存新密码').click();
+  await field('确认新密码').fill(recoveredPassword);
+  assert.equal(await page.locator('.auth-check-item[data-met]').count(), 3);
+  await button('重置密码').click();
+  await page.getByRole('heading', { name: '密码重置成功', exact: true }).waitFor();
+  await button('返回登录').click();
+  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await field('邮箱地址').inputValue(), bob.email);
+  await field('密码').fill(recoveredPassword);
+  await button('登录').click();
   await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   await button('退出云端登录').click();
 
-  // 5. New User 4-Step Email OTP Registration (duplicate email, rate limit, wrong/expired OTP, resend, mid-way close & reopen, OTP API rejection)
+  // 5. New User Registration (Screens 1 -> 2 -> 3 -> 4 -> 5 -> 1)
   const newEmail = 'newcomer@example.test';
   const newPassword = `New-${randomUUID()}`;
-  await button('注册账户').click();
-  await field('邮箱').fill('outside-allowlist@example.test');
+  await button('创建账户').click();
+  await page.getByRole('heading', { name: '注册账号', exact: true }).waitFor();
+  await field('邮箱地址').fill('outside-allowlist@example.test');
   await button('发送验证码').click();
   await page.getByRole('alert').getByText('此邮箱尚未获准参与注册测试。').waitFor();
-  await field('邮箱').fill(alice.email);
+  await field('邮箱地址').fill(alice.email);
   await button('发送验证码').click();
   await page
     .getByRole('alert')
@@ -671,37 +706,37 @@ try {
     .waitFor();
 
   forceRateLimitNextSend = true;
-  await field('邮箱').fill(newEmail);
+  await field('邮箱地址').fill(newEmail);
   await button('发送验证码').click();
   await page.getByRole('alert').getByText(/频繁/).waitFor();
 
   await button('发送验证码').click();
-  await field('邮箱验证码').waitFor();
+  await page.getByRole('heading', { name: '验证邮箱', exact: true }).waitFor();
 
-  // Wrong code
-  await field('邮箱验证码').fill('999999');
-  await button('验证邮箱').click();
+  // Wrong code triggers shake
+  await fillOtp(page, '999999');
+  await button('验证').click();
   await page
     .getByRole('alert')
     .getByText(/验证码错误或已过期/)
     .waitFor();
+  await page.locator('.auth-otp-group[data-shake]').waitFor();
 
-  // Expire current code, test expired error, then fast-forward cooldown and resend!
+  // Expire current code, test expired error, then change email & re-send
   otpCodes.get(`signup:${newEmail}`).expired = true;
-  await field('邮箱验证码').fill('246810');
-  await button('验证邮箱').click();
+  await fillOtp(page, '246810');
+  await button('验证').click();
   await page
     .getByRole('alert')
     .getByText(/验证码错误或已过期/)
     .waitFor();
 
-  // Advance cooldown by reloading or resetting step? Let's click 更换邮箱 -> re-send cleanly or test resend!
   await button('更换邮箱').click();
-  await field('邮箱').fill(newEmail);
+  await field('邮箱地址').fill(newEmail);
   await button('发送验证码').click();
-  await field('邮箱验证码').fill('246810');
-  await button('验证邮箱').click();
-  await field('账户名称').waitFor();
+  await fillOtp(page, '246810');
+  await button('验证').click();
+  await page.getByRole('heading', { name: '设置账户信息', exact: true }).waitFor();
   await checkConsumedCode(newEmail, '246810', 'signup');
 
   // Direct API call with signup OTP JWT must be denied!
@@ -722,27 +757,38 @@ try {
   );
   assert.equal(directOtpProfileInsert, 403);
 
-  // Close page mid-registration after OTP verification, reopen in same context -> resumes at 账户名称!
+  // Close page mid-registration after OTP verification, reopen in same context -> resumes at 设置账户信息!
   await page.close();
   const reopened = await context.newPage();
   reopened.setDefaultTimeout(15_000);
-  await reopened.goto(`${origin}/#/me/profile`);
-  await reopened.getByLabel('账户名称', { exact: true }).waitFor();
-  assert.equal(await reopened.getByLabel('已验证邮箱').inputValue(), newEmail);
+  await reopened.goto(`${origin}/`);
+  await reopened.getByRole('heading', { name: '设置账户信息', exact: true }).waitFor();
+  assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
 
   await reopened.getByLabel('账户名称', { exact: true }).fill('JouCristian');
-  await reopened.getByRole('button', { name: '下一步', exact: true }).click();
+  await reopened.getByLabel('设置密码', { exact: true }).fill(newPassword);
+  await reopened.getByLabel('确认密码', { exact: true }).fill(newPassword);
+  await reopened.getByRole('button', { name: '创建账户', exact: true }).click();
   await reopened
     .getByRole('alert')
     .getByText(/已保留/)
     .waitFor();
 
   await reopened.getByLabel('账户名称', { exact: true }).fill('  ＮewMobileUser  ');
-  await reopened.getByRole('button', { name: '下一步', exact: true }).click();
-  await reopened.getByLabel('密码', { exact: true }).fill(newPassword);
-  await reopened.getByLabel('确认密码', { exact: true }).fill(newPassword);
-  await reopened.getByRole('button', { name: '完成注册', exact: true }).click();
+  await reopened.getByRole('button', { name: '创建账户', exact: true }).click();
+  await authScreen(reopened).getByRole('heading', { name: '账户创建成功', exact: true }).waitFor();
+  assert(await authScreen(reopened).getByText('账户已创建', { exact: true }).isVisible());
+  assert(await authScreen(reopened).getByText('邮箱已验证', { exact: true }).isVisible());
+  assert(await authScreen(reopened).getByText('密码已设置', { exact: true }).isVisible());
 
+  await reopened.getByRole('button', { name: '前往登录', exact: true }).click();
+  await authScreen(reopened).getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await field('邮箱地址', reopened).inputValue(), newEmail);
+  await field('密码', reopened).fill(newPassword);
+  await authButton('登录', reopened).click();
+
+  await reopened.getByText('等待 Windows 首次同步', { exact: true }).first().waitFor();
+  await reopened.goto(`${origin}/#/me/profile`);
   await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
   assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
   solveChallenge = false;
@@ -759,10 +805,22 @@ try {
   assert(users.has(newEmail));
   solveChallenge = true;
   await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
-  await reopened.getByRole('button', { name: '登录', exact: true }).waitFor();
+  await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert(!users.has(newEmail));
   assert(users.has(alice.email));
   assert(users.has(bob.email));
+
+  // Verify Light Mode renders cleanly with no horizontal overflow on standalone auth
+  await reopened.evaluate(() => {
+    localStorage.setItem(
+      'workbench:mobile-preferences:v1',
+      JSON.stringify({ themeMode: 'light' }),
+    );
+  });
+  await reopened.reload();
+  await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await reopened.locator('html').getAttribute('data-theme'), 'light');
+  assert(await reopened.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
   const linkSignup = {
     id: randomUUID(),
@@ -801,7 +859,7 @@ try {
       await linked.getByLabel('接收邮件的邮箱', { exact: true }).fill(link.recipient.email);
       await linked.getByRole('button', { name: link.action, exact: true }).click();
       await linked.getByLabel(link.nextField, { exact: true }).waitFor();
-      assert.equal(new URL(linked.url()).hash, '#/me/profile');
+      assert.equal(await linked.locator('.tab-bar').count(), 0);
     } finally {
       await linkContext.close();
     }
