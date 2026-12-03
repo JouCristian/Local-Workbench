@@ -521,7 +521,31 @@ try {
   await button('创建账户').waitFor();
 
   assert.equal(await authScreen().locator('input:focus').count(), 0);
-  assert.equal(await authScreen().locator('.auth-login-title .auth-split-glyph').count(), 4);
+  const loginLayers = await authScreen()
+    .locator('[data-login-layer]')
+    .evaluateAll((layers) =>
+      layers.map((layer) => [
+        getComputedStyle(layer).animationName,
+        getComputedStyle(layer).animationDelay,
+      ]),
+    );
+  assert.deepEqual(
+    loginLayers,
+    Array.from({ length: 9 }, (_, index) => ['auth-login-rise', String((index * 55) / 1000) + 's']),
+  );
+  assert(
+    await authScreen()
+      .locator('.auth-brand-hero')
+      .evaluate((brand) => {
+        const image = brand.querySelector('img').getBoundingClientRect();
+        const name = brand.querySelector('span').getBoundingClientRect();
+        return (
+          name.top >= image.bottom &&
+          Math.abs(image.left + image.width / 2 - name.left - name.width / 2) < 1
+        );
+      }),
+    'the brand must be centered and stacked',
+  );
   await captureAuth(page, 'login');
   const loginUrl = page.url();
   await button('隐私政策').click();
@@ -552,7 +576,13 @@ try {
     await privacySheet
       .locator('.workbench-sheet-panel')
       .evaluate((el) => getComputedStyle(el).animationDuration),
-    '0.56s',
+    '0.62s',
+  );
+  assert.equal(
+    await privacySheet
+      .locator('.workbench-sheet-panel')
+      .evaluate((el) => getComputedStyle(el).animationTimingFunction),
+    'cubic-bezier(0.46, 0, 0.55, 1)',
   );
   await privacySheet.waitFor({ state: 'detached' });
   await button('使用条款').click();

@@ -11,6 +11,7 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   ChevronLeft,
   Eye,
   EyeOff,
@@ -26,7 +27,6 @@ import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { normalizeAccountName, useCloudAccount } from './cloud-auth';
 import type { ScreenTransition } from './navigation';
 import { AuthLegalSheet, type LegalDocument } from './AuthLegalSheet';
-import { AuthSplitText } from './AuthSplitText';
 import { refreshViewport } from './platform';
 import type { ResolvedTheme } from './preferences';
 import './auth.css';
@@ -499,7 +499,7 @@ function AuthBrandLockup({
   resolvedTheme: ResolvedTheme;
   variant: 'hero' | 'footer';
 }) {
-  const size = variant === 'hero' ? 46 : 22;
+  const size = variant === 'hero' ? 50 : 22;
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
       <img
@@ -707,6 +707,7 @@ function PrimaryButton({
   loadingLabel,
   busy,
   disabled,
+  showArrow,
   type = 'submit',
   onClick,
 }: {
@@ -714,6 +715,7 @@ function PrimaryButton({
   loadingLabel?: string;
   busy?: boolean;
   disabled?: boolean;
+  showArrow?: boolean;
   type?: 'submit' | 'button';
   onClick?: () => void;
 }) {
@@ -727,6 +729,7 @@ function PrimaryButton({
     >
       {busy && <span className="auth-spinner" aria-hidden="true" />}
       <span>{busy ? (loadingLabel ?? label) : label}</span>
+      {showArrow && !busy && <ArrowRight size={20} aria-hidden="true" />}
     </button>
   );
 }
@@ -1141,24 +1144,25 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
       return (
         <div className="auth-scroll">
           <div className="auth-content auth-content-login auth-content-login-home">
-            <div className="auth-enter-1">
+            <div className="auth-login-brand" data-login-layer="0">
               <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
             </div>
-            <header className="auth-header auth-enter-2">
+            <header className="auth-header">
               <h1
                 ref={active ? loginHeading : undefined}
                 tabIndex={-1}
                 className="auth-title auth-login-title"
+                data-login-layer="1"
               >
-                <AuthSplitText text="欢迎回来" />
+                欢迎回来
               </h1>
-              <p className="auth-subtitle auth-login-caption">
-                <AuthSplitText text="登录你的个人工作台" />
+              <p className="auth-subtitle" data-login-layer="2">
+                登录你的个人工作台
               </p>
             </header>
 
             <form
-              className="auth-form auth-enter-3"
+              className="auth-form"
               data-shake={shakeAttr}
               onAnimationEnd={clearFormShake}
               noValidate
@@ -1174,6 +1178,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
             >
               <label
                 className="auth-field"
+                data-login-layer="3"
                 data-error={active && error && !emailValid ? '' : undefined}
               >
                 <span className="auth-field-icon" aria-hidden="true">
@@ -1200,7 +1205,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 {emailValid && <CheckBadge />}
               </label>
 
-              <div className="auth-field">
+              <div className="auth-field" data-login-layer="4">
                 <span className="auth-field-icon" aria-hidden="true">
                   <Lock />
                 </span>
@@ -1229,7 +1234,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                 </button>
               </div>
 
-              <div className="auth-forgot-row">
+              <div className="auth-forgot-row" data-login-layer="5">
                 <button
                   type="button"
                   className="auth-link-btn"
@@ -1245,10 +1250,12 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
               {renderErrorBanner(active)}
 
-              <PrimaryButton label="登录" loadingLabel="正在登录…" busy={busy} />
+              <div data-login-layer="6">
+                <PrimaryButton label="登录" loadingLabel="正在登录…" busy={busy} showArrow />
+              </div>
             </form>
 
-            <div className="auth-inline-prompt auth-enter-4">
+            <div className="auth-inline-prompt" data-login-layer="7">
               <span>还没有账户？</span>
               <button
                 type="button"
@@ -1260,7 +1267,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
               </button>
             </div>
 
-            <footer className="auth-footer auth-enter-4">
+            <footer className="auth-footer" data-login-layer="8">
               <button type="button" onClick={() => setLegalDocument('privacy')}>
                 隐私政策
               </button>
