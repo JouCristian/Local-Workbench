@@ -16,13 +16,13 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 const STATE_FILE: &str = "cloud-sync-v1.json";
+const PULL_CURSOR: &str = "cloud-sync-pull-cursor";
 const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const CONFLICT: &str = "云端已有其他版本，已暂停上传以保护数据";
-pub(crate) const EMPTY_REMOTE_PROTECTED: &str =
-    "检测到云端已有工作台快照，空本地工作区已禁止上传，避免覆盖云端数据";
+pub(crate) const CONFLICT: &str =
+    "本地和云端各有改动，自动同步已暂停。请先备份本地数据，再决定保留哪份。";
 
 #[derive(Default)]
-pub struct CloudSync(Mutex<Option<ActiveAuth>>);
+pub struct CloudSync(Mutex<Option<ActiveAuth>>, Mutex<()>);
 
 struct ActiveAuth {
     scope: String,
@@ -167,6 +167,8 @@ impl CloudSync {
 struct SyncState {
     scope: String,
     enabled: bool,
+    #[serde(default)]
+    automatic: bool,
     saved: Option<SyncedVersion>,
     pending: Option<PendingWrite>,
 }
@@ -185,6 +187,12 @@ struct PendingWrite {
     hash: String,
 }
 
+#[derive(Deserialize, Serialize)]
+struct PullCursor {
+    scope: String,
+    saved: SyncedVersion,
+}
+
 #[derive(Deserialize)]
 struct Receipt {
     revision: i64,
@@ -197,6 +205,7 @@ pub struct SyncStatus {
     phase: &'static str,
     enabled: bool,
     synced_at: Option<String>,
+    local_changed: bool,
 }
 
 struct Target {
@@ -243,6 +252,7 @@ impl SyncState {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
                 scope: scope.to_owned(),
                 enabled: false,
+                automatic: false,
                 saved: None,
                 pending: None,
             }),
@@ -285,8 +295,9 @@ impl SyncState {
     fn status(&self, phase: &'static str) -> SyncStatus {
         SyncStatus {
             phase,
-            enabled: self.enabled,
+            enabled: self.enabled && self.automatic,
             synced_at: self.saved.as_ref().map(|v| v.synced_at.clone()),
+            local_changed: false,
         }
     }
 }
@@ -300,6 +311,7 @@ fn unavailable() -> SyncStatus {
         },
         enabled: false,
         synced_at: None,
+        local_changed: false,
     }
 }
 
@@ -314,21 +326,11 @@ pub(crate) fn is_empty_document(document: &Value) -> bool {
         })
 }
 
-fn should_block_empty_overwrite(
-    state: &SyncState,
-    remote: Option<&Receipt>,
-    document: &Value,
-) -> bool {
-    let Some(remote_receipt) = remote else {
-        return false;
-    };
-    if remote_receipt.revision <= 0 || state.saved.is_some() || !is_empty_document(document) {
-        return false;
-    }
-    // Allow recovering our own committed initial write if only the HTTP receipt was lost.
-    !state.pending.as_ref().is_some_and(|pending| {
-        remote_receipt.revision == 1 && remote_receipt.write_id == pending.write_id
-    })
+fn may_pull(state: &SyncState, document: &Value, hash: &str) -> bool {
+    state
+        .saved
+        .as_ref()
+        .map_or_else(|| is_empty_document(document), |saved| saved.hash == hash)
 }
 
 #[tauri::command]
@@ -338,7 +340,11 @@ pub async fn cloud_sync_status(app: tauri::AppHandle, session: String) -> Result
         return Ok(unavailable());
     };
     let state = SyncState::load(&account.dir, &target.scope)?;
-    let phase = if state.enabled { "ready" } else { "disabled" };
+    let phase = if state.enabled && state.automatic {
+        "ready"
+    } else {
+        "disabled"
+    };
     Ok(state.status(phase))
 }
 
@@ -352,28 +358,172 @@ pub async fn cloud_sync_set_enabled(
     let Some(target) = target(&account)? else {
         return Ok(unavailable());
     };
+    let service = app.state::<CloudSync>();
+    let _operation = service.1.lock().await;
     let mut state = SyncState::load(&account.dir, &target.scope)?;
     state.enabled = enabled;
+    state.automatic = enabled;
     state.persist(&account.dir)?;
     Ok(state.status(if enabled { "ready" } else { "disabled" }))
 }
 
-async fn local_document(dir: &Path) -> Result<(Value, String)> {
-    let mut conn = crate::workspace::open(&dir.join("workbench.db"), false, true).await?;
-    let mut tx = conn.begin().await.map_err(|_| "无法读取工作台数据")?;
-    let document = crate::assistant_operations::load(&mut tx)
-        .await
-        .map_err(|_| "无法读取工作台数据")?;
-    tx.commit().await.map_err(|_| "无法读取工作台数据")?;
-    let bytes = serde_json::to_vec(&document).map_err(|_| "无法编码工作台数据")?;
+fn document_hash(document: &Value) -> Result<String> {
+    let bytes = serde_json::to_vec(document).map_err(|_| "无法编码工作台数据")?;
     if bytes.len() > MAX_DOCUMENT_BYTES {
-        return Err("工作台数据超过 8 MB，无法上传".into());
+        return Err("工作台数据超过 8 MB，无法同步".into());
     }
-    let hash = format!("{:x}", Sha256::digest(&bytes));
-    Ok((document, hash))
+    Ok(format!("{:x}", Sha256::digest(&bytes)))
 }
 
-async fn upload(
+struct LocalWorkspace {
+    document: Value,
+    hash: String,
+    pull_cursor: Option<PullCursor>,
+}
+
+async fn local_document(dir: &Path) -> Result<Option<LocalWorkspace>> {
+    let mut conn = crate::workspace::open(&dir.join("workbench.db"), false, true).await?;
+    let mut tx = conn.begin().await.map_err(|_| "无法读取工作台数据")?;
+    let document = crate::assistant_operations::load(&mut tx).await?;
+    if crate::sample_backup(&mut tx).await?.is_some() || crate::has_sample_records(&document) {
+        return Ok(None);
+    }
+    let cursor: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
+        .bind(PULL_CURSOR)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| "无法读取下载版本")?;
+    let pull_cursor = cursor
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| "无法读取下载版本")?;
+    tx.commit().await.map_err(|_| "无法读取工作台数据")?;
+    let hash = document_hash(&document)?;
+    Ok(Some(LocalWorkspace {
+        document,
+        hash,
+        pull_cursor,
+    }))
+}
+
+#[derive(Deserialize)]
+struct RemoteWorkspace {
+    local_user_id: String,
+    workspace: Value,
+}
+
+async fn pull(
+    account: &Session,
+    cloud: &Cloud,
+    token: &str,
+    target: &Target,
+    state: &mut SyncState,
+    receipt: &Receipt,
+) -> Result<SyncStatus> {
+    let response = cloud_accounts::send(
+        cloud
+            .request(
+                Method::GET,
+                "/rest/v1/workbench_workspace_snapshots",
+                Some(token),
+            )
+            .query(&[
+                ("owner_id", format!("eq.{}", target.link.cloud_user_id)),
+                ("write_id", format!("eq.{}", receipt.write_id)),
+                ("revision", format!("eq.{}", receipt.revision)),
+                ("select", "local_user_id,workspace".into()),
+            ]),
+    )
+    .await?;
+    let mut rows: Vec<RemoteWorkspace> = cloud_accounts::read(response).await?;
+    if rows.len() != 1 || rows[0].local_user_id != target.link.local_user_id {
+        return Err(CONFLICT.into());
+    }
+    let remote = rows.remove(0).workspace;
+    let invalid = "云端快照格式或关联不完整，本地数据保留";
+    let mut incoming = json!({"format":"local-workbench","version":1});
+    for (table, _) in crate::TABLES {
+        incoming[*table] = remote[*table].clone();
+    }
+    crate::validate_snapshot(&incoming).map_err(|_| invalid)?;
+    // PostgreSQL jsonb has its own key order. Match the local serializer, including nullable fields.
+    let mut normalized = json!({});
+    for (table, fields) in crate::TABLES {
+        let rows = incoming[*table].as_array_mut().ok_or(invalid)?;
+        rows.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+        normalized[*table] = Value::Array(
+            rows.iter()
+                .map(|row| {
+                    let mut record = json!({});
+                    for field in *fields {
+                        record[*field] = row[*field].clone();
+                    }
+                    record
+                })
+                .collect(),
+        );
+    }
+    if crate::has_sample_records(&normalized) {
+        return Err("检测到旧版上传的示例快照，自动同步已暂停".into());
+    }
+    for (table, _) in crate::TABLES {
+        for row in crate::assistant_operations::rows(&normalized, table) {
+            crate::assistant_operations::validate_workspace(table, row, &normalized)
+                .map_err(|_| invalid)?;
+        }
+    }
+    let hash = document_hash(&normalized)?;
+    let mut conn = account.connect().await?;
+    let mut tx = conn
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(|_| invalid)?;
+    let mut local = crate::assistant_operations::load(&mut tx).await?;
+    if crate::sample_backup(&mut tx).await?.is_some() || crate::has_sample_records(&local) {
+        return Ok(state.status("sample"));
+    }
+    let local_hash = document_hash(&local)?;
+    let changed = local_hash != hash;
+    if changed {
+        if !may_pull(state, &local, &local_hash) {
+            return Err(CONFLICT.into());
+        }
+        if !is_empty_document(&local) {
+            local["format"] = json!("local-workbench");
+            local["version"] = json!(1);
+            local["exported_at"] = json!(chrono::Utc::now().to_rfc3339());
+            crate::save_restore_backup(&account.dir, &local)
+                .map_err(|_| "无法备份本地工作台，已暂停读取云端数据")?;
+        }
+        crate::replace_rows(&mut tx, &incoming)
+            .await
+            .map_err(|_| invalid)?;
+    }
+    let cursor = PullCursor {
+        scope: target.scope.clone(),
+        saved: SyncedVersion {
+            revision: receipt.revision,
+            write_id: receipt.write_id.clone(),
+            hash,
+            synced_at: receipt.synced_at.clone(),
+        },
+    };
+    sqlx::query("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(PULL_CURSOR)
+        .bind(serde_json::to_string(&cursor).map_err(|_| invalid)?)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| invalid)?;
+    tx.commit().await.map_err(|_| invalid)?;
+    state.saved = Some(cursor.saved);
+    state.pending = None;
+    let mut status = state.status("ready");
+    status.local_changed = changed;
+    Ok(status)
+}
+
+async fn synchronize(
     app: &tauri::AppHandle,
     account: &Session,
     service: &CloudSync,
@@ -382,10 +532,26 @@ async fn upload(
         return Ok(unavailable());
     };
     let mut state = SyncState::load(&account.dir, &target.scope)?;
-    if !state.enabled {
+    if !state.enabled || !state.automatic {
         return Ok(state.status("disabled"));
     }
-    let (document, hash) = local_document(&account.dir).await?;
+    let Some(LocalWorkspace {
+        document,
+        hash,
+        pull_cursor,
+    }) = local_document(&account.dir).await?
+    else {
+        return Ok(state.status("sample"));
+    };
+    if let Some(cursor) = pull_cursor {
+        if cursor.scope != target.scope {
+            return Err(CONFLICT.into());
+        }
+        if cursor.saved.revision > state.revision() {
+            state.saved = Some(cursor.saved);
+            state.pending = None;
+        }
+    }
     let cloud = Cloud::load()?;
     let mut token = service
         .ensure_access_token(app, account, &cloud, &target.link.cloud_user_id)
@@ -427,18 +593,29 @@ async fn upload(
     if remote.len() > 1 {
         return Err(CONFLICT.into());
     }
-    if should_block_empty_overwrite(&state, remote.first(), &document) {
-        return Err(EMPTY_REMOTE_PROTECTED.into());
-    }
-    let remote_revision = remote.first().map_or(0, |receipt| receipt.revision);
-    if remote_revision != state.revision() {
-        // Recover our own committed write after a lost response. Unknown versions are never overwritten.
-        state.acknowledge(remote.pop().ok_or(CONFLICT)?)?;
-        state.persist(&account.dir)?;
-    } else if let (Some(saved), Some(receipt)) = (&state.saved, remote.first()) {
-        if saved.write_id != receipt.write_id {
+    match remote.first() {
+        Some(receipt) if receipt.revision > state.revision() => {
+            let committed_pending = state.pending.as_ref().is_some_and(|pending| {
+                pending.write_id == receipt.write_id
+                    && state.revision().checked_add(1) == Some(receipt.revision)
+            });
+            if committed_pending {
+                state.acknowledge(remote.pop().ok_or(CONFLICT)?)?;
+                state.persist(&account.dir)?;
+            } else {
+                return pull(account, &cloud, &token, &target, &mut state, receipt).await;
+            }
+        }
+        Some(receipt)
+            if !state.saved.as_ref().is_some_and(|saved| {
+                saved.revision == receipt.revision && saved.write_id == receipt.write_id
+            }) =>
+        {
             return Err(CONFLICT.into());
         }
+        None if state.saved.is_some() => return Err(CONFLICT.into()),
+        None if is_empty_document(&document) => return Ok(state.status("ready")),
+        _ => {}
     }
     if state.pending.is_none() && state.saved.as_ref().is_some_and(|value| value.hash == hash) {
         return Ok(state.status("ready"));
@@ -505,7 +682,10 @@ pub async fn cloud_sync_upload(app: tauri::AppHandle, session: String) -> Result
     let mut ended = account.cancellation();
     let outcome = tokio::select! {
         biased;
-        result = upload(&app, &account, &service) => result,
+        result = async {
+            let _operation = service.1.lock().await;
+            synchronize(&app, &account, &service).await
+        } => result,
         _ = ended.wait_for(|ended| *ended) => Err("本地账户已退出".into()),
     };
     drop(account);
@@ -551,8 +731,9 @@ mod tests {
                 .unwrap();
         }
 
-        let (document, hash) = local_document(selected.path()).await.unwrap();
-        let (_, other_hash) = local_document(other.path()).await.unwrap();
+        let LocalWorkspace { document, hash, .. } =
+            local_document(selected.path()).await.unwrap().unwrap();
+        let other_hash = local_document(other.path()).await.unwrap().unwrap().hash;
         assert_eq!(document["projects"][0]["title"], "selected project");
         for table in ["stages", "tasks", "schedules", "events"] {
             assert_eq!(document[table], json!([]));
@@ -560,58 +741,33 @@ mod tests {
         assert_eq!(document.as_object().unwrap().len(), 5);
         assert!(!is_empty_document(&document));
         assert_ne!(hash, other_hash);
-        assert_eq!(hash, local_document(selected.path()).await.unwrap().1);
+        assert_eq!(
+            hash,
+            local_document(selected.path()).await.unwrap().unwrap().hash
+        );
     }
 
     #[test]
-    fn empty_local_workspace_never_overwrites_existing_remote_snapshot_on_new_device() {
+    fn fresh_empty_local_can_pull_and_divergent_documents_cannot() {
         let dir = tempfile::tempdir().unwrap();
+        let fresh = SyncState::load(dir.path(), "account-scope").unwrap();
         let empty = json!({
-            "projects": [],
-            "stages": [],
-            "tasks": [],
-            "schedules": [],
-            "events": [],
+            "projects": [], "stages": [], "tasks": [], "schedules": [], "events": [],
         });
-        let non_empty = json!({
-            "projects": [],
-            "stages": [],
-            "tasks": [{"id": "t1"}],
-            "schedules": [],
-            "events": [],
-        });
-        assert!(is_empty_document(&empty));
-        assert!(!is_empty_document(&non_empty));
+        let mut edited = empty.clone();
+        edited["tasks"] = json!([{"id":"t1"}]);
+        assert!(may_pull(&fresh, &empty, "empty"));
+        assert!(!may_pull(&fresh, &edited, "different"));
 
-        let fresh_state = SyncState::load(dir.path(), "account-scope").unwrap();
-        let remote = Receipt {
+        let mut known = fresh;
+        known.saved = Some(SyncedVersion {
             revision: 1,
-            write_id: "existing-cloud-write".into(),
-            synced_at: "2026-12-02T00:00:00Z".into(),
-        };
-        assert!(should_block_empty_overwrite(
-            &fresh_state,
-            Some(&remote),
-            &empty
-        ));
-        assert!(!should_block_empty_overwrite(&fresh_state, None, &empty));
-        assert!(!should_block_empty_overwrite(
-            &fresh_state,
-            Some(&remote),
-            &non_empty
-        ));
-
-        // If our own device committed revision 1 and lost the receipt, recovery is still permitted.
-        let mut own_pending = SyncState::load(dir.path(), "account-scope").unwrap();
-        own_pending.pending = Some(PendingWrite {
-            write_id: "existing-cloud-write".into(),
-            hash: "empty-hash".into(),
+            write_id: "test".into(),
+            hash: "known".into(),
+            synced_at: "2026-12-02".into(),
         });
-        assert!(!should_block_empty_overwrite(
-            &own_pending,
-            Some(&remote),
-            &empty
-        ));
+        assert!(may_pull(&known, &edited, "known"));
+        assert!(!may_pull(&known, &empty, "empty"));
     }
 
     #[test]

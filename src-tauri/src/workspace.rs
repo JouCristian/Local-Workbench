@@ -265,15 +265,7 @@ pub fn avatar(dir: &Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-pub fn set_avatar(dir: &Path, data: Option<String>) -> Result<()> {
-    let path = dir.join("avatar.png");
-    let Some(data) = data else {
-        return match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err("无法恢复默认头像".into()),
-        };
-    };
+pub fn normalize_avatar(data: &str) -> Result<Vec<u8>> {
     if data.len() > MAX_IMAGE.div_ceil(3) * 4 {
         return Err("头像文件须在 5 MB 以内".into());
     }
@@ -297,11 +289,36 @@ pub fn set_avatar(dir: &Path, data: Option<String>) -> Result<()> {
     let image = reader
         .decode()
         .map_err(|_| "无法解码头像，图片边长须在 4096 像素以内")?;
-    let mut file = NamedTempFile::new_in(dir).map_err(|_| "无法准备头像文件")?;
+    let mut bytes = Cursor::new(Vec::new());
     image
         .resize_to_fill(256, 256, image::imageops::FilterType::Lanczos3)
-        .write_to(file.as_file_mut(), ImageFormat::Png)
+        .write_to(&mut bytes, ImageFormat::Png)
         .map_err(|_| "保存头像失败")?;
+    Ok(bytes.into_inner())
+}
+
+#[cfg(test)]
+pub fn set_avatar(dir: &Path, data: Option<String>) -> Result<()> {
+    let bytes = data.as_deref().map(normalize_avatar).transpose()?;
+    write_avatar(dir, bytes.as_deref())
+}
+
+pub fn write_avatar(dir: &Path, bytes: Option<&[u8]>) -> Result<()> {
+    let path = dir.join("avatar.png");
+    let Some(bytes) = bytes else {
+        return match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("无法恢复默认头像".into()),
+        };
+    };
+    if fs::metadata(&path).is_ok_and(|existing| existing.len() == bytes.len() as u64)
+        && fs::read(&path).is_ok_and(|current| current == bytes)
+    {
+        return Ok(());
+    }
+    let mut file = NamedTempFile::new_in(dir).map_err(|_| "无法准备头像文件")?;
+    file.write_all(bytes).map_err(|_| "保存头像失败")?;
     file.as_file().sync_all().map_err(|_| "保存头像失败")?;
     file.persist(path).map_err(|_| "保存头像失败")?;
     Ok(())

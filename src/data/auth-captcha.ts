@@ -29,7 +29,7 @@ export async function requestAuthCaptcha(): Promise<string | undefined> {
   const dialog = document.createElement('dialog');
   dialog.setAttribute('aria-label', '人机验证');
   dialog.style.cssText =
-    'width:min(340px, calc(100% - 32px));box-sizing:border-box;border:0;border-radius:18px;padding:16px;color:CanvasText;background:Canvas;color-scheme:light dark';
+    'position:fixed;inset:0;margin:auto;width:min(340px, calc(100% - 32px));height:fit-content;max-height:calc(100% - 32px);box-sizing:border-box;border:0;border-radius:18px;padding:16px;color:CanvasText;background:Canvas;color-scheme:light dark';
   const heading = document.createElement('strong');
   heading.textContent = '人机验证';
   const iframe = document.createElement('iframe');

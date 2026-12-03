@@ -286,7 +286,7 @@ export function Dashboard({
               })}
               {!data.projects.length && (
                 <Empty action={() => edit({ table: 'projects' })} label="创建项目">
-                  还没有项目。
+                  还没有项目
                 </Empty>
               )}
             </div>

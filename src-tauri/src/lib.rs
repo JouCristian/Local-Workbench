@@ -9,7 +9,7 @@ mod task_batch;
 mod task_schedules;
 mod workspace;
 use serde_json::{json, Value};
-use sqlx::{Connection, Row, SqliteConnection};
+use sqlx::{Connection, SqliteConnection};
 use std::{
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
@@ -106,36 +106,128 @@ async fn restore_snapshot(
         .map_err(|e| e.to_string())
 }
 
+const SAMPLE_BACKUP: &str = "sample-workspace-before-import";
+
+fn sample_snapshot() -> &'static Value {
+    static EXAMPLE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    EXAMPLE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../examples/generic.json"))
+            .expect("bundled workspace sample")
+    })
+}
+
+fn has_sample_records(document: &Value) -> bool {
+    TABLES.iter().any(|(table, _)| {
+        document[*table].as_array().is_some_and(|rows| {
+            sample_snapshot()[*table]
+                .as_array()
+                .is_some_and(|sample_rows| {
+                    rows.iter()
+                        .any(|row| sample_rows.iter().any(|sample| row["id"] == sample["id"]))
+                })
+        })
+    })
+}
+
+async fn sample_backup(conn: &mut SqliteConnection) -> accounts::Result<Option<String>> {
+    sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
+        .bind(SAMPLE_BACKUP)
+        .fetch_optional(conn)
+        .await
+        .map_err(|_| "无法读取示例状态".into())
+}
+
+#[tauri::command]
+async fn workspace_sample_status(
+    app: tauri::AppHandle,
+    session: String,
+) -> accounts::Result<&'static str> {
+    let account = accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
+    let mut tx = conn.begin().await.map_err(|_| "无法读取示例状态")?;
+    if sample_backup(&mut tx).await?.is_some() {
+        return Ok("active");
+    }
+    let document = assistant_operations::load(&mut tx).await?;
+    Ok(if has_sample_records(&document) {
+        "legacy"
+    } else {
+        "none"
+    })
+}
+
+#[tauri::command]
+async fn workspace_sample(
+    app: tauri::AppHandle,
+    session: String,
+    activate: bool,
+) -> accounts::Result<String> {
+    let account = accounts::lease(&app, &session).await?;
+    let mut conn = account.connect().await?;
+    restore_data(
+        &mut conn,
+        &account.dir,
+        activate.then(|| sample_snapshot().clone()),
+        activate,
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 async fn restore_inner(
     conn: &mut SqliteConnection,
     dir: &Path,
     snapshot: Value,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    validate_snapshot(&snapshot)?;
+    restore_data(conn, dir, Some(snapshot), false).await
+}
+
+async fn restore_data(
+    conn: &mut SqliteConnection,
+    dir: &Path,
+    snapshot: Option<Value>,
+    activate_sample: bool,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+    let existing = sample_backup(&mut tx).await?;
+    let withdrawing = snapshot.is_none();
+    let snapshot = match snapshot {
+        Some(doc) => doc,
+        None => serde_json::from_str(existing.as_deref().ok_or("找不到此示例导入之前的备份")?)?,
+    };
+    validate_snapshot(&snapshot)?;
+    let mut old = assistant_operations::load(&mut tx).await?;
+    if activate_sample && (existing.is_some() || has_sample_records(&old)) {
+        return Err("当前已在使用示例，请先撤回".into());
+    }
     let exported_at: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')")
         .fetch_one(&mut *tx)
         .await?;
-    let mut old = json!({"format":"local-workbench","version":1,"exported_at":exported_at});
-    for (table, columns) in TABLES {
-        let rows = sqlx::query(&format!("SELECT {} FROM {}", columns.join(","), table))
-            .fetch_all(&mut *tx)
+    old["format"] = json!("local-workbench");
+    old["version"] = json!(1);
+    old["exported_at"] = json!(exported_at);
+    let backup_path = save_restore_backup(dir, &old)?;
+    replace_rows(&mut tx, &snapshot).await?;
+    if activate_sample {
+        sqlx::query("INSERT INTO settings(key,value) VALUES (?,?)")
+            .bind(SAMPLE_BACKUP)
+            .bind(serde_json::to_string(&old)?)
+            .execute(&mut *tx)
             .await?;
-        let mut values = Vec::new();
-        for row in rows {
-            let mut object = serde_json::Map::new();
-            for col in *columns {
-                object.insert(
-                    (*col).to_string(),
-                    row.try_get::<Option<String>, _>(*col)?
-                        .map(Value::String)
-                        .unwrap_or(Value::Null),
-                );
-            }
-            values.push(Value::Object(object));
-        }
-        old[*table] = Value::Array(values);
+    } else if withdrawing || existing.is_some() {
+        sqlx::query("DELETE FROM settings WHERE key=?")
+            .bind(SAMPLE_BACKUP)
+            .execute(&mut *tx)
+            .await?;
     }
+    tx.commit().await?;
+    Ok(backup_path.to_string_lossy().to_string())
+}
+
+fn save_restore_backup(
+    dir: &Path,
+    snapshot: &Value,
+) -> Result<std::path::PathBuf, Box<dyn std::error::Error + Send + Sync>> {
     let backup_dir = dir.join("backups");
     std::fs::create_dir_all(&backup_dir)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
@@ -144,12 +236,10 @@ async fn restore_inner(
         uuid::Uuid::new_v4()
     ));
     let mut backup = tempfile::NamedTempFile::new_in(&backup_dir)?;
-    std::io::Write::write_all(&mut backup, &serde_json::to_vec_pretty(&old)?)?;
+    std::io::Write::write_all(&mut backup, &serde_json::to_vec_pretty(snapshot)?)?;
     backup.as_file().sync_all()?;
     backup.persist_noclobber(&backup_path)?;
-    replace_rows(&mut tx, &snapshot).await?;
-    tx.commit().await?;
-    Ok(backup_path.to_string_lossy().to_string())
+    Ok(backup_path)
 }
 
 fn validate_snapshot(snapshot: &Value) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -251,6 +341,7 @@ pub fn run() {
             accounts::auth_change_password_complete,
             accounts::auth_delete_cloud_account,
             accounts::auth_avatar,
+            accounts::auth_refresh_avatar,
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_set_enabled,
             cloud_sync::cloud_sync_upload,
@@ -261,6 +352,8 @@ pub fn run() {
             workspace::workspace_read_backup,
             workspace::workspace_write_backup,
             restore_snapshot,
+            workspace_sample_status,
+            workspace_sample,
             data_directory,
             task_batch::batch_tasks,
             task_schedules::save_task_schedules,
@@ -293,7 +386,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlx::sqlite::SqliteConnectOptions;
+    use sqlx::{sqlite::SqliteConnectOptions, Row};
     use std::str::FromStr;
     #[test]
     fn restore_preserves_archives_and_accepts_legacy_json() {

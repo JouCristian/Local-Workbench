@@ -107,6 +107,7 @@ for (const migration of [
   '20261201000000_workbench_accounts.sql',
   '20261202000000_workbench_sync.sql',
   '20261203000000_workbench_unified_email_accounts.sql',
+  '20261203000002_workbench_profile_avatars.sql',
 ]) {
   await pg.exec(await readFile(join('supabase/migrations', migration), 'utf8'));
 }
@@ -461,6 +462,40 @@ const supabaseServer = createServer(async (req, res) => {
       }
     }
 
+    if (url.pathname === '/rest/v1/workbench_profile_avatars') {
+      const owner = url.searchParams.get('owner_id')?.replace(/^eq\./, '');
+      const tag = url.searchParams.get('image_etag')?.replace(/^eq\./, '') ?? null;
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req);
+        await withPg(pgRole, activeSess, () =>
+          pg.query(
+            'INSERT INTO public.workbench_profile_avatars(owner_id,image) VALUES($1,$2) ON CONFLICT (owner_id) DO UPDATE SET image=excluded.image',
+            [body.owner_id, body.image],
+          ),
+        );
+        res.writeHead(201, cors);
+        res.end();
+        return;
+      }
+      const rows = await withPg(
+        pgRole,
+        activeSess,
+        async () =>
+          (
+            await pg.query(
+              'SELECT image,image_etag FROM public.workbench_profile_avatars WHERE owner_id=$1 AND ($2::text IS NULL OR image_etag=$2)',
+              [owner, tag],
+            )
+          ).rows,
+      );
+      if (maybeSingle) {
+        res.writeHead(200, { ...cors, 'content-type': 'application/json' });
+        res.end(JSON.stringify(rows[0] ?? null));
+        return;
+      }
+      return sendJson(200, rows);
+    }
+
     if (url.pathname === '/rest/v1/workbench_workspace_snapshots' && req.method === 'GET') {
       const eqOwner = url.searchParams.get('owner_id')?.replace(/^eq\./, '');
       const rows = await withPg(pgRole, activeSess, async () => {
@@ -510,6 +545,7 @@ execFileSync(
       VITE_SUPABASE_URL: supabaseOrigin,
       VITE_SUPABASE_PUBLISHABLE_KEY: TEST_PUBLISHABLE_KEY,
       VITE_WORKBENCH_TEST_LOCAL_AUTH: '1',
+      VITE_WORKBENCH_TURNSTILE_SITE_KEY: '',
     },
   },
 );
@@ -574,6 +610,18 @@ await pg.query(
 );
 
 const snapshot = JSON.parse(await readFile('examples/generic.json', 'utf8'));
+// Use representative records without reusing the sample import marker IDs.
+const businessTables = ['projects', 'stages', 'tasks', 'schedules', 'events'];
+const ids = new Map(
+  businessTables.flatMap((table) => snapshot[table].map(({ id }) => [id, randomUUID()])),
+);
+for (const table of businessTables) {
+  for (const row of snapshot[table]) {
+    for (const key of ['id', 'project_id', 'stage_id', 'task_id']) {
+      if (ids.has(row[key])) row[key] = ids.get(row[key]);
+    }
+  }
+}
 const stamp = new Date().toISOString();
 const today = new Intl.DateTimeFormat('sv-SE').format(new Date());
 for (const schedule of snapshot.schedules) schedule.completed_at = stamp;
@@ -740,6 +788,14 @@ async function startDesktop(dataDir, { offline = false } = {}) {
   await page.waitForURL((url) => url.protocol !== 'about:', { waitUntil: 'domcontentloaded' });
   if (testDesktopCaptcha) {
     await page.route('https://workbench.zoujunyispace.cn/security-check.html?*', async (route) => {
+      const centered = await page.getByRole('dialog', { name: '人机验证' }).evaluate((dialog) => {
+        const r = dialog.getBoundingClientRect();
+        return (
+          Math.abs(r.left + r.width / 2 - innerWidth / 2) <= 1 &&
+          Math.abs(r.top + r.height / 2 - innerHeight / 2) <= 1
+        );
+      });
+      if (!centered) pageIssues.push('Captcha dialog is not centered in the Windows viewport');
       const { searchParams } = new URL(route.request().url());
       const token = `desktop-challenge-${randomUUID()}`;
       desktopCaptchaTokens.add(token);
@@ -904,7 +960,17 @@ try {
     },
   });
   await button('设置').click();
-  assert.equal(await button('授权同步').count(), 0, 'no secondary cloud sync password dialog');
+  const legacyManual = await invoke('cloud_sync_upload', { session: jcSession.token });
+  assert.equal(
+    legacyManual.phase,
+    'disabled',
+    'old manual consent cannot authorize automatic upload',
+  );
+  const jcSwitch = page.getByRole('switch', { name: '云端同步' });
+  assert.equal(await jcSwitch.getAttribute('aria-checked'), 'false');
+  await jcSwitch.click();
+  await button('开启自动同步').click();
+  await page.getByText(/最近同步.*自动同步/).waitFor();
   const jcSyncResult = await invoke('cloud_sync_upload', { session: jcSession.token });
   assert.equal(jcSyncResult.phase, 'ready');
   const jcSnapRow = (
@@ -1079,9 +1145,6 @@ try {
   const syncSwitch = page.getByRole('switch', { name: '云端同步' });
   assert.equal(await syncSwitch.getAttribute('aria-checked'), 'false');
   await syncSwitch.click();
-  await button('授权手动上传').click();
-  await page.getByText('已授权手动上传，点击「立即同步」上传当前数据。').waitFor();
-  await page.waitForTimeout(900);
   assert.equal(
     (
       await pg.query(
@@ -1091,8 +1154,25 @@ try {
     ).rows.length,
     0,
   );
-  await button('立即同步').click();
-  await page.getByText(/最近同步.*手动上传/).waitFor();
+  await button('开启自动同步').click();
+  await page.getByText(/最近同步.*自动同步/).waitFor();
+  assert.equal(await button('立即同步').count(), 0);
+
+  await button('导入示例').click();
+  await button('备份并导入示例').click();
+  await button('撤回示例').waitFor();
+  await page.getByText('正在使用示例，自动同步已暂停。').waitFor();
+  const sampleState = await invoke('cloud_sync_upload', { session: aliceBoot.token });
+  assert.equal(sampleState.phase, 'sample');
+  await button('撤回示例').click();
+  await button('恢复原工作台').click();
+  await button('导入示例').waitFor();
+  const restoredTasks = await invoke('workspace_read', {
+    session: aliceBoot.token,
+    operation: 'tasks',
+    values: [],
+  });
+  assert.equal(restoredTasks[0].title, aliceInitialTitle);
 
   await iphone.getByLabel('邮箱', { exact: true }).fill(aliceEmail);
   await iphone.getByLabel('密码', { exact: true }).fill(alicePassword);
@@ -1104,6 +1184,39 @@ try {
   await mobileTab('工作台').click();
   await iphone.getByText(aliceInitialTitle, { exact: true }).first().waitFor();
   assert.equal(await iphone.getByText(jcAddedTitle, { exact: true }).count(), 0);
+
+  const avatarFixture = makeValidPng();
+  const uploadedAvatar = await invoke('auth_avatar', {
+    session: aliceBoot.token,
+    data: avatarFixture.toString('base64'),
+  });
+  assert.match(uploadedAvatar.avatar, /^data:image\/png;base64,/);
+  await iphone.goto(`${mobileOrigin}/#/me/profile`);
+  await iphone.locator('.me-profile-hero img[src^="data:image/"]').waitFor();
+  await iphone.getByRole('button', { name: '头像', exact: true }).click();
+  await iphone.getByLabel('选择图片').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: avatarFixture,
+  });
+  await iphone.getByRole('button', { name: '保存头像' }).click();
+  await iphone.getByText('头像已更新。').waitFor();
+  await iphone.getByRole('button', { name: '头像', exact: true }).click();
+  await iphone.getByRole('button', { name: '恢复默认头像' }).click();
+  await iphone.getByText('已恢复默认头像。').waitFor();
+  await invoke('auth_refresh_avatar', { session: aliceBoot.token });
+  assert.equal((await invoke('auth_bootstrap')).login.profile.avatar, null);
+  assert.equal(
+    (
+      await pg.query(
+        'SELECT count(*)::int AS total FROM public.workbench_profile_avatars WHERE owner_id=$1',
+        [jcCloudUid],
+      )
+    ).rows[0].total,
+    0,
+  );
+  await iphone.getByRole('link', { name: '我的', exact: true }).click();
+  await mobileTab('工作台').click();
 
   // Edit task on Windows -> upload -> switch tabs on iPhone -> immediately sees updated task!
   const aliceEditedTitle = 'Alice Windows 编辑后切页刷新任务 v2';
@@ -1294,17 +1407,20 @@ try {
   );
   await button('设置').click();
   await page.getByRole('switch', { name: '云端同步' }).click();
-  await button('授权手动上传').click();
-  await button('立即同步').waitFor();
-  const emptyUploadAttempt = await call('cloud_sync_upload', { session: secondPcAlice.token });
-  assert.equal(emptyUploadAttempt.ok, false);
-  assert.match(emptyUploadAttempt.error, /空本地工作区已禁止上传/);
-
-  await button('立即同步').click();
-  await page
-    .getByRole('alert')
-    .getByText(/空本地工作区已禁止上传/)
-    .waitFor();
+  await button('开启自动同步').click();
+  await page.getByText(/最近同步.*自动同步/).waitFor();
+  await button('总览').click();
+  await page.getByText(aliceEditedTitle, { exact: true }).first().waitFor();
+  const downloadedTasks = await invoke('workspace_read', {
+    session: secondPcAlice.token,
+    operation: 'tasks',
+    values: [],
+  });
+  assert.equal(downloadedTasks[0].title, aliceEditedTitle);
+  assert.equal(
+    (await invoke('cloud_sync_upload', { session: secondPcAlice.token })).phase,
+    'ready',
+  );
 
   // Verify cloud snapshot in PGlite is completely untouched at aliceExpectedRevision with Alice's task!
   const preservedAliceSnap = (
@@ -1318,7 +1434,7 @@ try {
 
   assert.deepEqual(pageIssues, []);
   console.log(
-    'PASS Windows Tauri + iPhone WebKit + Real PGlite E2E: email OTP signup, duplicate/rate-limit/expiry, mid-close resume, OTP/recovery API rejection, cross-end login & tab-switch sync, offline remembered session, password reset session revocation, single-name rename, 2-account isolation, JouCristian lossless takeover (rev 2->3), and empty-workspace overwrite protection.',
+    'PASS Windows Tauri + iPhone WebKit + Real PGlite E2E: email OTP signup, duplicate/rate-limit/expiry, mid-close resume, OTP/recovery API rejection, cross-end login & tab-switch sync, offline remembered session, password reset session revocation, single-name rename, 2-account isolation, JouCristian lossless takeover (rev 2->3), empty-workspace hydration, reversible sample mode and cross-device avatars.',
   );
 } finally {
   await stopDesktop().catch(() => {});

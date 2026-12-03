@@ -31,21 +31,32 @@ export function useCloudWorkspace(
     if (!online) return;
     const owner = uid;
     let controller: AbortController;
+    let revision: number | undefined;
     function refresh() {
       if (document.visibilityState === 'hidden') return;
       controller?.abort();
       controller = new AbortController();
       const { signal } = controller;
-      void readSyncedWorkspace(owner, signal)
+      void readSyncedWorkspace(owner, signal, revision)
         .then(async (row) => {
           if (signal.aborted) return;
+          if (row === undefined) {
+            setCurrent((previous) =>
+              previous?.uid === owner && previous.view.phase === 'error'
+                ? { ...previous, view: { ...previous.view, phase: 'ready' } }
+                : previous,
+            );
+            return;
+          }
           if (row === null) {
+            revision = undefined;
             setCurrent({ uid: owner, view: { phase: 'empty' } });
             return;
           }
           const { syncedWorkspaceSchema } = await import('./cloud-workspace-schema');
           if (signal.aborted) return;
           const receipt = syncedWorkspaceSchema.parse(row);
+          revision = receipt.revision;
           setCurrent((previous) => {
             if (
               previous?.uid === owner &&
@@ -74,10 +85,12 @@ export function useCloudWorkspace(
         });
     }
     refresh();
+    const interval = window.setInterval(refresh, 15000);
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('pageshow', refresh);
     return () => {
       controller?.abort();
+      window.clearInterval(interval);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', refresh);
     };

@@ -29,7 +29,7 @@ import { parseSnapshot, type Snapshot } from '../domain/model';
 import { localDate } from '../domain/dates';
 import { Confirm } from '../components/Modal';
 import type { useCloudSync } from '../data/cloud-sync';
-import example from '../../examples/generic.json';
+import { sessionInvoke } from '../data/session';
 import { accents } from '../domain/preferences';
 
 export function Settings({
@@ -52,6 +52,7 @@ export function Settings({
     accent,
     setAccent,
     restore,
+    reload,
     notify,
     report,
     busy,
@@ -62,12 +63,26 @@ export function Settings({
     [working, setWorking] = useState(false),
     [result, setResult] = useState('');
   const [syncConsent, setSyncConsent] = useState(false);
-  const { refresh: refreshSync } = cloudSync;
+  const [sample, setSample] = useState<'active' | 'legacy' | 'none'>();
+  const [sampleAction, setSampleAction] = useState<'import' | 'withdraw'>();
+  useEffect(() => {
+    let current = true;
+    void sessionInvoke<typeof sample>('workspace_sample_status').then(
+      (status) => {
+        if (current) setSample(status);
+      },
+      (cause) => {
+        if (current) report(cause);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [data]);
   useEffect(() => {
     repository.directory().then(setDirectory).catch(report);
     getVersion().then(setVersion).catch(report);
-    void refreshSync();
-  }, [refreshSync]);
+  }, []);
 
   const syncStatus = cloudSync.status;
   const syncAvailable = syncStatus && !['unconfigured', 'unlinked'].includes(syncStatus.phase);
@@ -79,11 +94,13 @@ export function Settings({
         ? '当前工作空间尚未绑定云端账户。'
         : syncStatus.phase === 'disabled'
           ? syncStatus.synced_at
-            ? '已暂停上传。云端保留上次同步的数据。'
-            : '尚未授权上传此设备的工作台数据。'
-          : syncStatus.synced_at
-            ? `最近同步 ${new Date(syncStatus.synced_at).toLocaleString('zh-CN')} · 手动上传`
-            : '已授权手动上传，点击「立即同步」上传当前数据。';
+            ? '自动同步已关闭。云端保留上次同步的数据。'
+            : '开启后，此设备会自动与云端同步。'
+          : syncStatus.phase === 'sample'
+            ? '正在使用示例，自动同步已暂停。'
+            : syncStatus.synced_at
+              ? `最近同步 ${new Date(syncStatus.synced_at).toLocaleString('zh-CN')} · 自动同步`
+              : '已开启自动同步。';
 
   async function exportFile(backup: boolean) {
     setWorking(true);
@@ -104,11 +121,12 @@ export function Settings({
       setWorking(false);
     }
   }
-  async function importFile() {
+  async function importFile(fromSample = false) {
     setWorking(true);
     try {
       const path = await open({
-        title: '导入或恢复工作台',
+        title: fromSample ? '选择导入示例前的备份' : '导入或恢复工作台',
+        defaultPath: fromSample ? `${await repository.directory()}\\backups` : undefined,
         multiple: false,
         directory: false,
         filters: [{ name: 'Local Workbench JSON', extensions: ['json'] }],
@@ -258,35 +276,26 @@ export function Settings({
             <div>
               <h3>云端同步</h3>
               <p id="cloud-sync-status" role="status">
-                {cloudSync.busy ? '正在处理同步…' : syncHint}
+                {cloudSync.changing ? '正在保存同步设置…' : syncHint}
               </p>
             </div>
             {syncAvailable && (
-              <div className="button-group">
-                {syncStatus.phase === 'ready' && (
-                  <button
-                    type="button"
-                    disabled={cloudSync.busy}
-                    onClick={() => void cloudSync.upload()}
-                  >
-                    立即同步
-                  </button>
-                )}
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label="云端同步"
-                  aria-checked={syncStatus.enabled}
-                  aria-describedby="cloud-sync-status"
-                  disabled={cloudSync.busy}
-                  onClick={() => {
-                    if (syncStatus.enabled) void cloudSync.setEnabled(false);
-                    else setSyncConsent(true);
-                  }}
-                >
-                  {syncStatus.enabled ? '已开启' : '已关闭'}
-                </button>
-              </div>
+              <SquishSwitch
+                ariaLabel="云端同步"
+                ariaDescribedBy="cloud-sync-status"
+                width={44}
+                height={26}
+                trackColor="var(--scroll-thumb)"
+                trackOnColor="var(--primary)"
+                thumbColor="var(--on-primary)"
+                thumbOnColor="var(--on-primary)"
+                checked={syncStatus.enabled}
+                disabled={cloudSync.changing}
+                onChange={(enabled) => {
+                  if (enabled) setSyncConsent(true);
+                  else void cloudSync.setEnabled(false);
+                }}
+              />
             )}
           </div>
           {cloudSync.error && (
@@ -340,20 +349,23 @@ export function Settings({
               <FileJson size={19} />
             </span>
             <div>
-              <h3>通用示例</h3>
-              <p>不含个人资料的示例，用于熟悉工作流</p>
+              <h3>{sample && sample !== 'none' ? '撤回示例' : '通用示例'}</h3>
+              <p>
+                {sample === 'active'
+                  ? '恢复导入示例前的数据，示例中的修改会另存备份'
+                  : sample === 'legacy'
+                    ? '此示例由旧版导入，请选择当时留下的原数据备份'
+                    : '不含个人资料的示例，用于熟悉工作流'}
+              </p>
             </div>
             <button
-              disabled={working || busy}
+              disabled={!sample || working || busy}
               onClick={() => {
-                try {
-                  setPending(parseSnapshot(JSON.stringify(example)));
-                } catch (e) {
-                  report(e);
-                }
+                if (sample === 'legacy') void importFile(true);
+                else setSampleAction(sample === 'active' ? 'withdraw' : 'import');
               }}
             >
-              导入示例
+              {sample && sample !== 'none' ? '撤回示例' : '导入示例'}
             </button>
           </div>
           {result && (
@@ -399,14 +411,36 @@ export function Settings({
         {syncConsent && (
           <Confirm
             key="sync-consent"
-            title="授权上传工作台数据"
-            message="开启后，点击「立即同步」会上传此设备的项目、任务、日程及特殊日期至云端。你可随时关闭授权。"
-            label="授权手动上传"
+            title="开启自动云端同步"
+            message="开启后，项目、任务、日程和特殊日期会自动与云端同步。空工作区会先读取已有云端数据。你可随时关闭。"
+            label="开启自动同步"
             danger={false}
             close={() => setSyncConsent(false)}
             action={async () => {
               if (!(await cloudSync.setEnabled(true)))
                 throw new Error('未能保存上传授权，请重试。');
+            }}
+          />
+        )}
+        {sampleAction && (
+          <Confirm
+            key="workspace-sample"
+            title={sampleAction === 'import' ? '导入示例' : '撤回示例'}
+            message={
+              sampleAction === 'import'
+                ? '当前工作台数据会先备份，再替换为示例。使用示例期间会暂停自动同步。'
+                : '将恢复导入示例之前的数据。当前示例及其中的修改会保存为单独的备份。'
+            }
+            label={sampleAction === 'import' ? '备份并导入示例' : '恢复原工作台'}
+            danger={false}
+            close={() => setSampleAction(undefined)}
+            action={async () => {
+              const activate = sampleAction === 'import';
+              const path = await sessionInvoke<string>('workspace_sample', { activate });
+              await reload();
+              setSample(activate ? 'active' : 'none');
+              setResult(`${activate ? '已导入示例' : '已恢复原工作台'}。备份：${path}`);
+              notify(activate ? '示例已导入' : '示例已撤回');
             }}
           />
         )}

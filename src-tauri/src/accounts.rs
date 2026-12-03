@@ -207,6 +207,7 @@ pub struct Accounts {
     active: Arc<RwLock<Option<Session>>>,
     vault: String,
     security: Mutex<()>,
+    avatar_operation: Mutex<Option<(String, String)>>,
     reset_proof: Mutex<Option<ResetProof>>,
     session_notice: Mutex<Option<String>>,
 }
@@ -241,6 +242,7 @@ impl Accounts {
             active: Arc::new(RwLock::new(None)),
             vault,
             security: Mutex::new(()),
+            avatar_operation: Mutex::new(None),
             reset_proof: Mutex::new(None),
             session_notice: Mutex::new(None),
         }
@@ -1820,18 +1822,94 @@ pub async fn auth_delete_cloud_account(
     Ok(())
 }
 
+async fn avatar_token(
+    app: &tauri::AppHandle,
+    account: &Session,
+    cloud: &Cloud,
+) -> Result<(String, Zeroizing<String>)> {
+    let link =
+        cloud_accounts::read_link(&account.dir, &account.uid)?.ok_or("未找到当前账户的云端身份")?;
+    let token = app
+        .state::<CloudSync>()
+        .ensure_access_token(app, account, cloud, &link.cloud_user_id)
+        .await?;
+    Ok((link.cloud_user_id, token))
+}
+
 #[tauri::command]
 pub async fn auth_avatar(
     app: tauri::AppHandle,
     session: String,
     data: Option<String>,
 ) -> Result<Profile> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
     let account = lease(&app, &session).await?;
-    let dir = account.dir.clone();
-    tokio::task::spawn_blocking(move || crate::workspace::set_avatar(&dir, data))
-        .await
-        .map_err(|_| "头像处理失败")??;
-    profile(&mut app.state::<Accounts>().registry().await?, &account).await
+    let accounts = app.state::<Accounts>();
+    let mut cached = accounts.avatar_operation.lock().await;
+    let bytes = tokio::task::spawn_blocking(move || {
+        data.as_deref()
+            .map(crate::workspace::normalize_avatar)
+            .transpose()
+    })
+    .await
+    .map_err(|_| "头像处理失败")??;
+    let cloud = Cloud::load()?;
+    let (uid, token) = avatar_token(&app, &account, &cloud).await?;
+    let image = bytes
+        .as_ref()
+        .map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
+    cloud.save_avatar(&token, &uid, image.as_deref()).await?;
+    *cached = None;
+    crate::workspace::write_avatar(&account.dir, bytes.as_deref())?;
+    profile(&mut accounts.registry().await?, &account).await
+}
+
+#[tauri::command]
+pub async fn auth_refresh_avatar(
+    app: tauri::AppHandle,
+    session: String,
+) -> Result<Option<Profile>> {
+    let account = lease(&app, &session).await?;
+    let accounts = app.state::<Accounts>();
+    let mut cached = accounts.avatar_operation.lock().await;
+    let cloud = Cloud::load()?;
+    let (uid, token) = avatar_token(&app, &account, &cloud).await?;
+    let Some(tag) = cloud.read_avatar_tag(&token, &uid).await? else {
+        // Accounts without a cloud avatar retain their original local image.
+        return Ok(None);
+    };
+    if cached
+        .as_ref()
+        .is_some_and(|(owner, seen)| owner == &uid && seen == &tag)
+    {
+        return Ok(None);
+    }
+    let Some(remote) = cloud.read_avatar(&token, &uid, &tag).await? else {
+        return Ok(None);
+    };
+    let before = crate::workspace::avatar(&account.dir)?;
+    if remote == before {
+        *cached = Some((uid, tag));
+        return Ok(None);
+    }
+    let bytes = tokio::task::spawn_blocking(move || {
+        remote
+            .as_deref()
+            .map(|image| {
+                let (header, data) = image.split_once(',').ok_or("云端头像格式无效")?;
+                if !matches!(header, "data:image/png;base64" | "data:image/jpeg;base64") {
+                    return Err("云端头像格式无效".into());
+                }
+                crate::workspace::normalize_avatar(data)
+            })
+            .transpose()
+    })
+    .await
+    .map_err(|_| "头像处理失败")??;
+    crate::workspace::write_avatar(&account.dir, bytes.as_deref())?;
+    let next = profile(&mut accounts.registry().await?, &account).await?;
+    *cached = Some((uid, tag));
+    Ok((next.avatar != before).then_some(next))
 }
 
 pub fn outside_data(root: &Path, path: &Path) -> Result<()> {

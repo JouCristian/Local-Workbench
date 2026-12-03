@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Copy,
   Fingerprint,
-  HardDrive,
   LockKeyhole,
   LogOut,
   Mail,
@@ -449,21 +448,6 @@ export function Profile({
             })
           }
         />
-        {profile.uid !== profile.cloud_uid && (
-          <AccountRow
-            label="本地工作空间 UID"
-            value={profile.uid}
-            icon={HardDrive}
-            copy
-            copyLabel="复制本地工作空间 UID"
-            action={() =>
-              void act(async () => {
-                await navigator.clipboard.writeText(profile.uid);
-                notify('本地工作空间 UID 已复制');
-              })
-            }
-          />
-        )}
       </motion.section>
 
       <motion.section

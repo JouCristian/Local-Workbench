@@ -1,5 +1,5 @@
 use crate::accounts::Result;
-use reqwest::{Client, RequestBuilder, Response, StatusCode, Url};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{io::Write, path::Path, time::Duration};
@@ -622,6 +622,78 @@ impl Cloud {
             account_name: profile.account_name,
             legacy_approved,
         }))
+    }
+
+    pub(crate) async fn read_avatar_tag(&self, token: &str, uid: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct AvatarTag {
+            image_etag: String,
+        }
+        let response = send(
+            self.request(
+                Method::GET,
+                "/rest/v1/workbench_profile_avatars",
+                Some(token),
+            )
+            .query(&[
+                ("owner_id", format!("eq.{uid}")),
+                ("select", "image_etag".into()),
+            ]),
+        )
+        .await?;
+        let rows: Vec<AvatarTag> = read(response).await?;
+        Ok(rows.into_iter().next().map(|row| row.image_etag))
+    }
+
+    pub(crate) async fn read_avatar(
+        &self,
+        token: &str,
+        uid: &str,
+        tag: &str,
+    ) -> Result<Option<Option<String>>> {
+        #[derive(Deserialize)]
+        struct Avatar {
+            image: Option<String>,
+        }
+        let response = send(
+            self.request(
+                Method::GET,
+                "/rest/v1/workbench_profile_avatars",
+                Some(token),
+            )
+            .query(&[
+                ("owner_id", format!("eq.{uid}")),
+                ("image_etag", format!("eq.{tag}")),
+                ("select", "image".into()),
+            ]),
+        )
+        .await?;
+        let rows: Vec<Avatar> = read(response).await?;
+        Ok(rows.into_iter().next().map(|row| row.image))
+    }
+
+    pub(crate) async fn save_avatar(
+        &self,
+        token: &str,
+        uid: &str,
+        image: Option<&str>,
+    ) -> Result<()> {
+        let response = send(
+            self.request(
+                Method::POST,
+                "/rest/v1/workbench_profile_avatars",
+                Some(token),
+            )
+            .query(&[("on_conflict", "owner_id")])
+            .header("Prefer", "resolution=merge-duplicates,return=minimal")
+            .json(&json!({"owner_id":uid,"image":image})),
+        )
+        .await?;
+        if response.status().is_success() {
+            Ok(())
+        } else {
+            Err("云端未能保存头像，请检查网络和头像同步服务后重试".into())
+        }
     }
 
     async fn find_profile(&self, token: &str, uid: &str) -> Result<Option<CloudProfile>> {

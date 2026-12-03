@@ -110,6 +110,7 @@ export const accountApi = {
   logout: () => sessionInvoke<void>('auth_logout'),
   profile: (name: string) => sessionInvoke<AccountProfile>('auth_update_profile', { name }),
   avatar: (data: string | null) => sessionInvoke<AccountProfile>('auth_avatar', { data }),
+  refreshAvatar: () => sessionInvoke<AccountProfile | null>('auth_refresh_avatar'),
   changePasswordStart: async () =>
     sessionInvoke<string>('auth_change_password_start', {
       captchaToken: await requestAuthCaptcha(),

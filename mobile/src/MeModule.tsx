@@ -53,6 +53,45 @@ import './me.css';
 
 const GITHUB_URL = 'https://github.com/JouCristian/Local-Workbench';
 
+async function prepareAvatar(file: File) {
+  if (file.size > 5 * 1024 * 1024) throw new Error('图片须在 5 MB 以内。');
+  if (
+    !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) &&
+    (file.type || !/\.(png|jpe?g|webp)$/i.test(file.name))
+  ) {
+    throw new Error('请选择 PNG、JPG 或 WebP 图片。');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode().catch(() => {
+      throw new Error('无法读取这张图片。');
+    });
+    const size = Math.min(image.naturalWidth, image.naturalHeight);
+    if (!size || Math.max(image.naturalWidth, image.naturalHeight) > 4096)
+      throw new Error('图片边长须在 4096 像素以内。');
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('无法处理这张图片。');
+    context.drawImage(
+      image,
+      (image.naturalWidth - size) / 2,
+      (image.naturalHeight - size) / 2,
+      size,
+      size,
+      0,
+      0,
+      256,
+      256,
+    );
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export function BrandMark({
   resolvedTheme,
   size = 26,
@@ -261,7 +300,10 @@ export function MeHomePage({
       </header>
 
       <a href={meLinks['me-profile']} className="me-profile-card">
-        <DefaultAvatar size="md" url={profile && cloudAvatar(profile.avatar_url)} />
+        <DefaultAvatar
+          size="md"
+          url={profile && cloudAvatar(profile.avatar_url, profile.avatar_image)}
+        />
         <div className="me-profile-meta">
           <div className="me-profile-name-row">
             <strong>{profile?.account_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
@@ -426,7 +468,10 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | 'delete' | null>(null);
+  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | 'delete' | 'avatar' | null>(
+    null,
+  );
+  const [avatarDraft, setAvatarDraft] = useState<string>();
   const [pwdChangeSent, setPwdChangeSent] = useState(false);
 
   useEffect(() => {
@@ -1170,7 +1215,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   }
 
   const { profile } = state;
-  const avatar = cloudAvatar(profile.avatar_url);
+  const avatar = cloudAvatar(profile.avatar_url, profile.avatar_image);
   return (
     <div className="me-page me-subpage">
       <div className="me-profile-hero">
@@ -1183,6 +1228,12 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           icon={<User />}
           label="头像"
           trailing={<DefaultAvatar size="sm" key={avatar ?? profile.id} url={avatar} />}
+          chevron
+          onClick={() => {
+            setError('');
+            setAvatarDraft(undefined);
+            setActiveSheet('avatar');
+          }}
         />
         <SettingsRow
           icon={<AtSign />}
@@ -1197,7 +1248,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         <SettingsRow icon={<Mail />} label="邮箱" value={profile.email} />
         <SettingsRow
           icon={<Link2 />}
-          label="云端 UID"
+          label="账户 UID"
           value={<span className="me-cloud-uid">{profile.id}</span>}
         />
       </SettingsGroup>
@@ -1240,6 +1291,80 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         <p role="alert" className="me-page-footnote">
           {error}
         </p>
+      )}
+
+      {activeSheet === 'avatar' && (
+        <MobileSheet
+          title="更换头像"
+          onDismiss={() => {
+            if (!busy) setActiveSheet(null);
+          }}
+        >
+          <form
+            className="me-cloud-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (avatarDraft)
+                void run(async () => {
+                  await cloud.updateAvatar(avatarDraft);
+                  setActiveSheet(null);
+                });
+            }}
+          >
+            <div className="me-profile-hero">
+              <DefaultAvatar
+                size="lg"
+                key={avatarDraft ?? avatar ?? profile.id}
+                url={avatarDraft ?? avatar}
+              />
+            </div>
+            <label>
+              选择图片
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                disabled={busy}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = '';
+                  if (file)
+                    void run(async () => {
+                      setAvatarDraft(undefined);
+                      setAvatarDraft(await prepareAvatar(file));
+                    });
+                }}
+              />
+            </label>
+            <p className="me-sheet-text">保存后会同步到同一账户的其他设备。</p>
+            {error && (
+              <p role="alert" className="me-sheet-text">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              className="workbench-detail-button"
+              disabled={!avatarDraft || busy}
+            >
+              保存头像
+            </button>
+            {avatar && (
+              <button
+                type="button"
+                className="workbench-detail-button"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await cloud.updateAvatar(null);
+                    setActiveSheet(null);
+                  })
+                }
+              >
+                恢复默认头像
+              </button>
+            )}
+          </form>
+        </MobileSheet>
       )}
 
       {activeSheet === 'name' && (
@@ -1814,8 +1939,8 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
           <Monitor />
         </div>
         <div className="me-info-copy">
-          <strong>单向同步</strong>
-          <p>在 Windows 授权并手动上传，在手机切换页面查看最新同步记录。</p>
+          <strong>工作台同步</strong>
+          <p>Windows 开启同步后自动收发工作台数据，手机会定期刷新同步结果。</p>
         </div>
       </div>
     </div>

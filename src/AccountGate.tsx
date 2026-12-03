@@ -133,6 +133,40 @@ export function AccountGate() {
     };
   }, [profile?.uid, checkOnlineSession, expireToWelcome]);
 
+  useEffect(() => {
+    if (!profile) return;
+    const uid = profile.uid;
+    let active = true;
+    let pending = false;
+    const refresh = () => {
+      if (!active || pending || !navigator.onLine || document.hidden) return;
+      pending = true;
+      void accountApi
+        .refreshAvatar()
+        .then((next) => {
+          if (active && next?.uid === uid) {
+            setProfile((current) =>
+              current?.uid === uid ? { ...current, avatar: next.avatar } : current,
+            );
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          pending = false;
+        });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 20000);
+    window.addEventListener('focus', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [profile?.uid]);
+
   async function logout() {
     await accountApi.logout();
     attachSession(null);

@@ -10,7 +10,7 @@
 | Windows 本地账户映射与记住登录 | `accounts.db`（保留 6 列 `accounts` 兼容回退，新增 `cloud_accounts`）+ Windows 凭据管理器 | 记住登录凭据与同步续期令牌存入系统凭据管理器（30 天离线有效期，回网自动重验）               |
 | Windows 业务数据与本地头像     | `workspaces/<local_user_id>/workbench.db`、`avatar.png`                                   | 新账户默认 `local_user_id = cloud_user_id`；`JouCristian` 沿用已确认的原 `local_user_id`    |
 | 本机配对与同步游标             | `workspaces/<local_user_id>/cloud-link-v1.json`、`cloud-sync-v1.json`                     | 原子写入，禁止覆盖冲突；空本地库在发现云端已有快照时禁止覆盖                                |
-| 云端工作台快照                 | `public.workbench_workspace_snapshots`                                                    | Windows 单向条件版本上传（上限 8 MB），iPhone 切页与回到前台只读刷新                        |
+| 云端工作台快照                 | `public.workbench_workspace_snapshots`                                                    | Windows 经授权自动读取与按版本上传（上限 8 MB），iPhone 前台、切页时只读刷新                        |
 
 ### 权限边界与会话隔离
 

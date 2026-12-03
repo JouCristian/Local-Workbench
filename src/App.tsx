@@ -68,7 +68,7 @@ export default function App({
   onLogout: () => Promise<void>;
 }) {
   const { data, loading, error, toast, reload, report } = useStore();
-  const cloudSync = useCloudSync();
+  const cloudSync = useCloudSync(data, !loading, reload);
   const [page, setPage] = useState('dashboard'),
     [editor, setEditor] = useState<EditorSpec | null>(null),
     [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);

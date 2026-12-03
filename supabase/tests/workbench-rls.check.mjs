@@ -119,6 +119,12 @@ test('production Workbench SQL enforces PostgreSQL ACLs, AMR session limits, and
         'utf8',
       ),
     );
+    await db.exec(
+      await readFile(
+        new URL('../migrations/20261203000002_workbench_profile_avatars.sql', import.meta.url),
+        'utf8',
+      ),
+    );
     const signupHook = 'SELECT workbench_private.restrict_workbench_signup($1::jsonb) AS decision';
     const signup = (email) => [JSON.stringify({ user: { email } })];
     const denied = { error: { http_code: 403, message: 'workbench_signup_restricted' } };
@@ -332,9 +338,29 @@ test('production Workbench SQL enforces PostgreSQL ACLs, AMR session limits, and
       { cloud_user_id: b, local_user_id: b, account_name: 'Bob', legacy_approved: false },
     ]);
 
+    const avatars = 'SELECT owner_id, image FROM public.workbench_profile_avatars';
+    const upsertAvatar =
+      'INSERT INTO public.workbench_profile_avatars(owner_id,image) VALUES($1,$2) ON CONFLICT (owner_id) DO UPDATE SET image=excluded.image';
+    const image = 'data:image/png;base64,AA==';
+    await fails(upsertAvatar, [newcomer, image], '42501');
+    await as('authenticated', newcomer, ['otp']);
+    assert.deepEqual(await rows(avatars), []);
+    await fails(upsertAvatar, [newcomer, image], '42501');
+    await as('authenticated', newcomer, ['password']);
+    await fails(upsertAvatar, [newcomer, 'data:image/svg+xml;base64,AA=='], '23514');
+    await db.query(upsertAvatar, [newcomer, image]);
+    assert.deepEqual(await rows(avatars), [{ owner_id: newcomer, image }]);
+    await db.query(upsertAvatar, [newcomer, null]);
+    assert.deepEqual(await rows(avatars), [{ owner_id: newcomer, image: null }]);
+    await as('authenticated', b, ['password']);
+    assert.deepEqual(await rows(avatars), []);
+    await as('anon');
+    await fails(avatars, [], '42501');
+
     // Hard deletion of a fixture Auth identity clears only its cloud profile and snapshot.
     await db.exec('RESET ROLE');
     await db.query('DELETE FROM auth.users WHERE id=$1', [newcomer]);
+    assert.deepEqual(await rows(avatars), []);
     assert.deepEqual(await rows('SELECT id FROM public.workbench_profiles ORDER BY id'), [
       { id: a },
       { id: b },

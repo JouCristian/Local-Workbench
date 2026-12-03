@@ -15,6 +15,7 @@ export interface CloudProfile {
   account_name: string;
   display_name: string;
   avatar_url: string | null;
+  avatar_image?: string | null;
   email: string;
 }
 
@@ -61,7 +62,13 @@ async function getTransientClient(): Promise<SupabaseClient> {
   return transientClient;
 }
 
-export function cloudAvatar(url: string | null) {
+export function cloudAvatar(url: string | null, image?: string | null) {
+  if (image !== undefined)
+    return image &&
+      image.length <= 400000 &&
+      /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/.test(image)
+      ? image
+      : undefined;
   if (!url || !client) return;
   try {
     const image = new URL(url);
@@ -385,6 +392,7 @@ export interface CloudAccount {
   changePasswordComplete(code: string, newPassword: string): Promise<void>;
   completeLinkPassword(password: string): Promise<void>;
   updateAccountName(name: string): Promise<void>;
+  updateAvatar(image: string | null): Promise<void>;
   setup(name: string): Promise<void>;
   deleteAccount(password: string): Promise<void>;
   logout(): Promise<void>;
@@ -397,9 +405,23 @@ function requireClient() {
   return client;
 }
 
-export async function readSyncedWorkspace(uid: string, signal: AbortSignal): Promise<unknown> {
-  const result = await requireClient()
-    .from('workbench_workspace_snapshots')
+export async function readSyncedWorkspace(
+  uid: string,
+  signal: AbortSignal,
+  revision?: number,
+): Promise<unknown> {
+  const table = requireClient().from('workbench_workspace_snapshots');
+  if (revision !== undefined) {
+    const cursor = await table
+      .select('revision')
+      .eq('owner_id', uid)
+      .abortSignal(signal)
+      .maybeSingle<{ revision: number }>();
+    if (cursor.error) throw new Error('无法刷新云端工作台。');
+    if (cursor.data === null) return null;
+    if (cursor.data.revision === revision) return undefined;
+  }
+  const result = await table
     .select('revision,synced_at,workspace')
     .eq('owner_id', uid)
     .abortSignal(signal)
@@ -412,7 +434,7 @@ function requirePassword(password: string) {
   if (password.length < 10 || password.length > 128) throw new Error('密码需为 10–128 位字符。');
 }
 
-type RawCloudProfile = Omit<CloudProfile, 'email'>;
+type RawCloudProfile = Omit<CloudProfile, 'email' | 'avatar_image'>;
 
 function profileInsert(uid: string, name: string) {
   return requireClient()
@@ -447,6 +469,69 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   const pendingLink = useRef(hasPendingCloudEmailLink());
   const resetProof = useRef<ResetProofState | null>(null);
   const revalidating = useRef(false);
+
+  const [avatar, setAvatar] = useState<{ uid: string; image: string | null }>();
+  const avatarCursor = useRef<{ uid: string; tag: string } | undefined>(undefined);
+  const avatarWrite = useRef(0);
+  const activeUid = state.status === 'ready' ? state.profile.id : undefined;
+
+  useEffect(() => {
+    if (!activeUid) {
+      setAvatar(undefined);
+      avatarCursor.current = undefined;
+      return;
+    }
+    const uid = activeUid;
+    const controller = new AbortController();
+    let pending = false;
+    async function refresh() {
+      if (pending || !navigator.onLine || document.hidden || !client) return;
+      const currentWrite = avatarWrite.current;
+      pending = true;
+      try {
+        const table = client.from('workbench_profile_avatars');
+        const cursor = await table
+          .select('image_etag')
+          .eq('owner_id', uid)
+          .abortSignal(controller.signal)
+          .maybeSingle<{ image_etag: string }>();
+        if (cursor.error || !cursor.data || controller.signal.aborted) return;
+        const tag = cursor.data.image_etag;
+        if (avatarCursor.current?.uid === uid && avatarCursor.current.tag === tag) return;
+        const { data, error } = await table
+          .select('image')
+          .eq('owner_id', uid)
+          .eq('image_etag', tag)
+          .abortSignal(controller.signal)
+          .maybeSingle<{ image: string | null }>();
+        if (!controller.signal.aborted && currentWrite === avatarWrite.current && !error && data) {
+          avatarCursor.current = { uid, tag };
+          setAvatar((previous) =>
+            previous?.uid === uid && previous.image === data.image
+              ? previous
+              : { uid, image: data.image },
+          );
+        }
+      } finally {
+        pending = false;
+      }
+    }
+    const sync = () => void refresh().catch(() => {});
+    sync();
+    const timer = window.setInterval(sync, 20000);
+    window.addEventListener('pageshow', sync);
+    window.addEventListener('hashchange', sync);
+    window.addEventListener('online', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('pageshow', sync);
+      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('online', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [activeUid]);
 
   const synchronize = useCallback(async (session: Session | null) => {
     if (!client) return;
@@ -673,7 +758,10 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   }, [revalidateOnReconnect, retry]);
 
   const account: CloudAccount = {
-    state,
+    state:
+      state.status === 'ready' && avatar?.uid === state.profile.id
+        ? { ...state, profile: { ...state.profile, avatar_image: avatar.image } }
+        : state,
     notice,
     clearNotice() {
       setNotice('');
@@ -1010,6 +1098,19 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         },
       });
       setNotice('账户名称已更新。');
+    },
+    async updateAvatar(image) {
+      if (state.status !== 'ready') throw new Error('请先登录账户。');
+      const uid = state.profile.id;
+      ++avatarWrite.current;
+      const result = await requireClient()
+        .from('workbench_profile_avatars')
+        .upsert({ owner_id: uid, image }, { onConflict: 'owner_id' });
+      ++avatarWrite.current;
+      if (result.error) throw new Error('云端未能保存头像，请检查网络后重试。');
+      avatarCursor.current = undefined;
+      setAvatar({ uid, image });
+      setNotice(image ? '头像已更新。' : '已恢复默认头像。');
     },
     async setup(name) {
       const normalized = normalizeAccountName(name);
