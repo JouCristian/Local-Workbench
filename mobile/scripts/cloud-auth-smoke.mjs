@@ -521,7 +521,66 @@ try {
 
   // 1. Standalone login gate (no Tab Bar / workspace nav / bottom arc), smooth keyboard lift, validation & Alice synced workspace
   await page.goto(`${origin}/`);
+  const welcome = page.locator('.welcome-scene');
+  await welcome.getByRole('heading', { name: 'WorkBench' }).waitFor();
+  assert.equal(await page.locator('.auth-frame').count(), 0);
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.locator('.welcome-scene[data-suspended]').waitFor();
+  await welcome.locator('.welcome-wall').evaluate((wall) => {
+    if (getComputedStyle(wall, '::before').animationPlayState !== 'paused') {
+      throw new Error('the Logo wall must pause in the background');
+    }
+    delete document.hidden;
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(
+    await welcome
+      .locator('.welcome-wall')
+      .evaluate((wall) => getComputedStyle(wall, '::before').animationTimingFunction),
+    'linear',
+  );
+  await page.waitForFunction(() => document.querySelector('.welcome-polished')?.naturalWidth > 0);
+  await captureAuth(page, 'welcome');
+  await welcome.getByRole('button', { name: '继续' }).click();
+  const landing = await page.evaluate(() => {
+    const flight = document.getAnimations().find(({ id }) => id === 'welcome-logo-flight');
+    const destination = document.querySelector('.auth-brand-hero img');
+    if (!flight || !destination) return null;
+    flight.pause();
+    flight.currentTime = 759;
+    const target = destination.getBoundingClientRect();
+    const moving = flight.effect.target.getBoundingClientRect();
+    flight.play();
+    return {
+      hidden: getComputedStyle(destination).visibility === 'hidden',
+      aligned: ['x', 'y', 'width', 'height'].every(
+        (key) => Math.abs(target[key] - moving[key]) < 1,
+      ),
+    };
+  });
+  assert.deepEqual(
+    landing,
+    { hidden: true, aligned: true },
+    'the single moving Logo must land on the login Logo',
+  );
+  await welcome.waitFor({ state: 'detached' });
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(
+    await page
+      .locator('.auth-brand-hero img')
+      .evaluate((mark) => getComputedStyle(mark).visibility),
+    'visible',
+  );
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('workbench:mobile-welcome-seen:v1')),
+    '1',
+  );
+  await page.reload();
+  await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await welcome.count(), 0);
   assert.equal(await page.locator('.tab-bar').count(), 0);
   assert.equal(await page.locator('.auth-ambient').count(), 0);
   await button('创建账户').waitFor();
@@ -848,7 +907,34 @@ try {
   await installChallengeFixture(oldDeviceContext);
   await oldDeviceContext.route(`${project}/**`, routeAuth);
   const oldDevice = await oldDeviceContext.newPage();
+  await oldDevice.emulateMedia({ reducedMotion: 'reduce' });
+  await oldDevice.addInitScript((appOrigin) => {
+    if (location.origin === appOrigin && window === window.top) {
+      localStorage.setItem(
+        'workbench:mobile-preferences:v1',
+        JSON.stringify({ themeMode: 'light' }),
+      );
+    }
+  }, origin);
   await oldDevice.goto(`${origin}/#/me/profile`);
+  const reducedScene = oldDevice.locator('.welcome-scene');
+  await reducedScene.getByRole('button', { name: '继续' }).waitFor();
+  assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
+  await captureAuth(oldDevice, 'welcome-light');
+  assert.equal(
+    await reducedScene
+      .locator('.welcome-wall')
+      .evaluate((wall) => getComputedStyle(wall, '::before').animationName),
+    'none',
+  );
+  await reducedScene.getByRole('button', { name: '继续' }).click();
+  await reducedScene.waitFor({ state: 'detached' });
+  assert.equal(
+    await oldDevice.evaluate(() =>
+      document.getAnimations().some(({ id }) => id === 'welcome-logo-flight'),
+    ),
+    false,
+  );
   await oldDevice.getByLabel('邮箱地址', { exact: true }).fill(bob.email);
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
   await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
@@ -905,6 +991,7 @@ try {
   // 4. Forgot password via Email OTP (Screens 6 -> 7 -> 8 -> 9 -> 1) with zero-shift blur transition & delayed Apple progress light-up
   await button('退出云端登录').click();
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
+  assert.equal(await welcome.count(), 0);
   const loginTopBefore = (await page.locator('.auth-screen[data-current]').boundingBox()).y;
   await button('忘记密码?').click();
   await page.getByRole('heading', { name: '重置你的密码', exact: true }).waitFor();

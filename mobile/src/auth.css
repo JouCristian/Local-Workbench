@@ -321,6 +321,23 @@
   --login-layer-delay: 440ms;
 }
 
+.auth-frame[data-welcome-arrival] .auth-content-login-home [data-login-layer] {
+  animation-duration: 650ms;
+  animation-delay: calc(340ms + var(--login-layer-delay, 0ms) * 1.28);
+}
+
+.auth-frame[data-welcome-arrival] .auth-content-login-home [data-login-layer='0'] {
+  animation: none;
+}
+
+.auth-frame[data-welcome-arrival] .auth-brand-hero span {
+  animation: auth-login-rise 650ms var(--auth-ease) 340ms both;
+}
+
+.auth-frame[data-welcome-handoff] .auth-brand-hero img {
+  visibility: hidden;
+}
+
 .auth-login-brand {
   display: flex;
   justify-content: center;

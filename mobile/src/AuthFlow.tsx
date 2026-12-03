@@ -495,14 +495,17 @@ function CheckBadge() {
 function AuthBrandLockup({
   resolvedTheme,
   variant,
+  markRef,
 }: {
   resolvedTheme: ResolvedTheme;
   variant: 'hero' | 'footer';
+  markRef?: RefObject<HTMLImageElement | null>;
 }) {
   const size = variant === 'hero' ? 50 : 22;
   return (
     <div className={`auth-brand auth-brand-${variant}`}>
       <img
+        ref={markRef}
         src={resolvedTheme === 'light' ? welcomeMarkLight : welcomeMarkDark}
         alt=""
         width={size}
@@ -517,9 +520,9 @@ function AuthBrandLockup({
 // QuartzCore's CAMediaTimingFunctionName.default.
 const AUTH_SYSTEM_EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)';
 const AUTH_NAVIGATION_MS = 420;
-const AUTH_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+export const AUTH_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
-function prefersReducedMotionNow(): boolean {
+export function prefersReducedMotionNow(): boolean {
   return (
     matchMedia('(prefers-reduced-motion: reduce)').matches ||
     document.documentElement.hasAttribute('data-reduced-motion') ||
@@ -829,7 +832,15 @@ function PasswordChecklist({ password, confirm }: { password: string; confirm: s
   );
 }
 
-export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
+export function AuthFlow({
+  resolvedTheme,
+  welcomeHandoff = false,
+  loginMarkRef,
+}: {
+  resolvedTheme: ResolvedTheme;
+  welcomeHandoff?: boolean;
+  loginMarkRef?: RefObject<HTMLImageElement | null>;
+}) {
   const cloud = useCloudAccount();
   const [legalDocument, setLegalDocument] = useState<LegalDocument>();
   const { state, notice } = cloud;
@@ -863,6 +874,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   const [otpShakeKey, setOtpShakeKey] = useState(0);
   const [formShaking, setFormShaking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [welcomeArrival, setWelcomeArrival] = useState(welcomeHandoff);
 
   const frameRef = useRef<HTMLDivElement>(null);
   const loginHeading = useRef<HTMLHeadingElement>(null);
@@ -886,6 +898,7 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
                   : flowView;
 
   useAuthKeyboardMotion(frameRef, effectiveView);
+  if (welcomeArrival && effectiveView !== 'login') setWelcomeArrival(false);
 
   const [transition, setTransition] = useState<{
     current: AuthView;
@@ -935,8 +948,10 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
   );
 
   useLayoutEffect(() => {
-    if (transition.current === 'login') loginHeading.current?.focus({ preventScroll: true });
-  }, [transition.current]);
+    if (transition.current === 'login' && !welcomeHandoff) {
+      loginHeading.current?.focus({ preventScroll: true });
+    }
+  }, [transition.current, welcomeHandoff]);
 
   const [filledStep, setFilledStep] = useState<0 | 1 | 2 | 3>(() =>
     targetStepMeta && prefersReducedMotionNow() ? targetStepMeta.step : 0,
@@ -1145,7 +1160,11 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
         <div className="auth-scroll">
           <div className="auth-content auth-content-login auth-content-login-home">
             <div className="auth-login-brand" data-login-layer="0">
-              <AuthBrandLockup resolvedTheme={resolvedTheme} variant="hero" />
+              <AuthBrandLockup
+                resolvedTheme={resolvedTheme}
+                variant="hero"
+                markRef={active ? loginMarkRef : undefined}
+              />
             </div>
             <header className="auth-header">
               <h1
@@ -2196,7 +2215,15 @@ export function AuthFlow({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
     : [transition.current];
 
   return (
-    <div ref={frameRef} className="auth-frame" data-auth-screen={transition.current}>
+    <div
+      ref={frameRef}
+      className="auth-frame"
+      data-auth-screen={transition.current}
+      data-welcome-arrival={welcomeArrival || undefined}
+      data-welcome-handoff={welcomeHandoff || undefined}
+      inert={welcomeHandoff}
+      aria-hidden={welcomeHandoff || undefined}
+    >
       {stepMeta && (
         <StepHeader
           title={stepMeta.title}

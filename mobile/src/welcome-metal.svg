@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="550" height="550" viewBox="352 340 550 550">
+  <!-- Silhouettes from src/assets/welcome-mark-dark.svg. Only the surface finish changes. -->
+  <defs>
+    <path id="mark" d="M471 341h312c60 0 109 49 109 110v319H507c-13 0-23-10-23-23V525h46c17 0 31 14 31 31v136c0 5 4 9 9 9h248V454c0-23-18-41-41-41H476c-22 0-39 17-39 39v331c0 17 14 31 31 31h408c-6 42-44 74-88 74H471c-60 0-109-49-109-109V450c0-60 49-109 109-109Z" />
+    <rect id="tile" x="654" y="493" width="107" height="107" rx="24" />
+    <linearGradient id="steel" x1="0.23" y1="0.02" x2="0.66" y2="1">
+      <stop stop-color="#f8faff" />
+      <stop offset=".19" stop-color="#c3c9d9" />
+      <stop offset=".42" stop-color="#737f9b" />
+      <stop offset=".63" stop-color="#a7b1ca" />
+      <stop offset=".81" stop-color="#e3e8f6" />
+      <stop offset="1" stop-color="#7488b8" />
+    </linearGradient>
+    <linearGradient id="rim" x2=".54" y2="1">
+      <stop stop-color="#ffffff" />
+      <stop offset=".27" stop-color="#ecf3ff" />
+      <stop offset=".53" stop-color="#a0b4e2" />
+      <stop offset=".72" stop-color="#f6f5ff" />
+      <stop offset="1" stop-color="#455480" />
+    </linearGradient>
+    <linearGradient id="blue" x2=".68" y2="1">
+      <stop stop-color="#a5b9ff" />
+      <stop offset=".24" stop-color="#6086ff" />
+      <stop offset=".67" stop-color="#4565ed" />
+      <stop offset="1" stop-color="#253eaa" />
+    </linearGradient>
+    <radialGradient id="fill-light" cx=".68" cy=".35" r=".66">
+      <stop stop-color="#dce7ff" stop-opacity=".8" />
+      <stop offset="1" stop-color="#adc1ff" stop-opacity="0" />
+    </radialGradient>
+    <clipPath id="shape"><use href="#mark" /></clipPath>
+    <filter id="polish" filterUnits="userSpaceOnUse" x="352" y="340" width="550" height="550" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="13" result="rounded" />
+      <feSpecularLighting in="rounded" surfaceScale="32" specularConstant=".92" specularExponent="17" lighting-color="#f4f6ff" result="specular">
+        <feDistantLight azimuth="226" elevation="49" />
+      </feSpecularLighting>
+      <feComposite in="specular" in2="SourceAlpha" operator="in" result="surface" />
+      <feBlend in="SourceGraphic" in2="surface" mode="screen" />
+    </filter>
+  </defs>
+  <g filter="url(#polish)">
+    <use href="#mark" fill="url(#steel)" />
+    <use href="#mark" fill="url(#fill-light)" />
+  </g>
+  <g clip-path="url(#shape)">
+    <use href="#mark" fill="none" stroke="url(#rim)" stroke-width="11" opacity=".72" />
+    <use href="#mark" fill="none" stroke="#ffffff" stroke-width="2.5" opacity=".52" />
+  </g>
+  <use href="#tile" fill="url(#blue)" />
+  <rect x="655.5" y="494.5" width="104" height="104" rx="22.5" fill="none" stroke="#c1ceff" stroke-opacity=".52" stroke-width="3" />
+  <rect x="660" y="499" width="95" height="95" rx="18" fill="#567eff" opacity=".29" />
+</svg>

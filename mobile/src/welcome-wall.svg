@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="156" viewBox="0 0 160 156">
+  <!-- Formal mark from src/assets/welcome-mark-dark.svg, recolored for the wallpaper. -->
+  <defs>
+    <linearGradient id="alloy" x2=".5" y2="1">
+      <stop stop-color="#506689" />
+      <stop offset=".48" stop-color="#1b263b" />
+      <stop offset="1" stop-color="#263653" />
+    </linearGradient>
+    <symbol id="mark" viewBox="352 340 550 550">
+      <path fill="url(#alloy)" d="M471 341h312c60 0 109 49 109 110v319H507c-13 0-23-10-23-23V525h46c17 0 31 14 31 31v136c0 5 4 9 9 9h248V454c0-23-18-41-41-41H476c-22 0-39 17-39 39v331c0 17 14 31 31 31h408c-6 42-44 74-88 74H471c-60 0-109-49-109-109V450c0-60 49-109 109-109Z" />
+      <rect x="654" y="493" width="107" height="107" rx="24" fill="#405b9d" />
+    </symbol>
+  </defs>
+  <use href="#mark" x="-6" y="8" width="66" height="66" transform="rotate(-25 27 41)" />
+  <use href="#mark" x="154" y="8" width="66" height="66" transform="rotate(-25 187 41)" />
+  <use href="#mark" x="-6" y="164" width="66" height="66" transform="rotate(-25 27 197)" />
+  <use href="#mark" x="154" y="164" width="66" height="66" transform="rotate(-25 187 197)" />
+  <use href="#mark" x="75" y="86" width="66" height="66" transform="rotate(-25 108 119)" opacity=".72" />
+  <use href="#mark" x="75" y="-70" width="66" height="66" transform="rotate(-25 108 -37)" opacity=".72" />
+</svg>

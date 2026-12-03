@@ -992,7 +992,8 @@ try {
   const iphone = await iphoneContext.newPage();
   iphone.setDefaultTimeout(15_000);
   await iphone.goto(`${mobileOrigin}/#/me/profile`);
-  await iphone.getByLabel('邮箱', { exact: true }).fill(jcEmail);
+  await iphone.getByRole('button', { name: '继续', exact: true }).click();
+  await iphone.getByLabel('邮箱地址', { exact: true }).fill(jcEmail);
   await iphone.getByLabel('密码', { exact: true }).fill(jcPassword);
   await iphone.getByRole('button', { name: '登录', exact: true }).click();
   await iphone.getByRole('heading', { name: 'JouCristian' }).waitFor();
@@ -1174,7 +1175,7 @@ try {
   });
   assert.equal(restoredTasks[0].title, aliceInitialTitle);
 
-  await iphone.getByLabel('邮箱', { exact: true }).fill(aliceEmail);
+  await iphone.getByLabel('邮箱地址', { exact: true }).fill(aliceEmail);
   await iphone.getByLabel('密码', { exact: true }).fill(alicePassword);
   await iphone.getByRole('button', { name: '登录', exact: true }).click();
   await iphone.getByRole('heading', { name: 'AliceCloud' }).waitFor();

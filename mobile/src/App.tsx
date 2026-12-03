@@ -32,12 +32,12 @@ import {
   useToday,
 } from './platform';
 import { useMobilePreferences, type MobilePreferences, type ResolvedTheme } from './preferences';
-import { AuthFlow } from './AuthFlow';
+import { AuthEntry, rememberMobileWelcome } from './AuthWelcome';
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { AssistantPage } from './AssistantPage';
-import { useCloudAccount } from './cloud-auth';
+import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
   AboutPage,
@@ -125,14 +125,23 @@ function Install({ standalone }: { standalone: boolean }) {
 
 export function App() {
   const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences();
-  const cloud = useCloudAccount().state;
+  const { state: cloud, notice } = useCloudAccount();
+
+  useLayoutEffect(() => {
+    if (cloud.status === 'ready') rememberMobileWelcome();
+  }, [cloud.status]);
 
   if (cloud.status === 'loading') {
     return <div className="app-frame auth-boot" aria-busy="true" aria-label="正在加载会话" />;
   }
 
   if (cloud.status !== 'disabled' && cloud.status !== 'ready') {
-    return <AuthFlow resolvedTheme={resolvedTheme} />;
+    return (
+      <AuthEntry
+        resolvedTheme={resolvedTheme}
+        allowWelcome={cloud.status === 'signed-out' && !notice && !hasPendingCloudEmailLink()}
+      />
+    );
   }
 
   return (
@@ -162,9 +171,7 @@ function WorkspaceShell({
   const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
   const syncedWorkspace = useCloudWorkspace(demoUid, `${screen}:${route.date}`, online);
   const workspace: WorkspaceView =
-    demoUid || cloud.status === 'disabled'
-      ? syncedWorkspace
-      : { phase: 'account' };
+    demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);

@@ -1,0 +1,289 @@
+.welcome-scene {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  height: 100dvh;
+  overflow: hidden;
+  isolation: isolate;
+  --welcome-ease: var(--auth-ease);
+  --wall-width: 160px;
+  --wall-height: 156px;
+}
+
+.welcome-scene[data-leaving] {
+  pointer-events: none;
+}
+
+.welcome-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 51% 18%, #0e131f 0%, #05070d 42%, #000 76%);
+  animation: welcome-fade 760ms var(--welcome-ease) both;
+}
+
+.welcome-wall {
+  position: absolute;
+  inset: 0;
+  opacity: 0.37;
+  mask-image: linear-gradient(#000 4%, #000 29%, rgb(0 0 0 / 0.62) 49%, transparent 73%);
+}
+
+.welcome-wall::before {
+  position: absolute;
+  inset: calc(-1 * var(--wall-height)) calc(-1 * var(--wall-width));
+  background: url('./welcome-wall.svg') 0 0 / var(--wall-width) var(--wall-height) repeat;
+  animation: welcome-wall-drift 26s linear infinite;
+  will-change: transform;
+  content: '';
+}
+
+.welcome-backdrop::after {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 25% 20% at 50% 51%, rgb(7 10 16 / 0.78), transparent 100%),
+    radial-gradient(ellipse 24% 4.6% at 50% 61%, rgb(67 99 197 / 0.23), transparent 100%);
+  content: '';
+}
+
+.welcome-title-slot {
+  position: absolute;
+  inset: 30% 0 auto;
+  display: grid;
+  justify-items: center;
+  translate: 0 -50%;
+}
+
+.welcome-wordmark {
+  width: min(72%, 360px);
+}
+
+.welcome-wordmark svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.welcome-glyph {
+  animation: welcome-glyph-rise 650ms var(--welcome-ease) calc(160ms + var(--glyph) * 70ms) both;
+}
+
+.welcome-word-sweep {
+  animation: welcome-shine 1000ms var(--welcome-ease) 1150ms both;
+}
+
+.welcome-hero {
+  position: absolute;
+  z-index: 1;
+  top: 51.3%;
+  left: 50%;
+  width: min(35vw, 16.2dvh, 180px);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  animation: welcome-logo-in 1000ms var(--welcome-ease) 380ms both;
+}
+
+.welcome-mark {
+  position: absolute;
+  inset: 0;
+  animation: welcome-float 6s var(--welcome-ease) 1300ms infinite;
+  will-change: transform;
+}
+
+.welcome-mark img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.welcome-scene[data-leaving] .welcome-hero {
+  translate: none;
+  transform-origin: 0 0;
+  animation: none;
+}
+
+.welcome-scene[data-leaving] .welcome-mark {
+  animation: none;
+}
+
+.welcome-action {
+  position: absolute;
+  inset-inline: max(6.25%, var(--safe-left)) max(6.25%, var(--safe-right));
+  bottom: calc(max(5.5dvh, 28px) + var(--device-bottom));
+  display: grid;
+  justify-items: center;
+  animation: welcome-rise 650ms var(--welcome-ease) 520ms both;
+}
+
+.welcome-continue {
+  width: min(100%, 420px);
+  min-height: 52px;
+  padding: 8px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #fff;
+  color: #08090b;
+  font-size: 1.16rem;
+  font-weight: 660;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 140ms var(--welcome-ease),
+    transform 140ms var(--welcome-ease);
+}
+
+.welcome-continue:active {
+  background: #e9edf5;
+  transform: scale(0.985);
+}
+
+.welcome-continue:focus-visible {
+  outline: 2px solid #567eff;
+  outline-offset: 4px;
+}
+
+:root[data-theme='light'] .welcome-backdrop {
+  background: radial-gradient(ellipse at 51% 20%, #e1e7f2, #f3f5fa 59%, #fff 93%);
+}
+
+:root[data-theme='light'] .welcome-wall {
+  opacity: 0.13;
+}
+
+:root[data-theme='light'] .welcome-backdrop::after {
+  background: radial-gradient(ellipse 25% 5% at 50% 61%, rgb(64 83 135 / 0.27), transparent 100%);
+}
+
+:root[data-theme='light'] .welcome-wordmark {
+  filter: drop-shadow(0 1px 0 #576680) drop-shadow(0 3px 6px rgb(35 51 88 / 0.24));
+}
+
+:root[data-theme='light'] .welcome-polished {
+  filter: drop-shadow(0 3px 6px rgb(25 46 85 / 0.2));
+}
+
+:root[data-theme='light'] #welcome-word-metal stop:nth-child(1) {
+  stop-color: #73839e;
+}
+
+:root[data-theme='light'] #welcome-word-metal stop:nth-child(2) {
+  stop-color: #a4b2c9;
+}
+
+:root[data-theme='light'] #welcome-word-metal stop:nth-child(3) {
+  stop-color: #6c7b97;
+}
+
+:root[data-theme='light'] #welcome-word-metal stop:nth-child(4) {
+  stop-color: #364665;
+}
+
+:root[data-theme='light'] .welcome-continue {
+  border: 1px solid #c9d0de;
+}
+
+.welcome-scene[data-suspended] :is(.welcome-mark, .welcome-word-sweep),
+.welcome-scene[data-suspended] .welcome-wall::before {
+  animation-play-state: paused;
+}
+
+@media (max-height: 480px) {
+  .welcome-action {
+    bottom: calc(14px + var(--device-bottom));
+  }
+  .welcome-title-slot {
+    top: 24%;
+  }
+  .welcome-wordmark {
+    width: min(64%, 280px);
+  }
+  .welcome-hero {
+    width: min(24dvh, 90px);
+  }
+}
+
+@keyframes welcome-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes welcome-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes welcome-logo-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes welcome-glyph-rise {
+  from {
+    opacity: 0;
+    transform: translateY(68px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes welcome-shine {
+  from {
+    transform: translateX(0) skewX(-18deg);
+  }
+  to {
+    transform: translateX(1600px) skewX(-18deg);
+  }
+}
+
+@keyframes welcome-wall-drift {
+  to {
+    transform: translate3d(var(--wall-width), calc(-1 * var(--wall-height)), 0);
+  }
+}
+
+@keyframes welcome-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off']) .welcome-scene *,
+:root:is([data-reduced-motion], [data-page-transition='off']) .welcome-wall::before {
+  animation: none;
+  transition: none;
+  will-change: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-scene *,
+  .welcome-wall::before {
+    animation: none;
+    transition: none;
+    will-change: auto;
+  }
+}
