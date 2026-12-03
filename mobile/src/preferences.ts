@@ -139,7 +139,12 @@ export function resolveTheme(mode: ThemeMode, systemLight: boolean): ResolvedThe
   return mode;
 }
 
-function applyPreferences(prefs: MobilePreferences, resolved: ResolvedTheme, showingAuth: boolean) {
+function applyPreferences(
+  prefs: MobilePreferences,
+  resolved: ResolvedTheme,
+  showingAuth: boolean,
+  showingWelcome: boolean,
+) {
   const root = document.documentElement;
   root.toggleAttribute('data-mobile-auth', showingAuth);
   root.dataset.theme = resolved;
@@ -157,10 +162,12 @@ function applyPreferences(prefs: MobilePreferences, resolved: ResolvedTheme, sho
   );
 
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
-  if (colorScheme) colorScheme.content = resolved;
+  if (colorScheme) colorScheme.content = showingWelcome ? 'dark' : resolved;
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   if (themeColor) {
-    themeColor.content = getComputedStyle(root).getPropertyValue('--mobile-background').trim();
+    themeColor.content = showingWelcome
+      ? '#000000'
+      : getComputedStyle(root).getPropertyValue('--mobile-background').trim();
   }
 }
 
@@ -173,7 +180,7 @@ export function savePreferences(prefs: MobilePreferences) {
   }
 }
 
-export function useMobilePreferences(showingAuth: boolean) {
+export function useMobilePreferences(showingAuth: boolean, showingWelcome: boolean) {
   const [preferences, setPreferences] = useState<MobilePreferences>(readPreferences);
   const [systemLight, setSystemLight] = useState(
     () => matchMedia('(prefers-color-scheme: light)').matches,
@@ -189,9 +196,9 @@ export function useMobilePreferences(showingAuth: boolean) {
   const resolvedTheme = showingAuth ? 'dark' : resolveTheme(preferences.themeMode, systemLight);
 
   useLayoutEffect(() => {
-    applyPreferences(preferences, resolvedTheme, showingAuth);
+    applyPreferences(preferences, resolvedTheme, showingAuth, showingWelcome);
     savePreferences(preferences);
-  }, [preferences, resolvedTheme, showingAuth]);
+  }, [preferences, resolvedTheme, showingAuth, showingWelcome]);
 
   function updatePreferences(patch: Partial<MobilePreferences>) {
     setPreferences((current) => ({ ...current, ...patch }));

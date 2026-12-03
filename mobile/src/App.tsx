@@ -45,6 +45,7 @@ import {
   AppearancePage,
   DataSyncPage,
   DeviceInstallPage,
+  MeHomeHeader,
   MeHomePage,
   ProfilePage,
 } from './MeModule';
@@ -126,8 +127,13 @@ function Install({ standalone }: { standalone: boolean }) {
 export function App() {
   const { state: cloud, notice } = useCloudAccount();
   const showingAuth = cloud.status !== 'ready' && cloud.status !== 'disabled';
-  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences(showingAuth);
   const [offerStartupWelcome, setOfferStartupWelcome] = useState(true);
+  const workspaceWelcome =
+    cloud.status === 'ready' && offerStartupWelcome && !hasPendingCloudEmailLink();
+  const { preferences, resolvedTheme, updatePreferences } = useMobilePreferences(
+    showingAuth,
+    workspaceWelcome,
+  );
   const finishStartupWelcome = useCallback(() => setOfferStartupWelcome(false), []);
 
   useLayoutEffect(() => {
@@ -157,7 +163,7 @@ export function App() {
   return cloud.status === 'ready' ? (
     <AuthEntry
       key="workspace"
-      allowWelcome={offerStartupWelcome && !hasPendingCloudEmailLink()}
+      allowWelcome={workspaceWelcome}
       onWelcomeComplete={finishStartupWelcome}
       workspace={workspace}
     />
@@ -297,12 +303,7 @@ function WorkspaceShell({
         );
       case 'me':
         return (
-          <MeHomePage
-            preferences={preferences}
-            resolvedTheme={resolvedTheme}
-            standalone={standalone}
-            workspace={workspace}
-          />
+          <MeHomePage preferences={preferences} standalone={standalone} workspace={workspace} />
         );
       case 'me-profile':
         return <ProfilePage workspace={workspace} />;
@@ -335,6 +336,8 @@ function WorkspaceShell({
         <ScheduleHeader date={route.date} today={today} online={online} />
       ) : screen === 'assistant' ? (
         <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
+      ) : screen === 'me' ? (
+        <MeHomeHeader resolvedTheme={resolvedTheme} online={online} />
       ) : (
         <header
           className="top-nav"
@@ -347,7 +350,7 @@ function WorkspaceShell({
                 <ChevronLeft aria-hidden="true" />
                 <span>{backLabel}</span>
               </a>
-            ) : screen === 'me' ? null : (
+            ) : (
               <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
                 <img src={logo} alt="" width="20" height="20" />
                 <span>Workbench</span>

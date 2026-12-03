@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   AppWindow,
@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleDashed,
   Cloud,
+  CloudOff,
   CreditCard,
   Database,
   EyeOff,
@@ -275,14 +276,36 @@ function readReleaseLabel(): string {
 /* -------------------------------------------------------------------------- */
 /* 图 1：我的（主页面）                                                        */
 /* -------------------------------------------------------------------------- */
+export function MeHomeHeader({
+  resolvedTheme,
+  online,
+}: {
+  resolvedTheme: ResolvedTheme;
+  online: boolean;
+}) {
+  return (
+    <header className="top-nav me-home-heading">
+      <div className="me-home-title">
+        <BrandMark resolvedTheme={resolvedTheme} size={28} className="me-home-logo" />
+        <h1>我的</h1>
+        <span aria-hidden="true">· Workbench</span>
+      </div>
+      {!online && (
+        <span className="offline-pill" role="status">
+          <CloudOff aria-hidden="true" />
+          离线
+        </span>
+      )}
+    </header>
+  );
+}
+
 export function MeHomePage({
   preferences,
-  resolvedTheme,
   standalone,
   workspace,
 }: {
   preferences: MobilePreferences;
-  resolvedTheme: ResolvedTheme;
   standalone: boolean;
   workspace: WorkspaceView;
 }) {
@@ -291,14 +314,6 @@ export function MeHomePage({
   const demo = state.status === 'disabled';
   return (
     <div className="me-page me-home">
-      <header className="me-home-heading">
-        <BrandMark resolvedTheme={resolvedTheme} size={28} className="me-home-logo" />
-        <div className="me-home-title">
-          <h1>我的</h1>
-          <span aria-hidden="true">· Workbench</span>
-        </div>
-      </header>
-
       <a href={meLinks['me-profile']} className="me-profile-card">
         <DefaultAvatar
           size="md"
@@ -472,6 +487,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
     null,
   );
   const [avatarDraft, setAvatarDraft] = useState<string>();
+  const avatarInput = useRef<HTMLInputElement>(null);
   const [pwdChangeSent, setPwdChangeSent] = useState(false);
 
   useEffect(() => {
@@ -1296,6 +1312,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       {activeSheet === 'avatar' && (
         <MobileSheet
           title="更换头像"
+          subtitle={null}
           onDismiss={() => {
             if (!busy) setActiveSheet(null);
           }}
@@ -1311,30 +1328,39 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
                 });
             }}
           >
-            <div className="me-profile-hero">
+            <div className="me-profile-avatar-wrap me-avatar-editor-preview">
               <DefaultAvatar
                 size="lg"
                 key={avatarDraft ?? avatar ?? profile.id}
                 url={avatarDraft ?? avatar}
               />
-            </div>
-            <label>
-              选择图片
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
+              <button
+                type="button"
+                className="me-avatar-camera"
+                aria-label="选择头像图片"
                 disabled={busy}
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file)
-                    void run(async () => {
-                      setAvatarDraft(undefined);
-                      setAvatarDraft(await prepareAvatar(file));
-                    });
-                }}
-              />
-            </label>
+                onClick={() => avatarInput.current?.click()}
+              >
+                <Camera aria-hidden="true" />
+              </button>
+            </div>
+            <input
+              ref={avatarInput}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              disabled={busy}
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) {
+                  void run(async () => {
+                    setAvatarDraft(undefined);
+                    setAvatarDraft(await prepareAvatar(file));
+                  });
+                }
+              }}
+            />
             <p className="me-sheet-text">保存后会同步到同一账户的其他设备。</p>
             {error && (
               <p role="alert" className="me-sheet-text">

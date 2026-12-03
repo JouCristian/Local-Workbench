@@ -23,6 +23,7 @@
   overflow: hidden;
   pointer-events: none;
   background:
+    linear-gradient(#000 0%, rgb(0 0 0 / 0.65) 4%, transparent 14%),
     radial-gradient(ellipse 24% 4.6% at 50% 61%, rgb(67 99 197 / 0.23), transparent 100%),
     radial-gradient(ellipse at 51% 18%, #0e131f 0%, #05070d 42%, #000 76%);
   animation: welcome-fade 760ms var(--welcome-ease) both;
@@ -32,7 +33,7 @@
   position: absolute;
   inset: 0;
   opacity: 0.37;
-  mask-image: linear-gradient(#000 4%, #000 29%, rgb(0 0 0 / 0.62) 49%, transparent 73%);
+  mask-image: linear-gradient(transparent 0%, #000 14% 29%, rgb(0 0 0 / 0.62) 49%, transparent 73%);
 }
 
 .welcome-wall::before {

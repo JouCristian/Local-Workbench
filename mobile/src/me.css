@@ -53,27 +53,32 @@
 /* -------------------------------------------------------------------------- */
 /* 图 1：我的主页顶部大标题与个人卡片                                         */
 /* -------------------------------------------------------------------------- */
-.me-home-heading {
+.top-nav.me-home-heading {
   display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 6px 0 20px;
-  transition: opacity 160ms var(--ease-ios-decel);
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px var(--inset-right) 2px var(--inset-left);
+  background: var(--mobile-background);
 }
 
-.screen[data-scrolled] .me-home-heading {
-  opacity: 0.35;
+.me-home-heading .offline-pill {
+  flex: none;
 }
 
 .me-home-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 7px;
   min-width: 0;
-  flex-wrap: wrap;
+  white-space: nowrap;
+}
+
+.me-home-logo {
+  margin-inline-end: 4px;
 }
 
 .me-home-title h1 {
+  flex: none;
   font-size: 1.75rem;
   line-height: 1.15;
   font-weight: 700;
@@ -82,11 +87,17 @@
 }
 
 .me-home-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 1.625rem;
   line-height: 1.15;
   font-weight: 650;
   letter-spacing: -0.022em;
   color: var(--text-primary);
+}
+
+.me-home {
+  padding-top: 8px;
 }
 
 .me-profile-card {
@@ -160,8 +171,8 @@
   place-items: center;
   overflow: hidden;
   border-radius: 50%;
-  background: var(--me-avatar-bg);
-  color: var(--me-avatar-fg);
+  background: var(--me-avatar-bg, var(--bg-surface-elevated));
+  color: var(--me-avatar-fg, var(--text-secondary));
 }
 
 .me-avatar svg {
@@ -205,8 +216,20 @@
 }
 
 .me-cloud-uid {
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+
+.me-row:has(.me-cloud-uid) {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  row-gap: 4px;
+}
+
+.me-row:has(.me-cloud-uid) .me-row-trailing {
+  display: block;
+  grid-column: 2;
 }
 
 .me-avatar-sm {
@@ -429,6 +452,22 @@
   width: 15px;
   height: 15px;
   stroke-width: 1.9;
+}
+
+.me-avatar-editor-preview {
+  justify-self: center;
+  margin: 6px 0 10px;
+}
+
+.me-avatar-editor-preview .me-avatar-camera::after {
+  position: absolute;
+  inset: -7px;
+  content: '';
+}
+
+.me-avatar-editor-preview .me-avatar-camera:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 :root:not([data-spring-off]):not([data-reduced-motion]) .me-avatar-camera:active {
@@ -1203,7 +1242,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .me-home-heading,
   .me-profile-card,
   .me-row,
   .me-avatar-camera,

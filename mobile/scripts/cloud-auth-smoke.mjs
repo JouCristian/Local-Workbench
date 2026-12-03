@@ -63,6 +63,7 @@ const profiles = new Map(
 );
 
 const otpCodes = new Map(); // key `${type}:${email}` -> { code, expired }
+const avatars = new Map();
 const sessions = new Map(); // sessionId -> { id, userId, amr, revoked }
 const accessTokens = new Map(); // accessToken -> sessionId
 const refreshTokens = new Map(); // refreshToken -> sessionId
@@ -474,6 +475,17 @@ try {
           return send(updated, 200);
         }
         return send(profiles.has(user.id) ? [profiles.get(user.id)] : []);
+      }
+      case '/rest/v1/workbench_profile_avatars': {
+        if (!user || !isPasswordSession(activeSession)) return send({ code: '42501' }, 403);
+        if (method === 'POST') {
+          const { owner_id, image } = request.postDataJSON();
+          assert.equal(owner_id, user.id);
+          avatars.set(owner_id, { image, image_etag: randomUUID() });
+          return send(null, 201);
+        }
+        const avatar = avatars.get(user.id);
+        return send(avatar ? [avatar] : []);
       }
       case '/storage/v1/object/public/fixture/avatar.png':
         return route.fulfill({
@@ -1006,6 +1018,61 @@ try {
   await nameSheet.waitFor({ state: 'hidden' });
   await page.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   assert(await page.locator('.me-cloud-uid').getByText(bob.id, { exact: true }).isVisible());
+  const viewportSize = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 720 });
+  assert(
+    await page.locator('.me-row:has(.me-cloud-uid)').evaluate((row) => {
+      const label = row.querySelector('.me-row-label');
+      const value = row.querySelector('.me-cloud-uid');
+      const bounds = row.getBoundingClientRect();
+      const labelBox = label.getBoundingClientRect();
+      const valueBox = value.getBoundingClientRect();
+      return (
+        labelBox.height <= parseFloat(getComputedStyle(label).lineHeight) + 1 &&
+        valueBox.top >= labelBox.bottom &&
+        Math.abs(labelBox.left - valueBox.left) < 1 &&
+        valueBox.right < bounds.right
+      );
+    }),
+    'the complete UID wraps beneath a single-line label inside a narrow profile row',
+  );
+  await captureAuth(page, 'profile-narrow');
+  await page.setViewportSize(viewportSize);
+
+  const avatarSheet = page.getByRole('dialog', { name: '更换头像' });
+  await button('头像').click();
+  assert.equal(await avatarSheet.getByText('演示数据', { exact: true }).count(), 0);
+  assert.equal(await avatarSheet.locator('input[type="file"]').isVisible(), false);
+  const camera = avatarSheet.getByRole('button', { name: '选择头像图片' });
+  const saveAvatar = avatarSheet.getByRole('button', { name: '保存头像' });
+  assert(await saveAvatar.isDisabled());
+  await captureAuth(page, 'avatar-picker');
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 16;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#0a84ff';
+    context.fillRect(0, 0, 16, 16);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), camera.click()]);
+  await chooser.setFiles({
+    name: 'fixture.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(png, 'base64'),
+  });
+  await avatarSheet.locator('.me-avatar img[src^="data:image/png"]').waitFor();
+  assert.equal(avatars.has(bob.id), false, 'selecting a photo only updates its preview');
+  await saveAvatar.click();
+  await avatarSheet.waitFor({ state: 'detached' });
+  assert.match(avatars.get(bob.id).image, /^data:image\/png;base64,/);
+  assert.equal(avatars.has(alice.id), false);
+  await page.locator('.me-profile-hero img[src^="data:image/png"]').waitFor();
+  await button('头像').click();
+  await avatarSheet.getByRole('button', { name: '恢复默认头像' }).click();
+  await avatarSheet.waitFor({ state: 'detached' });
+  assert.equal(avatars.get(bob.id).image, null);
+  assert.equal(await page.locator('.me-profile-hero img').count(), 0);
 
   // 3. Old device session + Password Change via Email OTP revokes old device upon reconnecting!
   const oldDeviceContext = await browser.newContext(devices[useWebKit ? 'iPhone 14' : 'Pixel 7']);
@@ -1134,6 +1201,11 @@ try {
   await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
   await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
   assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
+  await oldDevice.reload();
+  await oldDevice.locator('.welcome-continue').waitFor();
+  assert.equal(await standaloneThemeColor.getAttribute('content'), '#000000');
+  await continueFromWelcome(oldDevice);
+  assert.equal(await standaloneThemeColor.getAttribute('content'), '#f2f2f7');
   await oldDeviceContext.setOffline(true);
 
   // On primary device, Bob changes password via Email OTP

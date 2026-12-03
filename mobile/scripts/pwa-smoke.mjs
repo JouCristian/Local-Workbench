@@ -606,8 +606,14 @@ try {
   assert.equal(await newPage.locator('.tab-bar').evaluate((bar) => bar.offsetHeight), 70);
   await newPage.getByRole('link', { name: '日程', exact: true }).tap();
   await newPage.getByRole('heading', { name: '日程', exact: true, level: 1 }).waitFor();
+  const scheduleHeader = await newPage.locator('.schedule-top-nav').boundingBox();
   await newPage.getByRole('link', { name: '我的', exact: true }).tap();
   await newPage.getByRole('heading', { name: '我的', exact: true, level: 1 }).waitFor();
+  const meHeader = await newPage.locator('.me-home-heading').boundingBox();
+  const meLogo = await newPage.locator('.me-home-logo').boundingBox();
+  assert.equal(meHeader.y, scheduleHeader.y);
+  assert.equal(meHeader.height, scheduleHeader.height);
+  assert(meLogo.y >= meHeader.y && meLogo.y + meLogo.height <= meHeader.y + meHeader.height);
   assert(
     await newPage.evaluate(() => {
       const bar = document.querySelector('.tab-bar');

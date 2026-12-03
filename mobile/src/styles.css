@@ -346,10 +346,6 @@ img {
   padding-bottom: calc(28px + var(--safe-bottom));
 }
 
-.screen:has(> .me-home) {
-  padding-top: 0;
-}
-
 .screen-stack[data-transition] > .screen {
   background: var(--mobile-background);
 }
