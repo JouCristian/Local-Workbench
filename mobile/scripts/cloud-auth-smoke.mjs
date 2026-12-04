@@ -134,7 +134,21 @@ let interactiveChallenge = false;
 let challengeErrorCode = '';
 let challengeScriptFailures = 0;
 
+let directRejections = 0;
+let bridgeRejection = '';
+const challengeAttempts = [];
+
 async function installChallengeFixture(context) {
+  await context.exposeBinding('workbenchCaptchaFixture', ({ page, frame }, details) => {
+    const direct = frame === page.mainFrame();
+    challengeAttempts.push({ direct, ...details });
+    let code = challengeErrorCode || (direct ? '' : bridgeRejection);
+    if (direct && directRejections > 0) {
+      directRejections--;
+      code = '300010';
+    }
+    return { code, solve: solveChallenge, interactive: interactiveChallenge };
+  });
   await context.route(
     'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
     (route) => {
@@ -144,19 +158,35 @@ async function installChallengeFixture(context) {
       }
       return route.fulfill({
         contentType: 'application/javascript',
-        body: `window.turnstile = { render: (container, options) => {
-        if (${interactiveChallenge}) {
-          if (options.appearance !== 'interaction-only') throw new Error('expected interaction-only mode');
-          options['before-interactive-callback']();
-        } else if (${JSON.stringify(challengeErrorCode)}) {
-          const fail = () => options['error-callback'](${JSON.stringify(challengeErrorCode)});
-          window.turnstile.reset = fail;
-          queueMicrotask(fail);
-        } else if (${solveChallenge}) {
-          options.callback('fixture-challenge-' + crypto.randomUUID());
-        }
-        return 'fixture-widget';
-      }};`,
+        body: `const widgets = new Map();
+        const attempt = (id, phase) => {
+          const { container, options } = widgets.get(id);
+          void window.workbenchCaptchaFixture({
+            phase,
+            appearance: options.appearance,
+            visible: container.closest('dialog')?.matches(':modal') ?? false,
+          }).then(({ interactive, code, solve }) => {
+            if (!widgets.has(id)) return;
+            if (interactive) {
+              if (options.appearance !== 'interaction-only') throw new Error('expected interaction-only mode');
+              options['before-interactive-callback']();
+            } else if (code) {
+              options['error-callback'](code);
+            } else if (solve) {
+              options.callback('fixture-challenge-' + crypto.randomUUID());
+            }
+          });
+        };
+        window.turnstile = {
+          render(container, options) {
+            const id = crypto.randomUUID();
+            widgets.set(id, { container, options });
+            attempt(id, 'render');
+            return id;
+          },
+          reset(id) { attempt(id, 'reset'); },
+          remove(id) { widgets.delete(id); },
+        };`,
       });
     },
   );
@@ -859,7 +889,10 @@ try {
       'tapping an auth input on iOS must use protected focus to prevent WebKit pan',
     );
     assert.equal(await pwdInput.evaluate((input) => input.style.transform), '');
-    await pwdInput.evaluate((input) => input.blur());
+    await pwdInput.evaluate((input) => {
+      input.blur();
+      Reflect.deleteProperty(navigator, 'standalone');
+    });
   }
 
   const kbMetrics = await page.evaluate(async () => {
@@ -959,9 +992,19 @@ try {
   assert.equal(challengeScriptFailures, 0, 'the blocked script must be retried');
   await login(unverified.email, basePassword);
   await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
+  assert.equal(await page.evaluate(() => window.__sawAuthChallengeModal), false);
+
+  bridgeRejection = '300010';
+  const beforeFallback = challengeAttempts.length;
+  const tokensBeforeFallback = usedChallengeTokens.size;
   await login(alice.email, basePassword);
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
-  assert.equal(await page.evaluate(() => window.__sawAuthChallengeModal), false);
+  bridgeRejection = '';
+  assert.deepEqual(challengeAttempts.slice(beforeFallback), [
+    { direct: false, phase: 'render', appearance: 'interaction-only', visible: false },
+    { direct: true, phase: 'render', appearance: 'always', visible: true },
+  ]);
+  assert.equal(usedChallengeTokens.size, tokensBeforeFallback + 1);
   assert.equal(await button(`标记完成：${workspaceTitle}`).count(), 0);
 
   const tab = (name) =>
@@ -1439,8 +1482,30 @@ try {
   await oldDevice.getByRole('button', { name: '返回', exact: true }).click();
   await oldDevice.getByLabel('邮箱地址', { exact: true }).fill(bob.email);
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
-  await oldDevice.getByRole('button', { name: '登录', exact: true }).click();
+  const installedLogin = oldDevice.getByRole('button', { name: '登录', exact: true });
+  const directBefore = challengeAttempts.length;
+  const installedTokensBefore = usedChallengeTokens.size;
+  directRejections = 2;
+  await installedLogin.click();
+  await oldDevice
+    .getByRole('alert')
+    .getByText(/300010/)
+    .waitFor();
+  assert.deepEqual(challengeAttempts.slice(directBefore), [
+    { direct: true, phase: 'render', appearance: 'always', visible: true },
+    { direct: true, phase: 'reset', appearance: 'always', visible: true },
+  ]);
+  assert.equal(usedChallengeTokens.size, installedTokensBefore);
+  assert.equal(await oldDevice.getByLabel('密码', { exact: true }).inputValue(), basePassword);
+  const recoveredFrom = challengeAttempts.length;
+  directRejections = 1;
+  await installedLogin.click();
   await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
+  assert.deepEqual(challengeAttempts.slice(recoveredFrom), [
+    { direct: true, phase: 'render', appearance: 'always', visible: true },
+    { direct: true, phase: 'reset', appearance: 'always', visible: true },
+  ]);
+  assert.equal(usedChallengeTokens.size, installedTokensBefore + 1);
   assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
   await oldDevice.reload();
   await oldDevice.locator('.welcome-continue').waitFor();
