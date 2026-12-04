@@ -36,9 +36,10 @@ export function ScheduleHeader({
           className="schedule-month-link"
           type="button"
           aria-haspopup="dialog"
+          aria-controls={monthOpen ? 'agenda-month-drawer' : undefined}
           aria-expanded={monthOpen}
           onClick={onOpenMonth}
-          aria-label={`展开月历，${monthLabel(date)}`}
+          aria-label={`${monthOpen ? '收起' : '展开'}月历，${monthLabel(date)}`}
         >
           <span className="schedule-heading-month">{Number(date.slice(5, 7))}月</span>
           <span className="schedule-heading-year">{date.slice(0, 4)}</span>
@@ -56,6 +57,7 @@ export function ScheduleHeader({
           className="quiet-link schedule-today"
           href={scheduleLink(today)}
           onClick={() => {
+            if (monthOpen) onOpenMonth();
             if (today === date) window.dispatchEvent(new Event('workbench:schedule-today'));
           }}
         >

@@ -9,7 +9,7 @@ export type MeSubscreen =
   | 'me-data'
   | 'me-device'
   | 'me-about';
-export type Screen = Tab | MeSubscreen | 'install' | 'month';
+export type Screen = Tab | MeSubscreen | 'install' | 'month' | 'schedule-editor';
 
 export const tabLinks: Record<Tab, string> = {
   today: '#/',
@@ -38,18 +38,23 @@ export function isMeSubscreen(screen: Screen): screen is MeSubscreen {
 }
 
 export function isSubpage(screen: Screen): boolean {
-  return isMeSubscreen(screen) || screen === 'install' || screen === 'month';
+  return (
+    isMeSubscreen(screen) ||
+    screen === 'install' ||
+    screen === 'month' ||
+    screen === 'schedule-editor'
+  );
 }
 
 export function activeTabForScreen(screen: Screen, installFrom: InstallOrigin): Tab {
-  if (screen === 'month') return 'schedule';
+  if (screen === 'month' || screen === 'schedule-editor') return 'schedule';
   if (isMeSubscreen(screen) || (screen === 'install' && installFrom !== 'today')) return 'me';
   if (screen === 'install') return 'today';
   return screen;
 }
 
 function screenDepth(screen: Screen, installFrom: InstallOrigin): number {
-  if (isMeSubscreen(screen) || screen === 'month') return 1;
+  if (isMeSubscreen(screen) || screen === 'month' || screen === 'schedule-editor') return 1;
   if (screen === 'install') return installFrom === 'today' ? 1 : 2;
   return 0;
 }
@@ -76,6 +81,7 @@ export function readLocation(hash: string, today: string) {
   const screens: Record<string, Screen> = {
     '/schedule': 'schedule',
     '/schedule/month': 'month',
+    '/schedule/edit': 'schedule-editor',
     '/assistant': 'assistant',
     '/me': 'me',
     '/me/profile': 'me-profile',

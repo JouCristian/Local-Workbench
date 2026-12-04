@@ -1035,10 +1035,13 @@ try {
   await tab('日程').click();
   await page.getByText('云端空间为空', { exact: true }).waitFor();
   const agendaDialog = (name) => page.getByRole('dialog', { name, exact: true });
+  const editorPage = page.locator('.screen[data-current]:has(.schedule-editor-form)');
   async function createAgenda(label) {
     await button('快捷创建').click();
     await agendaDialog('快捷创建').getByRole('button', { name: label, exact: true }).click();
-    const editor = agendaDialog(label);
+    await agendaDialog('快捷创建').waitFor({ state: 'detached' });
+    await page.getByRole('heading', { name: label, exact: true, level: 1 }).waitFor();
+    const editor = editorPage;
     const name = editor.getByLabel('名称', { exact: true });
     await name.waitFor();
     await name.focus();
@@ -1120,9 +1123,10 @@ try {
   let detail = agendaDialog('手机创建工作日程');
   await detail.getByRole('button', { name: '标记日程已执行' }).click();
   await detail.getByText('已执行', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '改为未执行' }).waitFor();
   assert.equal(stored().tasks[0].status, 'todo');
   await detail.getByRole('button', { name: '编辑日程' }).click();
-  editor = agendaDialog('编辑日程');
+  editor = editorPage;
   await editor.getByLabel('时段').selectOption('morning');
   await saveAgenda(editor);
   assert.equal(stored().schedules[0].start_time, null);
@@ -1136,6 +1140,7 @@ try {
   detail = agendaDialog('移动端截止任务');
   await detail.getByRole('button', { name: '完成任务' }).click();
   await detail.getByText('已完成', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '重新打开任务' }).waitFor();
   await detail.getByRole('button', { name: '删除', exact: true }).click();
   await detail.getByRole('button', { name: '确认删除任务和关联日程' }).click();
   await detail.waitFor({ state: 'detached' });
@@ -1157,10 +1162,10 @@ try {
       }),
     );
   });
-  editor = agendaDialog('新建日程');
+  editor = editorPage;
   await editor.getByLabel('开始时间').waitFor();
   assert.equal(await editor.getByLabel('开始时间').inputValue(), '09:00');
-  await editor.getByRole('button', { name: '关闭详情' }).click();
+  await page.getByRole('link', { name: '返回', exact: true }).click();
   await editor.waitFor({ state: 'detached' });
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
@@ -1271,6 +1276,19 @@ try {
   const returning = await avatarSheet.locator('.me-avatar-action').evaluate((button) => {
     const mark = button.querySelector('.me-avatar-action-check').getAnimations()[0].effect;
     const label = button.querySelector('.me-avatar-action-label').getAnimations()[0].effect;
+    const surface = button
+      .getAnimations()
+      .find((animation) =>
+        animation.effect.getKeyframes().some((frame) => frame.backgroundColor),
+      ).effect;
+    assertTiming(surface.getTiming(), label.getTiming());
+    function assertTiming(background, text) {
+      if (
+        background.delay >= text.delay ||
+        background.delay + background.duration !== text.delay + text.duration
+      )
+        throw new Error('Save feedback background and label must settle together.');
+    }
     return {
       blur: mark.getKeyframes().at(-1).filter,
       hold: mark.getTiming().delay,

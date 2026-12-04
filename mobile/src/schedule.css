@@ -258,6 +258,7 @@
 .agenda-week-viewport {
   overflow: hidden;
   touch-action: pan-y;
+  -webkit-touch-callout: none;
 }
 .agenda-week-track {
   display: flex;
@@ -725,40 +726,6 @@
   margin-right: 7px;
   width: 16px;
 }
-.workbench-sheet[data-kind='schedule-editor'] {
-  --sheet-enter: 760ms cubic-bezier(0.22, 1, 0.36, 1);
-  --sheet-exit: 540ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.workbench-sheet[data-kind='schedule-editor'] .workbench-sheet-panel {
-  max-height: 100%;
-  height: 100%;
-  border-radius: 0;
-  background: var(--mobile-background);
-  animation: agenda-editor-enter var(--sheet-enter) both;
-}
-.workbench-sheet[data-kind='schedule-editor'][data-closing] .workbench-sheet-panel {
-  animation: agenda-editor-exit var(--sheet-exit) both;
-}
-@keyframes agenda-editor-enter {
-  from {
-    transform: translateX(150px) scale(1.008);
-    opacity: 0;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
-}
-@keyframes agenda-editor-exit {
-  from {
-    transform: var(--workbench-exit-transform, none);
-    opacity: var(--workbench-exit-opacity, 1);
-  }
-  to {
-    transform: translateX(90px) scale(0.985);
-    opacity: 0;
-  }
-}
 .schedule-editor-form {
   gap: 16px;
 }
@@ -827,6 +794,37 @@
     inset 0 0 0 1px rgb(41 151 255 / 0.2),
     inset 0 0 9px rgb(41 151 255 / 0.14);
 }
+.schedule-native-field {
+  display: grid;
+  min-inline-size: 0;
+  overflow: clip;
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  background: var(--bg-surface-elevated);
+  transition:
+    border-color 250ms var(--ease-ios-in-out),
+    box-shadow 250ms var(--ease-ios-in-out);
+}
+.schedule-editor-form .schedule-native-field input {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: 0;
+  min-inline-size: 100%;
+  max-inline-size: 100%;
+  margin: 0;
+  padding-inline: 9px;
+  border: 0;
+  background: transparent;
+}
+.schedule-editor-form .schedule-native-field input:focus {
+  box-shadow: none;
+}
+.schedule-editor-form .schedule-native-field:focus-within {
+  border-color: color-mix(in srgb, #2997ff 76%, var(--border-hairline));
+  box-shadow:
+    inset 0 0 0 1px rgb(41 151 255 / 0.2),
+    inset 0 0 9px rgb(41 151 255 / 0.14);
+}
 .schedule-editor-form input:is([type='date'], [type='time'])::-webkit-date-and-time-value {
   min-inline-size: 0;
   min-height: 1em;
@@ -844,7 +842,10 @@
   color: var(--on-accent);
   font-weight: 680;
 }
-.schedule-editor-save:disabled {
+.schedule-editor-save.me-avatar-action {
+  --save-idle-surface: var(--accent);
+}
+.schedule-editor-save:disabled:not([data-feedback]) {
   opacity: 0.65;
 }
 .schedule-editor-error {
@@ -857,95 +858,66 @@
 :root:is([data-reduced-motion], [data-page-transition='off']) :is(.agenda-capsule, .agenda-fab) {
   transition: none;
 }
-:root:is([data-reduced-motion], [data-page-transition='off'])
-  .workbench-sheet[data-kind='schedule-editor'] {
-  --sheet-enter: 100ms ease;
-  --sheet-exit: 100ms ease;
-}
-:root:is([data-reduced-motion], [data-page-transition='off'])
-  .workbench-sheet[data-kind='schedule-editor']
-  .workbench-sheet-panel {
-  animation-name: workbench-fade;
-}
-:root:is([data-reduced-motion], [data-page-transition='off'])
-  .workbench-sheet[data-kind='schedule-editor'][data-closing]
-  .workbench-sheet-panel {
-  animation-name: workbench-fade-out;
-}
 @media (prefers-reduced-motion: reduce) {
   .agenda-capsule,
   .agenda-fab {
     transition: none;
   }
-  .workbench-sheet[data-kind='schedule-editor'] {
-    --sheet-enter: 100ms ease;
-    --sheet-exit: 100ms ease;
-  }
-  .workbench-sheet[data-kind='schedule-editor'] .workbench-sheet-panel {
-    animation-name: workbench-fade;
-  }
-  .workbench-sheet[data-kind='schedule-editor'][data-closing] .workbench-sheet-panel {
-    animation-name: workbench-fade-out;
-  }
 }
-
+.app-frame:has(.agenda-month-drawer) .schedule-top-nav {
+  z-index: 7;
+}
+.app-frame:has(.agenda-month-drawer) :is(.screen-stack, .tab-bar) {
+  translate: 0 calc(var(--month-progress, 0) * 12px);
+  filter: blur(calc(var(--month-progress, 0) * 6px));
+}
+.app-frame:has(.agenda-month-drawer) .agenda-fixed {
+  filter: blur(calc(var(--month-progress, 0) * 5px));
+}
+.schedule-month-link svg {
+  transition: rotate 380ms var(--ease-ios-decel);
+}
+.schedule-month-link[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
 .agenda-month-drawer {
-  position: fixed;
-  inset: var(--visible-top, 0px) 0 auto;
-  width: 100%;
-  max-width: none;
-  height: var(--visible-height, 100dvh);
-  max-height: none;
-  margin: 0;
-  padding: 0;
+  position: absolute;
+  z-index: 6;
+  inset: 0;
   overflow: clip;
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-}
-.agenda-month-drawer::backdrop {
-  background: transparent;
+  outline: 0;
 }
 .agenda-month-glass {
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 0.28);
+  opacity: var(--month-progress, 0);
+  background: linear-gradient(
+    #000 3%,
+    rgb(0 0 0 / 0.9) 28%,
+    rgb(0 0 0 / 0.54) 67%,
+    rgb(0 0 0 / 0.35)
+  );
 }
 :root[data-theme='light'] .agenda-month-glass {
-  background: rgb(40 51 66 / 0.16);
+  background: linear-gradient(
+    #f2f2f7 3%,
+    rgb(242 242 247 / 0.94) 28%,
+    rgb(242 242 247 / 0.65) 67%,
+    rgb(242 242 247 / 0.4)
+  );
 }
 .agenda-month-panel {
-  position: relative;
+  position: absolute;
+  inset: var(--month-top, 50px) 0 auto;
   display: flex;
   flex-direction: column;
-  width: min(100%, var(--content-width));
-  max-height: calc(100% - var(--safe-bottom) - 18px);
-  margin: 0 auto;
-  padding: var(--safe-top) calc(var(--side-space) + var(--safe-right)) 0
-    calc(var(--side-space) + var(--safe-left));
-  border: 1px solid var(--border-strong);
-  border-top: 0;
-  border-radius: 0 0 28px 28px;
-  background: color-mix(in srgb, var(--bg-surface-elevated) 88%, transparent);
-  box-shadow: 0 16px 45px rgb(0 0 0 / 0.18);
+  max-height: calc(100% - var(--month-top, 50px) - var(--safe-bottom));
+  padding-inline: var(--inset-left) var(--inset-right);
+  opacity: var(--month-progress, 0);
+  transform: translateY(calc((var(--month-progress, 0) - 1) * 54px));
 }
-.agenda-month-handle {
-  display: flex;
-  min-height: 58px;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  touch-action: none;
-  user-select: none;
-}
-.agenda-month-handle h2 {
-  outline: none;
-  font-size: 1.45rem;
-  letter-spacing: -0.03em;
-}
-.agenda-month-handle button {
-  border: 0;
-  background: transparent;
+.agenda-month-drawer[data-closing] .agenda-month-panel {
+  pointer-events: none;
 }
 .agenda-month-body {
   min-height: 0;
@@ -953,11 +925,14 @@
   overscroll-behavior: contain;
 }
 .agenda-month-body .schedule-month-heading {
-  margin-block-start: 0;
+  margin-block-start: 2px;
+}
+.agenda-month-body .schedule-month-weekdays {
+  border-bottom: 0;
 }
 .agenda-month-grip {
   display: grid;
-  min-height: 34px;
+  min-height: 44px;
   flex: none;
   place-items: center;
   touch-action: none;
@@ -969,4 +944,29 @@
   height: 4px;
   border-radius: 999px;
   background: var(--text-tertiary);
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  .app-frame:has(.agenda-month-drawer)
+  :is(.screen-stack, .tab-bar, .agenda-fixed) {
+  translate: none;
+  filter: none;
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) .agenda-month-panel {
+  transform: none;
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) .schedule-month-link svg {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-frame:has(.agenda-month-drawer) :is(.screen-stack, .tab-bar, .agenda-fixed) {
+    translate: none;
+    filter: none;
+  }
+  .agenda-month-panel {
+    transform: none;
+  }
+  .schedule-month-link svg {
+    transition: none;
+  }
 }

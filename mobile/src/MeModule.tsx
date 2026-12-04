@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Activity,
   AppWindow,
@@ -44,8 +36,7 @@ import {
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
-import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
-import { Crossfade } from './Crossfade';
+import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -498,54 +489,10 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   );
   const [avatarDraft, setAvatarDraft] = useState<string>();
   const avatarInput = useRef<HTMLInputElement>(null);
-  const [avatarFeedback, setAvatarFeedback] = useState<'saving' | 'drawing' | 'returning' | null>(
-    null,
-  );
-  const avatarCheck = useRef<HTMLSpanElement>(null);
-  const avatarActionLabel = useRef<HTMLSpanElement>(null);
+  const avatarSave = useSaveFeedback();
+  const avatarFeedback = avatarSave.phase;
   const avatarHadReset = useRef(false);
-  const revealAvatarAction = useCallback(() => setAvatarFeedback('returning'), []);
   const [pwdChangeSent, setPwdChangeSent] = useState(false);
-
-  useLayoutEffect(() => {
-    const mark = avatarCheck.current;
-    const label = avatarActionLabel.current;
-    if (avatarFeedback !== 'returning' || !mark || !label) return;
-    if (!mark.animate) {
-      setAvatarFeedback(null);
-      return;
-    }
-    const reduced = prefersReducedMotionNow();
-    const hold = reduced ? 180 : 380;
-    const fade = reduced ? 100 : 650;
-    const duration = reduced ? 100 : 460;
-    const easing = getComputedStyle(label).getPropertyValue('--ease-ios-in-out').trim();
-    const exit = mark.animate(
-      reduced
-        ? [{ opacity: 1 }, { opacity: 0 }]
-        : [
-            { opacity: 1, filter: 'blur(0px)' },
-            { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
-            { opacity: 0, filter: 'blur(7px)' },
-          ],
-      { duration: fade, delay: hold, easing, fill: 'both' },
-    );
-    const enter = label.animate(
-      [
-        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)' },
-        { opacity: 1, filter: 'none' },
-      ],
-      { duration, delay: hold + fade, easing, fill: 'both' },
-    );
-    void enter.finished.then(
-      () => setAvatarFeedback(null),
-      () => {},
-    );
-    return () => {
-      exit.cancel();
-      enter.cancel();
-    };
-  }, [avatarFeedback]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -579,20 +526,8 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   function saveAvatar(image: string | null, hadResetAction: boolean) {
     void run(async () => {
       avatarHadReset.current = hadResetAction;
-      setAvatarFeedback('saving');
-      const minimumFeedbackTime = prefersReducedMotionNow() ? 180 : 500;
-      const started = performance.now();
-      try {
-        await cloud.updateAvatar(image);
-      } catch (cause) {
-        setAvatarFeedback(null);
-        throw cause;
-      }
-      const remaining = minimumFeedbackTime - (performance.now() - started);
-      if (remaining > 0)
-        await new Promise<void>((resolve) => window.setTimeout(resolve, remaining));
+      await avatarSave.run(() => cloud.updateAvatar(image));
       setAvatarDraft(undefined);
-      setAvatarFeedback('drawing');
     });
   }
 
@@ -1454,20 +1389,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
                 else avatarInput.current?.click();
               }}
             >
-              <span ref={avatarActionLabel} className="me-avatar-action-label">
-                <Crossfade view={avatarAction} inline>
-                  {avatarAction}
-                </Crossfade>
-              </span>
-              <span className="me-avatar-action-progress" aria-hidden="true">
-                <span className="me-avatar-action-spinner" />
-                正在保存…
-              </span>
-              {showAvatarCheck && (
-                <span ref={avatarCheck} className="me-avatar-action-check" aria-hidden="true">
-                  <OneStrokeCheck large onDrawn={revealAvatarAction} />
-                </span>
-              )}
+              <SaveFeedbackContent feedback={avatarSave}>{avatarAction}</SaveFeedbackContent>
             </button>
             <span role="status" className="me-avatar-action-status">
               {showAvatarCheck ? '头像已更新' : avatarFeedback === 'saving' ? '正在保存头像' : ''}

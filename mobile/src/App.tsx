@@ -37,10 +37,11 @@ import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { SchedulePage } from './DaySchedule';
+import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './ScheduleEditor';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
-import { useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
+import { emptyWorkspace, useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
   AboutPage,
   AiSettingsPage,
@@ -66,6 +67,7 @@ const screenTitle: Record<Screen, string> = {
   today: '工作台',
   schedule: '日程',
   month: '月历',
+  'schedule-editor': '日程编辑',
   assistant: 'AI 助手',
   me: '我的',
   'me-profile': '个人资料',
@@ -195,7 +197,11 @@ function WorkspaceShell({
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
-  const [monthOpen, setMonthOpen] = useState(false);
+  const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
+  const monthDay = useRef<string | undefined>(undefined);
+  const [editTarget, setEditTarget] = useState<EditorTarget>();
+  const [editorBusy, setEditorBusy] = useState(false);
+  const scheduleScroll = useRef<{ date: string; top: number } | null>(null);
   const appSurface = useRef<HTMLDivElement>(null);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
   const [routeTransition, setRouteTransition] = useState<{
@@ -248,10 +254,13 @@ function WorkspaceShell({
   }
 
   const meSubpage = isMeSubscreen(screen);
-  const hideTabBar = meSubpage || (screen === 'install' && installFrom !== 'today');
+  const editingSchedule = screen === 'schedule-editor';
+  const editorTitle = editTarget ? scheduleEditorTitle(editTarget) : screenTitle['schedule-editor'];
+  const hideTabBar =
+    editingSchedule || meSubpage || (screen === 'install' && installFrom !== 'today');
 
   const backHref =
-    screen === 'month'
+    screen === 'month' || editingSchedule
       ? scheduleLink(route.date)
       : meSubpage
         ? tabLinks.me
@@ -273,7 +282,8 @@ function WorkspaceShell({
     document.title = `${screenTitle[screen]} · Local Workbench`;
     setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
     refreshViewport();
-    if (screen !== 'schedule') setMonthOpen(false);
+    if (screen !== 'schedule') setMonthLayer(null);
+    if (screen !== 'schedule' && screen !== 'schedule-editor') scheduleScroll.current = null;
   }, [screen]);
 
   function renderScreen(page: Route, active: boolean) {
@@ -297,7 +307,36 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
+            restoredScroll={
+              scheduleScroll.current?.date === page.date ? scheduleScroll.current.top : undefined
+            }
+            onEdit={(target, top) => {
+              scheduleScroll.current = { date: page.date, top };
+              setEditorBusy(false);
+              setEditTarget(target);
+              location.hash = `#/schedule/edit?date=${page.date}`;
+            }}
           />
+        );
+      case 'schedule-editor':
+        return editTarget ? (
+          <ScheduleEditor
+            target={editTarget}
+            date={page.date}
+            data={workspace.data ?? emptyWorkspace}
+            busy={editorBusy}
+            setBusy={setEditorBusy}
+            commit={async (changes) => {
+              if (!workspace.commit) throw new Error('当前无法写入云端，联网后可重试。');
+              await workspace.commit(changes);
+            }}
+            onSaved={(day) => {
+              if (day === page.date) history.back();
+              else location.replace(scheduleLink(day));
+            }}
+          />
+        ) : (
+          <p>请从日程页面打开编辑表单。</p>
         );
       case 'month':
         return <ScheduleMonth date={page.date} today={today} workspace={workspace} />;
@@ -352,8 +391,11 @@ function WorkspaceShell({
           date={route.date}
           today={today}
           online={online}
-          monthOpen={monthOpen}
-          onOpenMonth={() => setMonthOpen(true)}
+          monthOpen={monthLayer === 'open'}
+          onOpenMonth={() => {
+            monthDay.current = undefined;
+            setMonthLayer((current) => (current === 'open' ? 'closing' : 'open'));
+          }}
         />
       ) : screen === 'assistant' ? (
         <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
@@ -363,11 +405,20 @@ function WorkspaceShell({
         <header
           className="top-nav"
           data-scrolled={scrolled || undefined}
-          data-subpage={meSubpage || undefined}
+          data-subpage={meSubpage || editingSchedule || undefined}
         >
           <div className="top-nav-left">
             {backHref ? (
-              <a href={backHref} className="nav-back">
+              <a
+                href={backHref}
+                className="nav-back"
+                aria-disabled={(editingSchedule && editorBusy) || undefined}
+                onClick={(event) => {
+                  if (!editingSchedule || !editTarget) return;
+                  event.preventDefault();
+                  if (!editorBusy) history.back();
+                }}
+              >
                 <ChevronLeft aria-hidden="true" />
                 <span>{backLabel}</span>
               </a>
@@ -378,8 +429,8 @@ function WorkspaceShell({
               </a>
             )}
           </div>
-          {meSubpage ? (
-            <h1 className="top-nav-title">{screenTitle[screen]}</h1>
+          {meSubpage || editingSchedule ? (
+            <h1 className="top-nav-title">{editingSchedule ? editorTitle : screenTitle[screen]}</h1>
           ) : (
             <span className="top-nav-title" aria-hidden="true">
               {screenTitle[screen]}
@@ -398,6 +449,7 @@ function WorkspaceShell({
       <main
         className="screen-stack"
         id="main"
+        inert={monthLayer !== null}
         data-transition={previous ? kind : undefined}
         onTouchStart={(event) => {
           if (!backHref || event.touches.length !== 1) {
@@ -415,7 +467,9 @@ function WorkspaceShell({
           const dx = touch.clientX - start.x;
           const dy = Math.abs(touch.clientY - start.y);
           if (dx >= 64 && dx > dy * 1.5) {
-            location.hash = backHref;
+            if (editingSchedule && editTarget) {
+              if (!editorBusy) history.back();
+            } else location.hash = backHref;
           }
         }}
         onTouchCancel={() => {
@@ -451,6 +505,7 @@ function WorkspaceShell({
       {!hideTabBar && (
         <nav
           className="tab-bar"
+          inert={monthLayer !== null}
           aria-label="主要导航"
           data-animate-tab={routeTransition.animateTab || undefined}
         >
@@ -481,14 +536,22 @@ function WorkspaceShell({
           </div>
         </nav>
       )}
-      {screen === 'schedule' && monthOpen && (
+      {screen === 'schedule' && monthLayer && (
         <AgendaMonthDrawer
           date={route.date}
           today={today}
           workspace={workspace}
           surface={appSurface}
+          open={monthLayer === 'open'}
           onDismiss={(day) => {
-            setMonthOpen(false);
+            if (monthLayer !== 'open') return;
+            monthDay.current = day;
+            setMonthLayer('closing');
+          }}
+          onClosed={() => {
+            setMonthLayer(null);
+            const day = monthDay.current;
+            monthDay.current = undefined;
             if (day && day !== route.date) location.hash = scheduleLink(day);
           }}
         />

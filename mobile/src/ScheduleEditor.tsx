@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import type { Data, Table, Tables } from '../../src/domain/model';
 import { periodLabels, priorityLabels, statusLabels } from '../../src/domain/model';
-import { MobileSheet } from './MobileSheet';
-import { scheduleLink } from './navigation';
+import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import type { WorkspaceChange } from './workspace-edit';
 
 export type EditorTable = Extract<Table, 'schedules' | 'tasks' | 'projects' | 'events' | 'stages'>;
@@ -18,49 +17,24 @@ const nouns: Record<EditorTable, string> = {
   stages: '阶段',
 };
 
+export function scheduleEditorTitle(target: EditorTarget) {
+  return `${target.item ? '编辑' : '新建'}${nouns[target.table]}`;
+}
+
+function NativeScheduleInput(props: ComponentProps<'input'>) {
+  return (
+    <span className="schedule-native-field">
+      <input {...props} />
+    </span>
+  );
+}
+
 export function ScheduleEditor({
   target,
   data,
   date,
   commit,
-  onDismiss,
-}: {
-  target: EditorTarget;
-  data: Data;
-  date: string;
-  commit: (changes: WorkspaceChange[]) => Promise<void>;
-  onDismiss: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  return (
-    <MobileSheet
-      title={`${target.item ? '编辑' : '新建'}${nouns[target.table]}`}
-      subtitle={null}
-      kind="schedule-editor"
-      dismissDisabled={busy}
-      onDismiss={onDismiss}
-    >
-      {(close) => (
-        <EditorForm
-          target={target}
-          data={data}
-          date={date}
-          commit={commit}
-          close={close}
-          busy={busy}
-          setBusy={setBusy}
-        />
-      )}
-    </MobileSheet>
-  );
-}
-
-function EditorForm({
-  target,
-  data,
-  date,
-  commit,
-  close,
+  onSaved,
   busy,
   setBusy,
 }: {
@@ -68,7 +42,7 @@ function EditorForm({
   data: Data;
   date: string;
   commit: (changes: WorkspaceChange[]) => Promise<void>;
-  close: (after?: () => void) => void;
+  onSaved: (day: string) => void;
   busy: boolean;
   setBusy: (busy: boolean) => void;
 }) {
@@ -82,18 +56,12 @@ function EditorForm({
   const [period, setPeriod] = useState(schedule?.period ?? (target.time ? 'exact' : 'anytime'));
   const [firstStage, setFirstStage] = useState(false);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const feedback = useSaveFeedback();
+  const saved = feedback.phase !== null;
   const [id] = useState(() => item?.id ?? crypto.randomUUID());
   const [firstStageId] = useState(() => crypto.randomUUID());
   const inFlight = useRef(false);
   const savedDate = useRef(date);
-  useEffect(() => {
-    if (saved && !busy)
-      close(() => {
-        if (savedDate.current !== date) location.hash = scheduleLink(savedDate.current);
-      });
-  }, [busy, close, date, saved]);
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (inFlight.current || saved) return;
@@ -191,16 +159,17 @@ function EditorForm({
     setBusy(true);
     setError('');
     try {
-      await commit(changes);
-      if (table === 'tasks' && dueDate) savedDate.current = dueDate;
-      else if (table === 'schedules' || table === 'events') savedDate.current = value('date');
-      setSaved(true);
+      await feedback.run(async () => {
+        await commit(changes);
+        if (table === 'tasks' && dueDate) savedDate.current = dueDate;
+        else if (table === 'schedules' || table === 'events') savedDate.current = value('date');
+      });
     } catch (cause) {
       const failure = cause as { issues?: { message: string }[]; message?: string };
+      setBusy(false);
       setError(failure.issues?.[0]?.message ?? failure.message ?? '暂时无法保存，请重试。');
     } finally {
       inFlight.current = false;
-      setBusy(false);
     }
   }
 
@@ -232,7 +201,7 @@ function EditorForm({
           <div className="schedule-editor-fields">
             <label>
               日期
-              <input
+              <NativeScheduleInput
                 type="date"
                 name="date"
                 min="1900-01-01"
@@ -269,7 +238,7 @@ function EditorForm({
                   <>
                     <label>
                       开始时间
-                      <input
+                      <NativeScheduleInput
                         type="time"
                         name="start_time"
                         required
@@ -278,7 +247,11 @@ function EditorForm({
                     </label>
                     <label>
                       结束时间
-                      <input type="time" name="end_time" defaultValue={schedule?.end_time ?? ''} />
+                      <NativeScheduleInput
+                        type="time"
+                        name="end_time"
+                        defaultValue={schedule?.end_time ?? ''}
+                      />
                     </label>
                     <p>可只填开始时间。跨午夜的安排请按日期分别创建。</p>
                   </>
@@ -334,7 +307,7 @@ function EditorForm({
               </label>
               <label>
                 截止日期
-                <input
+                <NativeScheduleInput
                   type="date"
                   min="1900-01-01"
                   max="9999-12-31"
@@ -345,7 +318,11 @@ function EditorForm({
               {dueDate && (
                 <label>
                   截止时间
-                  <input type="time" name="due_time" defaultValue={task?.due_time ?? ''} />
+                  <NativeScheduleInput
+                    type="time"
+                    name="due_time"
+                    defaultValue={task?.due_time ?? ''}
+                  />
                 </label>
               )}
             </div>
@@ -415,7 +392,7 @@ function EditorForm({
             )}
             <label>
               开始日期
-              <input
+              <NativeScheduleInput
                 type="date"
                 name="start_date"
                 min="1900-01-01"
@@ -426,7 +403,7 @@ function EditorForm({
             </label>
             <label>
               结束日期
-              <input
+              <NativeScheduleInput
                 type="date"
                 name="end_date"
                 min="1900-01-01"
@@ -443,8 +420,22 @@ function EditorForm({
           {error}
         </p>
       )}
-      <button type="submit" className="schedule-editor-save" disabled={busy || saved}>
-        {saved ? '已保存' : busy ? '正在保存…' : '保存'}
+      <button
+        type="submit"
+        className="schedule-editor-save me-avatar-action"
+        disabled={busy || saved}
+        data-feedback={feedback.phase ?? undefined}
+        aria-label={feedback.phase === 'saving' ? '正在保存…' : feedback.phase ? '已保存' : '保存'}
+      >
+        <SaveFeedbackContent
+          feedback={feedback}
+          onFinished={() => {
+            setBusy(false);
+            onSaved(savedDate.current);
+          }}
+        >
+          保存
+        </SaveFeedbackContent>
       </button>
     </form>
   );

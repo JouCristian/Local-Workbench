@@ -18,7 +18,7 @@ export function MobileSheet({
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
   withinTodos?: boolean;
-  kind?: 'auth-legal' | 'schedule-editor';
+  kind?: 'auth-legal';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   onBack?: () => void;

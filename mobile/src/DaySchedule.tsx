@@ -7,16 +7,7 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from 'react';
-import {
-  CalendarDays,
-  Check,
-  ChevronRight,
-  Flag,
-  Folder,
-  List,
-  Plus,
-  SquareCheck,
-} from 'lucide-react';
+import { CalendarDays, ChevronRight, Flag, Folder, List, Plus, SquareCheck } from 'lucide-react';
 import {
   calendarDate,
   compareSchedules,
@@ -33,10 +24,12 @@ import {
   type Project,
 } from '../../src/domain/model';
 import { AgendaWeek } from './AgendaWeek';
+import { scheduleEase } from './schedule-motion';
+import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { prefersReducedMotion } from './preferences';
 import { MobileSheet } from './MobileSheet';
 import { dateLabel, dateMarks, scheduleTone } from './SchedulePage';
-import { ScheduleEditor, type EditorTarget } from './ScheduleEditor';
+import type { EditorTarget } from './ScheduleEditor';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { scopedDemoKey } from './demo-storage';
 import { scheduleLink } from './navigation';
@@ -114,12 +107,16 @@ export function SchedulePage({
   active,
   demoUid,
   workspace,
+  onEdit,
+  restoredScroll,
 }: {
   date: string;
   today: string;
   active: boolean;
   demoUid?: string;
   workspace: WorkspaceView;
+  onEdit: (target: EditorTarget, scrollTop: number) => void;
+  restoredScroll?: number;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
@@ -132,14 +129,16 @@ export function SchedulePage({
   const minute = now.getHours() * 60 + now.getMinutes();
   const nowLabel = clockLabel(minute);
   const [scene, setScene] = useState({ date, entering: false });
+  const [revealDate, setRevealDate] = useState<string>();
   const todaySelected = date === localDate(now);
   const timelineToday = scene.date === localDate(now);
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
-  const [editor, setEditor] = useState<EditorTarget | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [deleting, setBusy] = useState(false);
+  const feedback = useSaveFeedback();
+  const busy = deleting || feedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -172,12 +171,20 @@ export function SchedulePage({
     scene.date === date
       ? deadlines.length
       : data.tasks.filter((item) => item.due_date === date).length;
-  const firstSchedule = timed.find((item) => item.kind === 'schedule');
-  const hasUntimed =
-    events.length > 0 ||
-    schedules.some((item) => item.period !== 'exact') ||
-    deadlines.some((item) => !item.due_time);
-  const initialMinute = firstSchedule?.start ?? timed[0]?.start ?? (hasUntimed ? null : 480);
+  const targetMinute = todaySelected ? minute : dayPosition(date);
+  const destination = useRef(targetMinute);
+
+  function dayPosition(day: string) {
+    const daySchedules = data.schedules.filter((item) => item.date === day).sort(compareSchedules);
+    const due = data.tasks.filter((item) => item.due_date === day);
+    const entries = day === scene.date ? timed : layoutDay(daySchedules, due);
+    const first = entries.find((item) => item.kind === 'schedule') ?? entries[0];
+    const allDay =
+      data.events.some((item) => item.date === day) ||
+      daySchedules.some((item) => item.period !== 'exact') ||
+      due.some((item) => !item.due_time);
+    return first?.start ?? (allDay ? null : 480);
+  }
   const taskById = useMemo(() => new Map(data.tasks.map((task) => [task.id, task])), [data]);
 
   function timelineOffset(viewport: HTMLDivElement, timeline: HTMLDivElement) {
@@ -211,17 +218,21 @@ export function SchedulePage({
             { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
             { ...end, filter: 'blur(7px)' },
           ];
-    const animations = [untimedLayer.current, timedLayer.current].flatMap((layer) =>
-      layer
-        ? [
-            layer.animate(frames, {
-              duration: lowMotion ? 100 : entering ? 460 : 650,
-              easing: 'cubic-bezier(.65,0,.35,1)',
-              fill: 'both',
-            }),
-          ]
-        : [],
-    );
+    const layers = [untimedLayer.current, timedLayer.current];
+    const animations = layers.flatMap((layer) => {
+      if (!layer) return [];
+      const { opacity, filter } = getComputedStyle(layer);
+      const keyframes = entering ? frames : [{ opacity, filter }, ...frames.slice(1)];
+      layer.style.removeProperty('opacity');
+      layer.style.removeProperty('filter');
+      return [
+        layer.animate(keyframes, {
+          duration: lowMotion ? 100 : entering ? 460 : 650,
+          easing: 'cubic-bezier(.65,0,.35,1)',
+          fill: 'both',
+        }),
+      ];
+    });
     let cancelled = false;
     Promise.all(animations.map((animation) => animation.finished)).then(
       () => {
@@ -229,8 +240,15 @@ export function SchedulePage({
       },
       () => {},
     );
-    return () => {
+    return (preserve: boolean) => {
       cancelled = true;
+      if (preserve)
+        layers.forEach((layer) => {
+          if (!layer) return;
+          const { opacity, filter } = getComputedStyle(layer);
+          layer.style.opacity = opacity;
+          layer.style.filter = filter;
+        });
       animations.forEach((animation) => animation.cancel());
     };
   }
@@ -240,7 +258,6 @@ export function SchedulePage({
     clearPress();
     setOpen(null);
     setMenu(null);
-    setEditor(null);
     setNotice('');
   }, [date, active]);
 
@@ -263,100 +280,136 @@ export function SchedulePage({
   });
 
   useLayoutEffect(() => {
-    if (!active || scene.date === date) return;
-    const swapDay = () => setScene({ date, entering: true });
-    if (scene.entering) {
-      swapDay();
-      return;
-    }
-    return fadeItems(false, swapDay);
-  }, [active, date, scene]);
-
-  const waitingForData = workspace.phase === 'loading' && !timelineToday;
-  const targetMinute = timelineToday ? minute : initialMinute;
-  const destination = useRef(targetMinute);
-  useLayoutEffect(() => {
     destination.current = targetMinute;
   }, [targetMinute]);
-  useLayoutEffect(() => {
+
+  const waitingForData =
+    workspace.phase === 'loading' && !todaySelected && positioned.current === null;
+
+  function animatePosition(time: number | null, done: () => void) {
     const viewport = scroll.current;
     const timeline = axis.current;
-    if (!active || !viewport || !timeline || scene.date !== date) return;
-    if (waitingForData) return;
-    if (!scene.entering) {
-      if (positioned.current !== date && !userScrolling.current) {
-        viewport.scrollTop = positionFor(destination.current, viewport, timeline);
-        positioned.current = date;
-      }
-      return;
+    if (!viewport || !timeline) {
+      done();
+      return () => {};
     }
-    positioned.current = date;
-    let stopFade: (() => void) | undefined;
-    let frame = 0;
-    function reveal() {
-      if (stopFade) return;
+    const reduced =
+      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
+    let origin = viewport.scrollTop;
+    let target = positionFor(time, viewport, timeline);
+    let anchor = scrollAnchor.current?.top;
+    if (reduced || Math.abs(origin - target) < 2) {
+      viewport.scrollTop = target;
+      done();
+      return () => {};
+    }
+    const duration = Math.min(760, 460 + Math.abs(origin - target) * 0.34);
+    const started = performance.now();
+    let frame: number;
+    function tick(now: number) {
+      const top = scrollAnchor.current?.top;
+      if (top !== anchor) {
+        origin += (top ?? 0) - (anchor ?? 0);
+        target = positionFor(time, viewport!, timeline!);
+        anchor = top;
+      }
+      const progress = Math.min(1, (now - started) / duration);
+      viewport!.scrollTop = origin + (target - origin) * scheduleEase(progress);
+      if (progress === 1) {
+        interruptScroll.current = null;
+        done();
+      } else {
+        frame = requestAnimationFrame(tick);
+      }
+    }
+    frame = requestAnimationFrame(tick);
+    interruptScroll.current = () => {
       cancelAnimationFrame(frame);
       interruptScroll.current = null;
-      stopFade = fadeItems(true, () => setScene({ date, entering: false }));
-    }
-    const target = positionFor(destination.current, viewport, timeline);
-    if (userScrolling.current || Math.abs(viewport.scrollTop - target) < 2) {
-      reveal();
-    } else if (
-      prefersReducedMotion() ||
-      document.documentElement.dataset.pageTransition === 'off'
-    ) {
-      viewport.scrollTop = target;
-      reveal();
-    } else {
-      viewport.scrollTo({ top: target, behavior: 'smooth' });
-      const limit = performance.now() + 900;
-      function waitForPosition(now: number) {
-        if (!viewport) return;
-        if (Math.abs(viewport.scrollTop - target) < 2 || now >= limit) {
-          viewport.scrollTop = target;
-          reveal();
-        } else {
-          frame = requestAnimationFrame(waitForPosition);
-        }
-      }
-      frame = requestAnimationFrame(waitForPosition);
-      interruptScroll.current = () => {
-        viewport.scrollTo({ top: viewport.scrollTop, behavior: 'instant' });
-        reveal();
-      };
-    }
-    return () => {
-      if (interruptScroll.current) {
-        viewport.scrollTo({ top: viewport.scrollTop, behavior: 'instant' });
-        interruptScroll.current = null;
-      }
-      cancelAnimationFrame(frame);
-      stopFade?.();
+      done();
     };
-  }, [active, date, scene, waitingForData]);
+    return () => {
+      cancelAnimationFrame(frame);
+      interruptScroll.current = null;
+    };
+  }
+
+  useLayoutEffect(() => {
+    if (!active || waitingForData || !scroll.current || !axis.current) return;
+    if (positioned.current === null) {
+      if (!userScrolling.current)
+        scroll.current.scrollTop =
+          restoredScroll ?? positionFor(destination.current, scroll.current, axis.current);
+      positioned.current = date;
+      return;
+    }
+    if (positioned.current === date) return;
+    positioned.current = date;
+    setRevealDate(undefined);
+    let arrived = false;
+    let swapped = false;
+    const revealWhenReady = () => {
+      if (arrived && swapped) setRevealDate(date);
+    };
+    // Movement and outgoing content start in the same frame as the new selection.
+    const cancelScroll = animatePosition(destination.current, () => {
+      arrived = true;
+      revealWhenReady();
+    });
+    const completeExit = () => {
+      for (const layer of [untimedLayer.current, timedLayer.current]) {
+        layer?.style.removeProperty('opacity');
+        layer?.style.removeProperty('filter');
+      }
+      setScene({ date, entering: true });
+      swapped = true;
+      cancelExit?.(false);
+      revealWhenReady();
+    };
+    const cancelExit = scene.entering ? undefined : fadeItems(false, completeExit);
+    if (!cancelExit) completeExit();
+    return () => {
+      cancelScroll();
+      cancelExit?.(!swapped);
+    };
+  }, [active, date, waitingForData]);
+
+  useLayoutEffect(() => {
+    if (!active || scene.date !== date || !scene.entering || revealDate !== date) return;
+    // A very short scroll can finish before the new all-day rows mount.
+    if (!userScrolling.current && scroll.current && axis.current)
+      scroll.current.scrollTop = positionFor(destination.current, scroll.current, axis.current);
+    let finished = false;
+    const cancel = fadeItems(true, () => {
+      finished = true;
+      setScene({ date, entering: false });
+    });
+    return () => cancel(!finished);
+  }, [active, date, scene, revealDate]);
 
   useEffect(() => {
-    if (!active || !timelineToday || scene.date !== date || scene.entering) return;
+    if (!active || !todaySelected) return;
+    let cancel: (() => void) | undefined;
     const positionNow = () => {
-      if (!scroll.current || !axis.current) return;
-      scroll.current.scrollTo({
-        top: positionFor(minute, scroll.current, axis.current),
-        behavior:
-          prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off'
-            ? 'instant'
-            : 'smooth',
-      });
+      interruptScroll.current?.();
+      cancel = animatePosition(minute, () => {});
     };
     window.addEventListener('workbench:schedule-today', positionNow);
-    return () => window.removeEventListener('workbench:schedule-today', positionNow);
-  }, [active, date, scene, timelineToday, minute]);
+    return () => {
+      cancel?.();
+      window.removeEventListener('workbench:schedule-today', positionNow);
+    };
+  }, [active, todaySelected, minute]);
 
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);
 
   function clearPress() {
     window.clearTimeout(press.current?.timer);
     press.current = null;
+  }
+
+  function openEditor(target: EditorTarget) {
+    onEdit(target, scroll.current?.scrollTop ?? 0);
   }
 
   function startPress(event: PointerEvent<HTMLDivElement>) {
@@ -380,7 +433,7 @@ export function SchedulePage({
       y: event.clientY,
       timer: window.setTimeout(() => {
         press.current = null;
-        setEditor({ table: 'schedules', time: clockLabel(time) });
+        openEditor({ table: 'schedules', time: clockLabel(time) });
       }, 480),
     };
   }
@@ -426,12 +479,6 @@ export function SchedulePage({
       setBusy(false);
       writePending.current = false;
     }
-  }
-
-  async function saveEditor(changes: WorkspaceChange[]) {
-    if (!commit || !canWrite) throw new Error('当前无法写入云端，联网后可重试。');
-    await commit(changes);
-    setNotice('已保存到云端');
   }
 
   function untimed(entry: Exclude<Entry, { kind: 'project' }>) {
@@ -502,6 +549,12 @@ export function SchedulePage({
       <div
         ref={scroll}
         className="agenda-scroll"
+        onPointerDown={() => {
+          if (interruptScroll.current) {
+            userScrolling.current = true;
+            interruptScroll.current();
+          }
+        }}
         onWheel={() => {
           userScrolling.current = true;
           interruptScroll.current?.();
@@ -683,7 +736,7 @@ export function SchedulePage({
                   key={table}
                   type="button"
                   disabled={!canWrite}
-                  onClick={() => close(() => setEditor({ table }))}
+                  onClick={() => close(() => openEditor({ table }))}
                 >
                   <Icon aria-hidden="true" />
                   <span>{label}</span>
@@ -809,57 +862,78 @@ export function SchedulePage({
                       className="workbench-detail-button"
                       disabled={!canWrite || busy}
                       onClick={() =>
-                        close(() => setEditor({ table: 'stages', item, projectId: detail.id }))
+                        close(() => openEditor({ table: 'stages', item, projectId: detail.id }))
                       }
                     >
                       {item.title} · {formatDate(item.start_date)}–{formatDate(item.end_date)}
                     </button>
                   ))}
-              {'period' in detail && (canWrite || demo) && (
+              {('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
                 <button
                   type="button"
-                  className="workbench-detail-button"
+                  className="workbench-detail-button me-avatar-action"
                   disabled={busy}
+                  data-feedback={feedback.phase ?? undefined}
+                  aria-label={
+                    feedback.phase === 'saving'
+                      ? '正在保存…'
+                      : feedback.phase
+                        ? '已保存'
+                        : undefined
+                  }
                   onClick={() => {
-                    const record = {
-                      ...detail,
-                      completed_at: detail.completed_at ? null : new Date().toISOString(),
-                      updated_at: new Date().toISOString(),
-                    };
-                    if (demo) {
-                      const next = { ...demoCompletions, [detail.id]: record.completed_at };
-                      setDemoCompletions(next);
-                      try {
-                        localStorage.setItem(key, JSON.stringify(next));
-                      } catch {
-                        /* current visit only */
-                      }
-                    } else
-                      void runChange({ table: 'schedules', expected: detail.updated_at, record });
+                    setError('');
+                    const currentTime = new Date().toISOString();
+                    void feedback
+                      .run(async () => {
+                        if ('period' in detail) {
+                          const record = {
+                            ...detail,
+                            completed_at: detail.completed_at ? null : currentTime,
+                            updated_at: currentTime,
+                          };
+                          if (demo) {
+                            const next = { ...demoCompletions, [detail.id]: record.completed_at };
+                            setDemoCompletions(next);
+                            try {
+                              localStorage.setItem(key, JSON.stringify(next));
+                            } catch {
+                              // Keep the change for the current visit.
+                            }
+                          } else {
+                            await commit!([
+                              { table: 'schedules', expected: detail.updated_at, record },
+                            ]);
+                          }
+                        } else if (isTask(detail)) {
+                          await commit!([
+                            {
+                              table: 'tasks',
+                              expected: detail.updated_at,
+                              record: {
+                                ...detail,
+                                status: detail.status === 'done' ? 'todo' : 'done',
+                                updated_at: currentTime,
+                              },
+                            },
+                          ]);
+                        }
+                        if (!demo) setNotice('已同步到云端');
+                      })
+                      .catch((cause: unknown) =>
+                        setError(cause instanceof Error ? cause.message : '操作未完成，请重试。'),
+                      );
                   }}
                 >
-                  {detail.completed_at ? '改为未执行' : '标记日程已执行'}
-                </button>
-              )}
-              {isTask(detail) && canWrite && (
-                <button
-                  type="button"
-                  className="workbench-detail-button"
-                  disabled={busy}
-                  onClick={() =>
-                    void runChange({
-                      table: 'tasks',
-                      expected: detail.updated_at,
-                      record: {
-                        ...detail,
-                        status: detail.status === 'done' ? 'todo' : 'done',
-                        updated_at: new Date().toISOString(),
-                      },
-                    })
-                  }
-                >
-                  <Check aria-hidden="true" />
-                  {detail.status === 'done' ? '重新打开任务' : '完成任务'}
+                  <SaveFeedbackContent feedback={feedback}>
+                    {'period' in detail
+                      ? detail.completed_at
+                        ? '改为未执行'
+                        : '标记日程已执行'
+                      : isTask(detail) && detail.status === 'done'
+                        ? '重新打开任务'
+                        : '完成任务'}
+                  </SaveFeedbackContent>
                 </button>
               )}
               {canWrite && (
@@ -876,7 +950,7 @@ export function SchedulePage({
                           : 'kind' in detail
                             ? { table: 'events', item: detail }
                             : { table: 'projects', item: detail };
-                    close(() => setEditor(target));
+                    close(() => openEditor(target));
                   }}
                 >
                   编辑{entryNames[open.kind]}
@@ -887,7 +961,7 @@ export function SchedulePage({
                   type="button"
                   className="workbench-detail-button"
                   disabled={busy}
-                  onClick={() => close(() => setEditor({ table: 'stages', projectId: detail.id }))}
+                  onClick={() => close(() => openEditor({ table: 'stages', projectId: detail.id }))}
                 >
                   新建阶段
                 </button>
@@ -922,15 +996,6 @@ export function SchedulePage({
             </div>
           )}
         </MobileSheet>
-      )}
-      {active && editor && (
-        <ScheduleEditor
-          target={editor}
-          date={date}
-          data={data}
-          commit={saveEditor}
-          onDismiss={() => setEditor(null)}
-        />
       )}
     </section>
   );

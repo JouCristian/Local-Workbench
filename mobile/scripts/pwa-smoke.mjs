@@ -314,6 +314,7 @@ try {
     .evaluate(async (panel) =>
       Promise.all(panel.getAnimations().map((animation) => animation.finished)),
     );
+  await sheet.getByRole('button', { name: '改为未执行' }).waitFor();
   const grip = await sheet.locator('.workbench-sheet-grip').boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
@@ -359,30 +360,68 @@ try {
   const weekHash = new URL(page.url()).hash;
   const touchX = weekViewport.x + 64;
   const touchY = weekViewport.y + 32;
-  await page.mouse.move(touchX, touchY);
-  await page.mouse.down();
-  await page.mouse.move(touchX + 35, touchY, { steps: 4 });
-  assert(Math.abs((await trackX()) - baseX - 35) < 2);
+  const touchDevice = useWebKit ? null : await context.newCDPSession(page);
+  const weekday = currentScreen.locator('.schedule-week-grid:not([inert]) .schedule-day').nth(1);
+  async function weekTouch(type, x) {
+    if (touchDevice) {
+      await touchDevice.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y: touchY, id: 1 }],
+      });
+    } else {
+      await weekday.evaluate(
+        (element, { type, x, y }) => {
+          const finger = { identifier: 1, clientX: x, clientY: y };
+          const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
+          Object.defineProperties(event, {
+            touches: { value: type === 'touchEnd' ? [] : [finger] },
+            changedTouches: { value: [finger] },
+          });
+          element.dispatchEvent(event);
+        },
+        { type, x, y: touchY },
+      );
+    }
+  }
+  const previousScroll = await timelineScroll.evaluate((el) => el.scrollTop);
+  await weekTouch('touchStart', touchX);
+  await weekTouch('touchMove', touchX + 35);
+  assert(Math.abs((await trackX()) - baseX - 35) < 3);
   assert.equal(new URL(page.url()).hash, weekHash);
-  await page.mouse.move(touchX + 150, touchY, { steps: 6 });
-  await page.mouse.up();
+  await weekTouch('touchMove', touchX + 150);
+  await weekTouch('touchEnd', touchX + 150);
   await page.waitForURL(`**${today}`);
+  await page.waitForFunction((start) => {
+    const items = document.querySelector('.agenda-timed-layer');
+    return (
+      document.querySelector('.agenda-scroll').scrollTop > start + 10 &&
+      items.getAnimations().some((animation) => animation.effect.getTiming().duration === 650)
+    );
+  }, previousScroll);
   await currentScreen.locator('.agenda-timed-layer:not([inert]) .schedule-now').waitFor();
   assert(await timelineScroll.evaluate((element) => element.scrollTop > 800));
   assert(
     await axisHandle.evaluate((element) => element === document.querySelector('.agenda-axis')),
   );
+  // The second date can replace an in-progress scroll and fade.
+  await currentScreen.getByRole('link', { name: /12月2日/ }).tap();
+  await page.waitForURL('**date=2026-12-02');
   await currentScreen.getByRole('link', { name: /12月1日/ }).tap();
   await currentScreen.getByRole('button', { name: /宣讲会复盘.*固定事件/ }).waitFor();
 
   const monthTrigger = page.getByRole('button', { name: /展开月历/ });
   const month = page.getByRole('dialog', { name: '月历' });
+  const monthHeader = await page.locator('.schedule-top-nav').boundingBox();
   await monthTrigger.tap();
   await month.waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), null);
-  const monthPanel = month.locator('.agenda-month-panel');
-  await monthPanel.evaluate(async (panel) =>
-    Promise.all(panel.getAnimations().map((animation) => animation.finished)),
+  await page.waitForFunction(
+    () => document.querySelector('.app-frame').style.getPropertyValue('--month-progress') === '1',
+  );
+  assert.deepEqual(await page.locator('.schedule-top-nav').boundingBox(), monthHeader);
+  assert.equal(
+    await page.getByRole('button', { name: /收起月历/ }).getAttribute('aria-expanded'),
+    'true',
   );
   const monthGrip = await month.locator('.agenda-month-grip').boundingBox();
   const monthX = monthGrip.x + monthGrip.width / 2;
@@ -391,21 +430,23 @@ try {
   await page.mouse.down();
   await page.mouse.move(monthX, monthY - 58, { steps: 6 });
   await page.waitForFunction(() => {
-    const transform = getComputedStyle(document.querySelector('.agenda-month-panel')).transform;
-    const sink = getComputedStyle(document.querySelector('.app-frame')).transform;
-    const blur = getComputedStyle(document.querySelector('.app-frame')).filter;
+    const schedule = document.querySelector('.screen-stack');
+    const progress = Number(
+      document.querySelector('.app-frame').style.getPropertyValue('--month-progress'),
+    );
     return (
-      new DOMMatrixReadOnly(transform).m42 < -50 &&
-      new DOMMatrixReadOnly(sink).m42 > 0 &&
-      new DOMMatrixReadOnly(sink).m42 < 14 &&
-      parseFloat(blur.slice(5)) > 0 &&
-      parseFloat(blur.slice(5)) < 10
+      progress > 0.65 && progress < 0.95 && getComputedStyle(schedule).filter.startsWith('blur(')
     );
   });
   await page.mouse.move(monthX, monthY - 170, { steps: 6 });
   await page.mouse.up();
   await month.waitFor({ state: 'detached' });
-  assert.equal(await page.locator('.app-frame').evaluate((frame) => frame.style.transform), '');
+  assert.equal(
+    await page
+      .locator('.app-frame')
+      .evaluate((frame) => frame.style.getPropertyValue('--month-progress')),
+    '',
+  );
   await monthTrigger.tap();
   await month.getByRole('button', { name: '下个月' }).tap();
   await month.getByRole('heading', { name: '2027年1月' }).waitFor();

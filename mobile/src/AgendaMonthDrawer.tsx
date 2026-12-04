@@ -1,8 +1,7 @@
-import { useId, useLayoutEffect, useRef, type PointerEvent, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { useLayoutEffect, useRef, type PointerEvent, type RefObject } from 'react';
 import { ScheduleMonth } from './SchedulePage';
 import { prefersReducedMotion } from './preferences';
+import { scheduleEase } from './schedule-motion';
 import type { WorkspaceView } from './cloud-workspace';
 
 export function AgendaMonthDrawer({
@@ -10,216 +9,135 @@ export function AgendaMonthDrawer({
   today,
   workspace,
   surface,
+  open,
   onDismiss,
+  onClosed,
 }: {
   date: string;
   today: string;
   workspace: WorkspaceView;
   surface: RefObject<HTMLDivElement | null>;
+  open: boolean;
   onDismiss: (day?: string) => void;
+  onClosed: () => void;
 }) {
-  const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const drawer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const glass = useRef<HTMLDivElement>(null);
-  const animations = useRef<Animation[]>([]);
-  const gesture = useRef<{ id: number; y: number; time: number; height: number } | null>(null);
+  const drag = useRef<{ id: number; y: number; time: number; height: number; from: number } | null>(
+    null,
+  );
+  const progress = useRef(0);
   const frame = useRef(0);
-  const closing = useRef(false);
 
-  function elements() {
-    return [panel.current, glass.current, surface.current] as const;
+  function draw(value: number) {
+    progress.current = value;
+    surface.current?.style.setProperty('--month-progress', String(value));
   }
 
-  function styles(progress: number, reduced: boolean) {
-    return [
-      {
-        transform: reduced ? 'none' : `translateY(${(progress - 1) * 100}%)`,
-        opacity: reduced ? progress : 1,
-      },
-      { opacity: progress },
-      {
-        transform: reduced
-          ? 'none'
-          : `translateY(${progress * 14}px) scale(${1 - progress * 0.015})`,
-        filter: reduced || progress === 0 ? 'none' : `blur(${progress * 10}px)`,
-      },
-    ];
-  }
-
-  function draw(progress: number, reduced: boolean) {
-    const targets = styles(progress, reduced);
-    elements().forEach((element, index) => Object.assign(element?.style ?? {}, targets[index]));
-  }
-
-  function settle(progress: number, done?: () => void) {
+  function settle(target: number, done?: () => void) {
     cancelAnimationFrame(frame.current);
+    const from = progress.current;
     const reduced =
       prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
-    const targets = styles(progress, reduced);
-    const from = elements().map((element, index) => {
-      if (!element) return targets[index];
-      const computed = getComputedStyle(element);
-      return Object.fromEntries(
-        Object.keys(targets[index]).map((property) => [
-          property,
-          computed[property as 'transform' | 'opacity' | 'filter'],
-        ]),
-      );
-    });
-    animations.current.forEach((animation) => animation.cancel());
-    draw(progress, reduced);
-    const run = elements().flatMap((element, index) =>
-      element
-        ? [
-            element.animate([from[index], targets[index]], {
-              duration: reduced ? 100 : 320,
-              easing: progress === 1 ? 'cubic-bezier(.22,1,.36,1)' : 'cubic-bezier(.65,0,.35,1)',
-            }),
-          ]
-        : [],
-    );
-    animations.current = run;
-    Promise.all(run.map((animation) => animation.finished)).then(
-      () => {
-        if (animations.current !== run) return;
-        animations.current = [];
-        done?.();
-      },
-      () => {},
-    );
+    const duration = reduced ? 100 : 380;
+    const start = performance.now();
+    function tick(now: number) {
+      const t = Math.min(1, (now - start) / duration);
+      draw(from + (target - from) * scheduleEase(t));
+      if (t < 1) frame.current = requestAnimationFrame(tick);
+      else done?.();
+    }
+    frame.current = requestAnimationFrame(tick);
   }
 
   useLayoutEffect(() => {
-    const element = dialog.current;
-    const background = surface.current;
-    if (!element || !background) return;
-    const focusBefore = document.activeElement;
-    const { transform: transformBefore, filter: filterBefore } = background.style;
-    const reduced =
-      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
-    draw(0, reduced);
-    element.showModal();
-    heading.current?.focus({ preventScroll: true });
-    settle(1);
+    const app = surface.current;
+    const top = app?.querySelector<HTMLElement>('.schedule-top-nav');
+    const overlay = drawer.current;
+    if (!app || !top || !overlay) return;
+    const updateTop = () =>
+      overlay.style.setProperty('--month-top', `${top.offsetTop + top.offsetHeight}px`);
+    updateTop();
+    const observer = new ResizeObserver(updateTop);
+    observer.observe(top);
+    drawer.current?.focus({ preventScroll: true });
     return () => {
+      observer.disconnect();
       cancelAnimationFrame(frame.current);
-      animations.current.forEach((animation) => animation.cancel());
-      animations.current = [];
-      background.style.transform = transformBefore;
-      background.style.filter = filterBefore;
-      if (element.open) element.close();
-      if (focusBefore instanceof HTMLElement && focusBefore.isConnected)
-        focusBefore.focus({ preventScroll: true });
+      app.style.removeProperty('--month-progress');
+      if (document.activeElement === document.body || overlay.contains(document.activeElement))
+        app.querySelector<HTMLElement>('.schedule-month-link')?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [surface]);
 
-  function dismiss(day?: string) {
-    if (closing.current) return;
-    closing.current = true;
-    gesture.current = null;
-    settle(0, () => onDismiss(day));
-  }
+  useLayoutEffect(() => {
+    drag.current = null;
+    settle(open ? 1 : 0, open ? undefined : onClosed);
+    return () => cancelAnimationFrame(frame.current);
+  }, [open]);
 
-  function start(event: PointerEvent<HTMLDivElement>) {
-    if (
-      !event.isPrimary ||
-      event.button !== 0 ||
-      closing.current ||
-      animations.current.length ||
-      (event.target as Element).closest('button')
-    )
-      return;
-    gesture.current = {
+  function begin(event: PointerEvent<HTMLDivElement>) {
+    if (!open || !event.isPrimary || event.button !== 0) return;
+    cancelAnimationFrame(frame.current);
+    drag.current = {
       id: event.pointerId,
       y: event.clientY,
       time: event.timeStamp,
       height: panel.current?.offsetHeight || 1,
+      from: progress.current,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   function move(event: PointerEvent<HTMLDivElement>) {
-    const drag = gesture.current;
-    if (
-      drag?.id !== event.pointerId ||
-      prefersReducedMotion() ||
-      document.documentElement.dataset.pageTransition === 'off'
-    )
-      return;
-    const progress = 1 - Math.min(1, Math.max(0, drag.y - event.clientY) / drag.height);
-    cancelAnimationFrame(frame.current);
-    frame.current = requestAnimationFrame(() => draw(progress, false));
+    const gesture = drag.current;
+    if (gesture?.id !== event.pointerId || prefersReducedMotion()) return;
+    const distance = gesture.y - event.clientY;
+    draw(Math.max(0, Math.min(1, gesture.from - distance / gesture.height)));
   }
 
   function finish(event: PointerEvent<HTMLDivElement>, cancelled = false) {
-    const drag = gesture.current;
-    if (drag?.id !== event.pointerId) return;
-    gesture.current = null;
-    const distance = drag.y - event.clientY;
+    const gesture = drag.current;
+    if (gesture?.id !== event.pointerId) return;
+    drag.current = null;
+    const distance = gesture.y - event.clientY;
     if (
       !cancelled &&
-      (distance > drag.height * 0.24 ||
-        (distance > 35 && distance / Math.max(1, event.timeStamp - drag.time) > 0.45))
-    ) {
-      dismiss();
-    } else {
-      settle(1);
-    }
+      (distance > gesture.height * 0.22 ||
+        (distance > 30 && distance / Math.max(1, event.timeStamp - gesture.time) > 0.36))
+    )
+      onDismiss();
+    else settle(1);
   }
 
-  return createPortal(
-    <dialog
-      ref={dialog}
+  return (
+    <div
+      ref={drawer}
+      id="agenda-month-drawer"
       className="agenda-month-drawer"
-      aria-labelledby={titleId}
-      onCancel={(event) => {
-        event.preventDefault();
-        dismiss();
+      role="dialog"
+      aria-label="月历"
+      tabIndex={-1}
+      data-closing={!open || undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') onDismiss();
       }}
     >
-      <div
-        className="agenda-month-glass"
-        ref={glass}
-        onClick={() => dismiss()}
-        aria-hidden="true"
-      />
-      <div className="agenda-month-panel" ref={panel}>
-        <div
-          className="agenda-month-handle"
-          onPointerDown={start}
-          onPointerMove={move}
-          onPointerUp={(event) => finish(event)}
-          onPointerCancel={(event) => finish(event, true)}
-          onLostPointerCapture={(event) => finish(event, true)}
-        >
-          <h2 id={titleId} ref={heading} tabIndex={-1}>
-            月历
-          </h2>
-          <button
-            type="button"
-            className="icon-link"
-            aria-label="关闭月历"
-            onClick={() => dismiss()}
-          >
-            <X aria-hidden="true" />
-          </button>
-        </div>
+      <div className="agenda-month-glass" aria-hidden="true" onClick={() => onDismiss()} />
+      <div ref={panel} className="agenda-month-panel">
         <div className="agenda-month-body">
-          <ScheduleMonth date={date} today={today} workspace={workspace} onSelect={dismiss} />
+          <ScheduleMonth date={date} today={today} workspace={workspace} onSelect={onDismiss} />
         </div>
         <div
           className="agenda-month-grip"
           aria-hidden="true"
-          onPointerDown={start}
+          onPointerDown={begin}
           onPointerMove={move}
           onPointerUp={(event) => finish(event)}
           onPointerCancel={(event) => finish(event, true)}
           onLostPointerCapture={(event) => finish(event, true)}
         />
       </div>
-    </dialog>,
-    document.body,
+    </div>
   );
 }
