@@ -1039,10 +1039,39 @@ try {
     await button('快捷创建').click();
     await agendaDialog('快捷创建').getByRole('button', { name: label, exact: true }).click();
     const editor = agendaDialog(label);
-    await editor.getByLabel('名称', { exact: true }).waitFor();
+    const name = editor.getByLabel('名称', { exact: true });
+    await name.waitFor();
+    await name.focus();
+    await name.evaluate(async (element) => {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      const style = getComputedStyle(element);
+      if (style.outlineStyle !== 'none' || !style.boxShadow.includes('inset'))
+        throw new Error('Schedule focus ring must sit inside the form control.');
+    });
+    await name.blur();
     return editor;
   }
   async function saveAgenda(editor) {
+    const viewport = page.viewportSize();
+    try {
+      await page.setViewportSize({ width: 320, height: viewport.height });
+      assert(
+        await editor.locator('input, textarea, select').evaluateAll((controls) =>
+          controls.every((control) => {
+            const field = control.getBoundingClientRect();
+            const group = control.closest('.schedule-editor-fields').getBoundingClientRect();
+            return (
+              field.left >= group.left &&
+              field.right <= group.right + 0.5 &&
+              field.width > 90 &&
+              field.height >= 44
+            );
+          }),
+        ),
+      );
+    } finally {
+      await page.setViewportSize(viewport);
+    }
     await editor.getByRole('button', { name: '保存', exact: true }).click();
     await editor.waitFor({ state: 'detached' });
   }

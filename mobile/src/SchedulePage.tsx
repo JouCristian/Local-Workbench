@@ -4,7 +4,7 @@ import { addDays, calendarDate, formatDate, localDate } from '../../src/domain/d
 import type { Data } from '../../src/domain/model';
 import { emptyWorkspace, type WorkspaceView } from './cloud-workspace';
 import { Crossfade } from './Crossfade';
-import { monthLink, scheduleLink } from './navigation';
+import { scheduleLink } from './navigation';
 import { demoDate, scheduleDemo } from './schedule-demo';
 import './schedule.css';
 
@@ -20,23 +20,30 @@ export function ScheduleHeader({
   date,
   today,
   online,
+  onOpenMonth,
+  monthOpen,
 }: {
   date: string;
   today: string;
   online: boolean;
+  onOpenMonth: () => void;
+  monthOpen: boolean;
 }) {
   return (
     <header className="top-nav schedule-top-nav">
       <h1 className="schedule-heading" aria-label="日程">
-        <a
+        <button
           className="schedule-month-link"
-          href={monthLink(date)}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={monthOpen}
+          onClick={onOpenMonth}
           aria-label={`展开月历，${monthLabel(date)}`}
         >
           <span className="schedule-heading-month">{Number(date.slice(5, 7))}月</span>
           <span className="schedule-heading-year">{date.slice(0, 4)}</span>
           <ChevronDown aria-hidden="true" />
-        </a>
+        </button>
       </h1>
       <div>
         {!online && (
@@ -96,6 +103,8 @@ export function DateCell({
   marks,
   weekday,
   shownMonth,
+  preview = false,
+  onSelect,
 }: {
   day: string;
   date: string;
@@ -103,14 +112,25 @@ export function DateCell({
   marks: Map<string, Set<string>>;
   weekday?: string;
   shownMonth?: string;
+  preview?: boolean;
+  onSelect?: (day: string) => void;
 }) {
   if (day < '1900-01-01' || day.length !== 10) return <span aria-hidden="true" />;
   return (
     <a
       className="schedule-day"
       href={scheduleLink(day)}
+      onClick={
+        onSelect
+          ? (event) => {
+              event.preventDefault();
+              onSelect(day);
+            }
+          : undefined
+      }
       aria-label={`${dateLabel(day)}${day === today ? '，今天' : ''}`}
-      aria-current={day === date ? 'date' : undefined}
+      aria-current={day === date && !preview ? 'date' : undefined}
+      data-selected={day === date || undefined}
       data-today={day === today || undefined}
       data-outside={Boolean(shownMonth && day.slice(0, 7) !== shownMonth.slice(0, 7)) || undefined}
     >
@@ -133,10 +153,12 @@ export function ScheduleMonth({
   date,
   today,
   workspace,
+  onSelect,
 }: {
   date: string;
   today: string;
   workspace: WorkspaceView;
+  onSelect?: (day: string) => void;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
@@ -151,12 +173,14 @@ export function ScheduleMonth({
   }
   return (
     <div className="schedule-page schedule-month-page">
-      <header className="schedule-title">
-        <h1>月历</h1>
-        <a className="quiet-link" href={scheduleLink(today)}>
-          今天
-        </a>
-      </header>
+      {!onSelect && (
+        <header className="schedule-title">
+          <h1>月历</h1>
+          <a className="quiet-link" href={scheduleLink(today)}>
+            今天
+          </a>
+        </header>
+      )}
       <div className="schedule-month-heading">
         <button
           className="icon-link"
@@ -191,6 +215,7 @@ export function ScheduleMonth({
               today={today}
               marks={marks}
               shownMonth={month}
+              onSelect={onSelect}
             />
           ))}
         </div>

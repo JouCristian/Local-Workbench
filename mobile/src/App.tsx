@@ -37,6 +37,7 @@ import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
 import { ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { SchedulePage } from './DaySchedule';
+import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
@@ -194,6 +195,8 @@ function WorkspaceShell({
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [scrolled, setScrolled] = useState(false);
+  const [monthOpen, setMonthOpen] = useState(false);
+  const appSurface = useRef<HTMLDivElement>(null);
   const edgeSwipe = useRef<{ x: number; y: number } | null>(null);
   const [routeTransition, setRouteTransition] = useState<{
     current: Route;
@@ -270,6 +273,7 @@ function WorkspaceShell({
     document.title = `${screenTitle[screen]} · Local Workbench`;
     setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
     refreshViewport();
+    if (screen !== 'schedule') setMonthOpen(false);
   }, [screen]);
 
   function renderScreen(page: Route, active: boolean) {
@@ -335,11 +339,22 @@ function WorkspaceShell({
   }
 
   return (
-    <div className="app-frame" data-screen={screen} data-hide-tab-bar={hideTabBar || undefined}>
+    <div
+      ref={appSurface}
+      className="app-frame"
+      data-screen={screen}
+      data-hide-tab-bar={hideTabBar || undefined}
+    >
       {screen === 'today' ? (
         <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
       ) : screen === 'schedule' ? (
-        <ScheduleHeader date={route.date} today={today} online={online} />
+        <ScheduleHeader
+          date={route.date}
+          today={today}
+          online={online}
+          monthOpen={monthOpen}
+          onOpenMonth={() => setMonthOpen(true)}
+        />
       ) : screen === 'assistant' ? (
         <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
       ) : screen === 'me' ? (
@@ -465,6 +480,18 @@ function WorkspaceShell({
             })}
           </div>
         </nav>
+      )}
+      {screen === 'schedule' && monthOpen && (
+        <AgendaMonthDrawer
+          date={route.date}
+          today={today}
+          workspace={workspace}
+          surface={appSurface}
+          onDismiss={(day) => {
+            setMonthOpen(false);
+            if (day && day !== route.date) location.hash = scheduleLink(day);
+          }}
+        />
       )}
     </div>
   );

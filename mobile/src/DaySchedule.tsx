@@ -10,7 +10,6 @@ import {
 import {
   CalendarDays,
   Check,
-  ChevronLeft,
   ChevronRight,
   Flag,
   Folder,
@@ -19,7 +18,6 @@ import {
   SquareCheck,
 } from 'lucide-react';
 import {
-  addDays,
   calendarDate,
   compareSchedules,
   formatDate,
@@ -34,16 +32,10 @@ import {
   type Task,
   type Project,
 } from '../../src/domain/model';
-import { Crossfade } from './Crossfade';
+import { AgendaWeek } from './AgendaWeek';
+import { prefersReducedMotion } from './preferences';
 import { MobileSheet } from './MobileSheet';
-import {
-  DateCell,
-  dateLabel,
-  dateMarks,
-  scheduleTone,
-  startOfWeek,
-  weekdays,
-} from './SchedulePage';
+import { dateLabel, dateMarks, scheduleTone } from './SchedulePage';
 import { ScheduleEditor, type EditorTarget } from './ScheduleEditor';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { scopedDemoKey } from './demo-storage';
@@ -135,19 +127,13 @@ export function SchedulePage({
   const data = demo ? sample : (workspace.data ?? emptyWorkspace);
   const commit = workspace.commit;
   const canWrite = !!commit && workspace.phase !== 'loading' && workspace.phase !== 'error';
-  const week = startOfWeek(date);
-  const [weekMotion, setWeekMotion] = useState<{ week: string; direction?: 'next' | 'previous' }>({
-    week,
-  });
-  if (weekMotion.week !== week) {
-    setWeekMotion({ week, direction: week > weekMotion.week ? 'next' : 'previous' });
-  }
-  const dayIndex = weekdays.findIndex((_, index) => addDays(week, index) === date);
   const marks = useMemo(() => dateMarks(data), [data]);
   const now = useMinute(active);
   const minute = now.getHours() * 60 + now.getMinutes();
   const nowLabel = clockLabel(minute);
+  const [scene, setScene] = useState({ date, entering: false });
   const todaySelected = date === localDate(now);
+  const timelineToday = scene.date === localDate(now);
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [editor, setEditor] = useState<EditorTarget | null>(null);
@@ -160,64 +146,212 @@ export function SchedulePage({
   const axis = useRef<HTMLDivElement>(null);
   const positioned = useRef<string | null>(null);
   const userScrolling = useRef(false);
-  const swipe = useRef<{ x: number; y: number } | null>(null);
-  const preventDateClick = useRef(false);
+  const untimedLayer = useRef<HTMLDivElement>(null);
+  const timedLayer = useRef<HTMLDivElement>(null);
+  const scrollAnchor = useRef<{ top: number; date: string } | null>(null);
+  const interruptScroll = useRef<(() => void) | null>(null);
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
   const schedules = data.schedules
-    .filter((item) => item.date === date)
+    .filter((item) => item.date === scene.date)
     .map((item) =>
       demo && Object.hasOwn(demoCompletions, item.id)
         ? { ...item, completed_at: demoCompletions[item.id] }
         : item,
     )
     .sort(compareSchedules);
-  const deadlines = data.tasks.filter((item) => item.due_date === date);
-  const events = data.events.filter((item) => item.date === date);
+  const deadlines = data.tasks.filter((item) => item.due_date === scene.date);
+  const events = data.events.filter((item) => item.date === scene.date);
   const timed = layoutDay(schedules, deadlines);
+  const scheduleCount =
+    scene.date === date
+      ? schedules.length
+      : data.schedules.filter((item) => item.date === date).length;
+  const deadlineCount =
+    scene.date === date
+      ? deadlines.length
+      : data.tasks.filter((item) => item.due_date === date).length;
   const firstSchedule = timed.find((item) => item.kind === 'schedule');
-  const hasUntimed = events.length > 0 || schedules.some((item) => item.period !== 'exact') ||
+  const hasUntimed =
+    events.length > 0 ||
+    schedules.some((item) => item.period !== 'exact') ||
     deadlines.some((item) => !item.due_time);
   const initialMinute = firstSchedule?.start ?? timed[0]?.start ?? (hasUntimed ? null : 480);
   const taskById = useMemo(() => new Map(data.tasks.map((task) => [task.id, task])), [data]);
 
-  function jumpTo(time: number) {
-    const viewport = scroll.current;
-    const timeline = axis.current;
-    if (viewport && timeline)
-      viewport.scrollTop = Math.max(
-        0,
-        timeline.getBoundingClientRect().top -
-          viewport.getBoundingClientRect().top +
-          viewport.scrollTop +
-          clockPixels(time) -
-          Math.min(viewport.clientHeight * 0.27, 116),
-      );
+  function timelineOffset(viewport: HTMLDivElement, timeline: HTMLDivElement) {
+    return (
+      timeline.getBoundingClientRect().top -
+      viewport.getBoundingClientRect().top +
+      viewport.scrollTop
+    );
+  }
+
+  function positionFor(time: number | null, viewport: HTMLDivElement, timeline: HTMLDivElement) {
+    if (time === null) return 0;
+    const target =
+      timelineOffset(viewport, timeline) +
+      clockPixels(time) -
+      Math.min(viewport.clientHeight * 0.27, 116);
+    return Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight));
+  }
+
+  function fadeItems(entering: boolean, done: () => void) {
+    const lowMotion =
+      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
+    const start = { opacity: entering ? 0 : 1, filter: 'blur(0px)' };
+    const end = { opacity: entering ? 1 : 0, filter: 'blur(0px)' };
+    const frames = lowMotion
+      ? [{ opacity: start.opacity }, { opacity: end.opacity }]
+      : entering
+        ? [{ ...start, filter: 'blur(3px)' }, end]
+        : [
+            start,
+            { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
+            { ...end, filter: 'blur(7px)' },
+          ];
+    const animations = [untimedLayer.current, timedLayer.current].flatMap((layer) =>
+      layer
+        ? [
+            layer.animate(frames, {
+              duration: lowMotion ? 100 : entering ? 460 : 650,
+              easing: 'cubic-bezier(.65,0,.35,1)',
+              fill: 'both',
+            }),
+          ]
+        : [],
+    );
+    let cancelled = false;
+    Promise.all(animations.map((animation) => animation.finished)).then(
+      () => {
+        if (!cancelled) done();
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+      animations.forEach((animation) => animation.cancel());
+    };
   }
 
   useLayoutEffect(() => {
-    positioned.current = null;
     userScrolling.current = false;
+    clearPress();
     setOpen(null);
     setMenu(null);
     setEditor(null);
     setNotice('');
   }, [date, active]);
+
   useLayoutEffect(() => {
-    if (!active || positioned.current === date || userScrolling.current) return;
-    if (workspace.phase === 'loading' && !todaySelected) return;
-    if (todaySelected) jumpTo(minute);
-    else if (initialMinute !== null) jumpTo(initialMinute);
-    else if (scroll.current) scroll.current.scrollTop = 0;
+    const viewport = scroll.current;
+    const timeline = axis.current;
+    if (!active || !viewport || !timeline) return;
+    const top = timelineOffset(viewport, timeline);
+    const previous = scrollAnchor.current;
+    // Preserve the visible hours if the stack of all-day items changes above them.
+    if (
+      previous &&
+      viewport.scrollTop >= previous.top &&
+      (previous.date !== scene.date || !scene.entering)
+    ) {
+      const delta = top - previous.top;
+      if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
+    }
+    scrollAnchor.current = { top, date: scene.date };
+  });
+
+  useLayoutEffect(() => {
+    if (!active || scene.date === date) return;
+    const swapDay = () => setScene({ date, entering: true });
+    if (scene.entering) {
+      swapDay();
+      return;
+    }
+    return fadeItems(false, swapDay);
+  }, [active, date, scene]);
+
+  const waitingForData = workspace.phase === 'loading' && !timelineToday;
+  const targetMinute = timelineToday ? minute : initialMinute;
+  const destination = useRef(targetMinute);
+  useLayoutEffect(() => {
+    destination.current = targetMinute;
+  }, [targetMinute]);
+  useLayoutEffect(() => {
+    const viewport = scroll.current;
+    const timeline = axis.current;
+    if (!active || !viewport || !timeline || scene.date !== date) return;
+    if (waitingForData) return;
+    if (!scene.entering) {
+      if (positioned.current !== date && !userScrolling.current) {
+        viewport.scrollTop = positionFor(destination.current, viewport, timeline);
+        positioned.current = date;
+      }
+      return;
+    }
     positioned.current = date;
-  }, [active, date, initialMinute, workspace.phase, todaySelected, minute]);
+    let stopFade: (() => void) | undefined;
+    let frame = 0;
+    function reveal() {
+      if (stopFade) return;
+      cancelAnimationFrame(frame);
+      interruptScroll.current = null;
+      stopFade = fadeItems(true, () => setScene({ date, entering: false }));
+    }
+    const target = positionFor(destination.current, viewport, timeline);
+    if (userScrolling.current || Math.abs(viewport.scrollTop - target) < 2) {
+      reveal();
+    } else if (
+      prefersReducedMotion() ||
+      document.documentElement.dataset.pageTransition === 'off'
+    ) {
+      viewport.scrollTop = target;
+      reveal();
+    } else {
+      viewport.scrollTo({ top: target, behavior: 'smooth' });
+      const limit = performance.now() + 900;
+      function waitForPosition(now: number) {
+        if (!viewport) return;
+        if (Math.abs(viewport.scrollTop - target) < 2 || now >= limit) {
+          viewport.scrollTop = target;
+          reveal();
+        } else {
+          frame = requestAnimationFrame(waitForPosition);
+        }
+      }
+      frame = requestAnimationFrame(waitForPosition);
+      interruptScroll.current = () => {
+        viewport.scrollTo({ top: viewport.scrollTop, behavior: 'instant' });
+        reveal();
+      };
+    }
+    return () => {
+      if (interruptScroll.current) {
+        viewport.scrollTo({ top: viewport.scrollTop, behavior: 'instant' });
+        interruptScroll.current = null;
+      }
+      cancelAnimationFrame(frame);
+      stopFade?.();
+    };
+  }, [active, date, scene, waitingForData]);
+
   useEffect(() => {
-    if (!active || !todaySelected) return;
-    const positionNow = () => jumpTo(minute);
+    if (!active || !timelineToday || scene.date !== date || scene.entering) return;
+    const positionNow = () => {
+      if (!scroll.current || !axis.current) return;
+      scroll.current.scrollTo({
+        top: positionFor(minute, scroll.current, axis.current),
+        behavior:
+          prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off'
+            ? 'instant'
+            : 'smooth',
+      });
+    };
     window.addEventListener('workbench:schedule-today', positionNow);
     return () => window.removeEventListener('workbench:schedule-today', positionNow);
-  }, [active, todaySelected, minute]);
+  }, [active, date, scene, timelineToday, minute]);
+
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);
 
   function clearPress() {
@@ -228,6 +362,8 @@ export function SchedulePage({
   function startPress(event: PointerEvent<HTMLDivElement>) {
     if (
       !canWrite ||
+      scene.date !== date ||
+      scene.entering ||
       !event.isPrimary ||
       event.button !== 0 ||
       (event.target as Element).closest('button')
@@ -333,67 +469,7 @@ export function SchedulePage({
   return (
     <section className="agenda-page" aria-label="日程">
       <div className="agenda-fixed">
-        <div
-          className="schedule-week agenda-week"
-          aria-label="周日历"
-          onTouchStart={(event) => {
-            preventDateClick.current = false;
-            const touch = event.touches[0];
-            swipe.current =
-              event.touches.length === 1 ? { x: touch.clientX, y: touch.clientY } : null;
-          }}
-          onTouchCancel={() => {
-            swipe.current = null;
-          }}
-          onTouchEnd={(event) => {
-            const start = swipe.current;
-            swipe.current = null;
-            if (!start || event.touches.length || !event.changedTouches.length) return;
-            const touch = event.changedTouches[0];
-            const dx = touch.clientX - start.x;
-            if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(touch.clientY - start.y) * 1.4) return;
-            preventDateClick.current = true;
-            if (event.cancelable) event.preventDefault();
-            location.hash = scheduleLink(addDays(date, dx < 0 ? 7 : -7));
-          }}
-          onClickCapture={(event) => {
-            if (!preventDateClick.current || event.detail === 0) return;
-            preventDateClick.current = false;
-            event.preventDefault();
-          }}
-        >
-          <a
-            className="agenda-week-prev"
-            href={scheduleLink(addDays(date, -7))}
-            aria-label="上一周"
-          >
-            <ChevronLeft />
-          </a>
-          <Crossfade view={week}>
-            <div
-              className="schedule-week-grid"
-              role="group"
-              aria-label="选择本周日期"
-              data-direction={weekMotion.direction}
-              style={{ '--agenda-day': dayIndex } as CSSProperties}
-            >
-              <span className="agenda-capsule" aria-hidden="true" />
-              {weekdays.map((weekday, index) => (
-                <DateCell
-                  key={weekday}
-                  weekday={weekday}
-                  day={addDays(week, index)}
-                  date={date}
-                  today={today}
-                  marks={marks}
-                />
-              ))}
-            </div>
-          </Crossfade>
-          <a className="agenda-week-next" href={scheduleLink(addDays(date, 7))} aria-label="下一周">
-            <ChevronRight />
-          </a>
-        </div>
+        <AgendaWeek date={date} today={today} marks={marks} />
         <div className="agenda-summary">
           <div>
             <h2>{todaySelected ? '今天' : formatDate(date)}</h2>
@@ -405,7 +481,7 @@ export function SchedulePage({
           </div>
           <div className="agenda-summary-meta">
             <strong>
-              {schedules.length} 项日程 · {deadlines.length} 项截止
+              {scheduleCount} 项日程 · {deadlineCount} 项截止
             </strong>
             <span role="status">
               {(workspace.phase === 'ready' && notice) ||
@@ -428,15 +504,30 @@ export function SchedulePage({
         className="agenda-scroll"
         onWheel={() => {
           userScrolling.current = true;
+          interruptScroll.current?.();
         }}
         onTouchMove={() => {
           userScrolling.current = true;
+          interruptScroll.current?.();
+        }}
+        onKeyDown={(event) => {
+          if (
+            ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+          ) {
+            userScrolling.current = true;
+            interruptScroll.current?.();
+          }
         }}
         tabIndex={0}
         aria-label="全天时间轴"
       >
-        <Crossfade view={date}>
-          <div className="agenda-day-content">
+        <div className="agenda-day-content">
+          <div
+            ref={untimedLayer}
+            className="agenda-item-layer"
+            data-hidden={scene.entering || undefined}
+            inert={scene.date !== date || scene.entering}
+          >
             {groups.map((period) => {
               const group = schedules.filter((item) => item.period === period);
               const other =
@@ -460,96 +551,99 @@ export function SchedulePage({
               );
             })}
             {!schedules.length && !deadlines.length && !events.length && (
-              <p className="agenda-empty">{todaySelected ? '今天暂无安排' : '当天暂无安排'}</p>
+              <p className="agenda-empty">{timelineToday ? '今天暂无安排' : '当天暂无安排'}</p>
             )}
+          </div>
+          <div
+            ref={axis}
+            className="agenda-axis"
+            role="group"
+            aria-label="当日时间轴"
+            style={{ '--agenda-axis-height': `${timelineHeight}px` } as CSSProperties}
+            onPointerDown={startPress}
+            onPointerMove={(event) => {
+              const gesture = press.current;
+              if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 9)
+                clearPress();
+            }}
+            onPointerCancel={clearPress}
+            onPointerUp={clearPress}
+            onPointerLeave={clearPress}
+            onContextMenu={(event) => {
+              if (canWrite && !(event.target as Element).closest('button')) event.preventDefault();
+            }}
+          >
+            {Array.from({ length: 25 }, (_, hour) => (
+              <time className="agenda-hour" key={hour} style={{ top: clockPixels(hour * 60) }}>
+                {clockLabel(hour * 60)}
+              </time>
+            ))}
+            <div className="agenda-lanes" aria-hidden="true" />
             <div
-              ref={(element) => {
-                if (element && !element.closest('[inert]')) axis.current = element;
-              }}
-              className="agenda-axis"
-              role="group"
-              aria-label="当日时间轴"
-              style={{ '--agenda-axis-height': `${timelineHeight}px` } as CSSProperties}
-              onPointerDown={startPress}
-              onPointerMove={(event) => {
-                const gesture = press.current;
-                if (gesture && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 9)
-                  clearPress();
-              }}
-              onPointerCancel={clearPress}
-              onPointerUp={clearPress}
-              onPointerLeave={clearPress}
-              onContextMenu={(event) => {
-                if (canWrite && !(event.target as Element).closest('button'))
-                  event.preventDefault();
-              }}
+              ref={timedLayer}
+              className="agenda-item-layer agenda-timed-layer"
+              data-hidden={scene.entering || undefined}
+              inert={scene.date !== date || scene.entering}
             >
-              {Array.from({ length: 25 }, (_, hour) => (
-                <time className="agenda-hour" key={hour} style={{ top: clockPixels(hour * 60) }}>
-                  {clockLabel(hour * 60)}
-                </time>
-              ))}
-              <div className="agenda-lanes">
-                {timed.map((entry) => {
-                  const related =
-                    entry.kind === 'schedule' && entry.item.task_id
-                      ? taskById.get(entry.item.task_id)
-                      : undefined;
-                  const tone =
-                    entry.kind === 'deadline'
-                      ? deadlineTone(entry.item, today, nowLabel)
-                      : scheduleTone(entry.item, related);
-                  const height = clockPixels(entry.end - entry.start);
-                  const status =
-                    entry.kind === 'schedule' && entry.item.completed_at
-                      ? '已执行'
-                      : entry.kind === 'schedule' &&
-                          todaySelected &&
-                          entry.start <= minute &&
-                          minute < entry.end
-                        ? '进行中'
-                        : entry.kind === 'schedule'
-                          ? '未执行'
-                          : statusLabels[entry.item.status];
-                  const time =
-                    entry.end !== entry.start
-                      ? `${clockLabel(entry.start)}–${clockLabel(entry.end)}`
-                      : clockLabel(entry.start);
-                  return (
-                    <button
-                      type="button"
-                      key={entry.item.id}
-                      className="agenda-entry"
-                      data-tone={tone}
-                      data-compact={height < hitHeight || undefined}
-                      data-kind={entry.kind}
-                      aria-label={`${entry.item.title}，${time}，${status}`}
-                      style={
-                        {
-                          top: clockPixels(entry.start),
-                          height: Math.max(height, hitHeight),
-                          '--agenda-lane': entry.lane,
-                          '--agenda-lane-count': entry.lanes,
-                          '--agenda-entry-height': `${height}px`,
-                        } as CSSProperties
-                      }
-                      onClick={() => showDetail(entry)}
-                    >
-                      <span className="agenda-entry-duration" aria-hidden="true" />
-                      <strong>
-                        {entry.kind === 'deadline' && '截止 · '}
-                        {entry.item.title}
-                      </strong>
-                      <span>
-                        {time}
-                        {height >= 66 && <> · {status}</>}
-                      </span>
-                      {related && height >= 78 && <small>{related.title}</small>}
-                    </button>
-                  );
-                })}
-              </div>
-              {todaySelected && (
+              {timed.map((entry) => {
+                const related =
+                  entry.kind === 'schedule' && entry.item.task_id
+                    ? taskById.get(entry.item.task_id)
+                    : undefined;
+                const tone =
+                  entry.kind === 'deadline'
+                    ? deadlineTone(entry.item, today, nowLabel)
+                    : scheduleTone(entry.item, related);
+                const height = clockPixels(entry.end - entry.start);
+                const status =
+                  entry.kind === 'schedule' && entry.item.completed_at
+                    ? '已执行'
+                    : entry.kind === 'schedule' &&
+                        timelineToday &&
+                        entry.start <= minute &&
+                        minute < entry.end
+                      ? '进行中'
+                      : entry.kind === 'schedule'
+                        ? '未执行'
+                        : statusLabels[entry.item.status];
+                const time =
+                  entry.end !== entry.start
+                    ? `${clockLabel(entry.start)}–${clockLabel(entry.end)}`
+                    : clockLabel(entry.start);
+                return (
+                  <button
+                    type="button"
+                    key={entry.item.id}
+                    className="agenda-entry"
+                    data-tone={tone}
+                    data-compact={height < hitHeight || undefined}
+                    data-kind={entry.kind}
+                    aria-label={`${entry.item.title}，${time}，${status}`}
+                    style={
+                      {
+                        top: clockPixels(entry.start),
+                        height: Math.max(height, hitHeight),
+                        '--agenda-lane': entry.lane,
+                        '--agenda-lane-count': entry.lanes,
+                        '--agenda-entry-height': `${height}px`,
+                      } as CSSProperties
+                    }
+                    onClick={() => showDetail(entry)}
+                  >
+                    <span className="agenda-entry-duration" aria-hidden="true" />
+                    <strong>
+                      {entry.kind === 'deadline' && '截止 · '}
+                      {entry.item.title}
+                    </strong>
+                    <span>
+                      {time}
+                      {height >= 66 && <> · {status}</>}
+                    </span>
+                    {related && height >= 78 && <small>{related.title}</small>}
+                  </button>
+                );
+              })}
+              {timelineToday && (
                 <div className="schedule-now agenda-now" style={{ top: clockPixels(minute) }}>
                   <time dateTime={nowLabel} aria-label={`现在 ${nowLabel}`}>
                     {nowLabel}
@@ -559,7 +653,7 @@ export function SchedulePage({
               )}
             </div>
           </div>
-        </Crossfade>
+        </div>
       </div>
 
       <button

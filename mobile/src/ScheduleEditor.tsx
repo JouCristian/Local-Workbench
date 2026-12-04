@@ -208,171 +208,187 @@ function EditorForm({
     <form className="schedule-editor-form" onSubmit={submit}>
       <fieldset disabled={busy || saved}>
         <legend>基本信息</legend>
-        <label>
-          名称
-          <input name="title" required maxLength={300} defaultValue={item?.title} />
-        </label>
-        {table !== 'stages' && (
+        <div className="schedule-editor-fields">
           <label>
-            备注
-            <textarea
-              name="notes"
-              rows={3}
-              maxLength={20000}
-              defaultValue={item && 'notes' in item ? item.notes : ''}
-            />
+            名称
+            <input name="title" required maxLength={300} defaultValue={item?.title} />
           </label>
-        )}
+          {table !== 'stages' && (
+            <label>
+              备注
+              <textarea
+                name="notes"
+                rows={3}
+                maxLength={20000}
+                defaultValue={item && 'notes' in item ? item.notes : ''}
+              />
+            </label>
+          )}
+        </div>
       </fieldset>
       {(table === 'schedules' || table === 'events') && (
         <fieldset disabled={busy || saved}>
           <legend>日期与时间</legend>
-          <label>
-            日期
-            <input
-              type="date"
-              name="date"
-              min="1900-01-01"
-              max="9999-12-31"
-              required
-              defaultValue={schedule?.date ?? special?.date ?? date}
-            />
-          </label>
-          {table === 'events' ? (
+          <div className="schedule-editor-fields">
             <label>
-              类型
-              <select name="kind" aria-label="类型" defaultValue={special?.kind ?? 'event'}>
-                <option value="event">固定事件</option>
-                <option value="rest">休息日</option>
-              </select>
+              日期
+              <input
+                type="date"
+                name="date"
+                min="1900-01-01"
+                max="9999-12-31"
+                required
+                defaultValue={schedule?.date ?? special?.date ?? date}
+              />
             </label>
-          ) : (
-            <>
+            {table === 'events' ? (
               <label>
-                时段
-                <select
-                  aria-label="时段"
-                  value={period}
-                  onChange={(event) => setPeriod(event.target.value as typeof period)}
-                >
-                  {Object.entries(periodLabels).map(([key, label]) => (
-                    <option key={key} value={key}>
-                      {label}
-                    </option>
-                  ))}
+                类型
+                <select name="kind" aria-label="类型" defaultValue={special?.kind ?? 'event'}>
+                  <option value="event">固定事件</option>
+                  <option value="rest">休息日</option>
                 </select>
               </label>
-              {period === 'exact' && (
-                <>
-                  <label>
-                    开始时间
-                    <input
-                      type="time"
-                      name="start_time"
-                      required
-                      defaultValue={schedule?.start_time ?? target.time}
-                    />
-                  </label>
-                  <label>
-                    结束时间
-                    <input type="time" name="end_time" defaultValue={schedule?.end_time ?? ''} />
-                  </label>
-                  <p>可只填开始时间。跨午夜的安排请按日期分别创建。</p>
-                </>
-              )}
-              <label>
-                关联任务
-                <select name="task_id" aria-label="关联任务" defaultValue={schedule?.task_id ?? ''}>
-                  <option value="">独立日程</option>
-                  {data.tasks.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.title}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
+            ) : (
+              <>
+                <label>
+                  时段
+                  <select
+                    aria-label="时段"
+                    value={period}
+                    onChange={(event) => setPeriod(event.target.value as typeof period)}
+                  >
+                    {Object.entries(periodLabels).map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {period === 'exact' && (
+                  <>
+                    <label>
+                      开始时间
+                      <input
+                        type="time"
+                        name="start_time"
+                        required
+                        defaultValue={schedule?.start_time ?? target.time}
+                      />
+                    </label>
+                    <label>
+                      结束时间
+                      <input type="time" name="end_time" defaultValue={schedule?.end_time ?? ''} />
+                    </label>
+                    <p>可只填开始时间。跨午夜的安排请按日期分别创建。</p>
+                  </>
+                )}
+                <label>
+                  关联任务
+                  <select
+                    name="task_id"
+                    aria-label="关联任务"
+                    defaultValue={schedule?.task_id ?? ''}
+                  >
+                    <option value="">独立日程</option>
+                    {data.tasks.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+          </div>
         </fieldset>
       )}
       {table === 'tasks' && (
         <>
           <fieldset disabled={busy || saved}>
             <legend>任务设置</legend>
-            <label>
-              状态
-              <select name="status" aria-label="状态" defaultValue={task?.status ?? 'todo'}>
-                {Object.entries(statusLabels).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              优先级
-              <select name="priority" aria-label="优先级" defaultValue={task?.priority ?? 'medium'}>
-                {Object.entries(priorityLabels).map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              截止日期
-              <input
-                type="date"
-                min="1900-01-01"
-                max="9999-12-31"
-                value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
-              />
-            </label>
-            {dueDate && (
+            <div className="schedule-editor-fields">
               <label>
-                截止时间
-                <input type="time" name="due_time" defaultValue={task?.due_time ?? ''} />
+                状态
+                <select name="status" aria-label="状态" defaultValue={task?.status ?? 'todo'}>
+                  {Object.entries(statusLabels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
               </label>
-            )}
+              <label>
+                优先级
+                <select
+                  name="priority"
+                  aria-label="优先级"
+                  defaultValue={task?.priority ?? 'medium'}
+                >
+                  {Object.entries(priorityLabels).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                截止日期
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  max="9999-12-31"
+                  value={dueDate}
+                  onChange={(event) => setDueDate(event.target.value)}
+                />
+              </label>
+              {dueDate && (
+                <label>
+                  截止时间
+                  <input type="time" name="due_time" defaultValue={task?.due_time ?? ''} />
+                </label>
+              )}
+            </div>
           </fieldset>
           <fieldset disabled={busy || saved}>
             <legend>归属</legend>
-            <label>
-              项目
-              <select
-                aria-label="项目"
-                value={projectId}
-                onChange={(event) => setProjectId(event.target.value)}
-              >
-                <option value="">独立任务</option>
-                {data.projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {projectId && (
+            <div className="schedule-editor-fields">
               <label>
-                阶段
+                项目
                 <select
-                  key={projectId}
-                  aria-label="阶段"
-                  name="stage_id"
-                  defaultValue={projectId === task?.project_id ? (task.stage_id ?? '') : ''}
+                  aria-label="项目"
+                  value={projectId}
+                  onChange={(event) => setProjectId(event.target.value)}
                 >
-                  <option value="">未指定</option>
-                  {data.stages
-                    .filter((row) => row.project_id === projectId)
-                    .map((row) => (
-                      <option value={row.id} key={row.id}>
-                        {row.title}
-                      </option>
-                    ))}
+                  <option value="">独立任务</option>
+                  {data.projects.map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.title}
+                    </option>
+                  ))}
                 </select>
               </label>
-            )}
+              {projectId && (
+                <label>
+                  阶段
+                  <select
+                    key={projectId}
+                    aria-label="阶段"
+                    name="stage_id"
+                    defaultValue={projectId === task?.project_id ? (task.stage_id ?? '') : ''}
+                  >
+                    <option value="">未指定</option>
+                    {data.stages
+                      .filter((row) => row.project_id === projectId)
+                      .map((row) => (
+                        <option value={row.id} key={row.id}>
+                          {row.title}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
+            </div>
           </fieldset>
         </>
       )}
@@ -390,34 +406,36 @@ function EditorForm({
       {(firstStage || table === 'stages') && (
         <fieldset disabled={busy || saved}>
           <legend>阶段安排</legend>
-          {firstStage && (
+          <div className="schedule-editor-fields">
+            {firstStage && (
+              <label>
+                阶段名称
+                <input name="stage_title" required maxLength={300} />
+              </label>
+            )}
             <label>
-              阶段名称
-              <input name="stage_title" required maxLength={300} />
+              开始日期
+              <input
+                type="date"
+                name="start_date"
+                min="1900-01-01"
+                max="9999-12-31"
+                required
+                defaultValue={stage?.start_date ?? date}
+              />
             </label>
-          )}
-          <label>
-            开始日期
-            <input
-              type="date"
-              name="start_date"
-              min="1900-01-01"
-              max="9999-12-31"
-              required
-              defaultValue={stage?.start_date ?? date}
-            />
-          </label>
-          <label>
-            结束日期
-            <input
-              type="date"
-              name="end_date"
-              min="1900-01-01"
-              max="9999-12-31"
-              required
-              defaultValue={stage?.end_date ?? date}
-            />
-          </label>
+            <label>
+              结束日期
+              <input
+                type="date"
+                name="end_date"
+                min="1900-01-01"
+                max="9999-12-31"
+                required
+                defaultValue={stage?.end_date ?? date}
+              />
+            </label>
+          </div>
         </fieldset>
       )}
       {error && (
