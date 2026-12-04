@@ -128,10 +128,9 @@ export function SchedulePage({
   const now = useMinute(active);
   const minute = now.getHours() * 60 + now.getMinutes();
   const nowLabel = clockLabel(minute);
-  const [scene, setScene] = useState({ date, entering: false });
-  const [revealDate, setRevealDate] = useState<string>();
+  const [displayedDate, setDisplayedDate] = useState(date);
   const todaySelected = date === localDate(now);
-  const timelineToday = scene.date === localDate(now);
+  const timelineToday = displayedDate === localDate(now);
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
@@ -145,30 +144,28 @@ export function SchedulePage({
   const axis = useRef<HTMLDivElement>(null);
   const positioned = useRef<string | null>(null);
   const userScrolling = useRef(false);
-  const untimedLayer = useRef<HTMLDivElement>(null);
-  const timedLayer = useRef<HTMLDivElement>(null);
-  const scrollAnchor = useRef<{ top: number; date: string } | null>(null);
+  const scrollAnchor = useRef<number | null>(null);
   const interruptScroll = useRef<(() => void) | null>(null);
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
   const schedules = data.schedules
-    .filter((item) => item.date === scene.date)
+    .filter((item) => item.date === displayedDate)
     .map((item) =>
       demo && Object.hasOwn(demoCompletions, item.id)
         ? { ...item, completed_at: demoCompletions[item.id] }
         : item,
     )
     .sort(compareSchedules);
-  const deadlines = data.tasks.filter((item) => item.due_date === scene.date);
-  const events = data.events.filter((item) => item.date === scene.date);
+  const deadlines = data.tasks.filter((item) => item.due_date === displayedDate);
+  const events = data.events.filter((item) => item.date === displayedDate);
   const timed = layoutDay(schedules, deadlines);
   const scheduleCount =
-    scene.date === date
+    displayedDate === date
       ? schedules.length
       : data.schedules.filter((item) => item.date === date).length;
   const deadlineCount =
-    scene.date === date
+    displayedDate === date
       ? deadlines.length
       : data.tasks.filter((item) => item.due_date === date).length;
   const targetMinute = todaySelected ? minute : dayPosition(date);
@@ -177,7 +174,7 @@ export function SchedulePage({
   function dayPosition(day: string) {
     const daySchedules = data.schedules.filter((item) => item.date === day).sort(compareSchedules);
     const due = data.tasks.filter((item) => item.due_date === day);
-    const entries = day === scene.date ? timed : layoutDay(daySchedules, due);
+    const entries = day === displayedDate ? timed : layoutDay(daySchedules, due);
     const first = entries.find((item) => item.kind === 'schedule') ?? entries[0];
     const allDay =
       data.events.some((item) => item.date === day) ||
@@ -204,55 +201,6 @@ export function SchedulePage({
     return Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight));
   }
 
-  function fadeItems(entering: boolean, done: () => void) {
-    const lowMotion =
-      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
-    const start = { opacity: entering ? 0 : 1, filter: 'blur(0px)' };
-    const end = { opacity: entering ? 1 : 0, filter: 'blur(0px)' };
-    const frames = lowMotion
-      ? [{ opacity: start.opacity }, { opacity: end.opacity }]
-      : entering
-        ? [{ ...start, filter: 'blur(3px)' }, end]
-        : [
-            start,
-            { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
-            { ...end, filter: 'blur(7px)' },
-          ];
-    const layers = [untimedLayer.current, timedLayer.current];
-    const animations = layers.flatMap((layer) => {
-      if (!layer) return [];
-      const { opacity, filter } = getComputedStyle(layer);
-      const keyframes = entering ? frames : [{ opacity, filter }, ...frames.slice(1)];
-      layer.style.removeProperty('opacity');
-      layer.style.removeProperty('filter');
-      return [
-        layer.animate(keyframes, {
-          duration: lowMotion ? 100 : entering ? 460 : 650,
-          easing: 'cubic-bezier(.65,0,.35,1)',
-          fill: 'both',
-        }),
-      ];
-    });
-    let cancelled = false;
-    Promise.all(animations.map((animation) => animation.finished)).then(
-      () => {
-        if (!cancelled) done();
-      },
-      () => {},
-    );
-    return (preserve: boolean) => {
-      cancelled = true;
-      if (preserve)
-        layers.forEach((layer) => {
-          if (!layer) return;
-          const { opacity, filter } = getComputedStyle(layer);
-          layer.style.opacity = opacity;
-          layer.style.filter = filter;
-        });
-      animations.forEach((animation) => animation.cancel());
-    };
-  }
-
   useLayoutEffect(() => {
     userScrolling.current = false;
     clearPress();
@@ -268,15 +216,11 @@ export function SchedulePage({
     const top = timelineOffset(viewport, timeline);
     const previous = scrollAnchor.current;
     // Preserve the visible hours if the stack of all-day items changes above them.
-    if (
-      previous &&
-      viewport.scrollTop >= previous.top &&
-      (previous.date !== scene.date || !scene.entering)
-    ) {
-      const delta = top - previous.top;
+    if (previous !== null && viewport.scrollTop >= previous) {
+      const delta = top - previous;
       if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
     }
-    scrollAnchor.current = { top, date: scene.date };
+    scrollAnchor.current = top;
   });
 
   useLayoutEffect(() => {
@@ -297,17 +241,17 @@ export function SchedulePage({
       prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
     let origin = viewport.scrollTop;
     let target = positionFor(time, viewport, timeline);
-    let anchor = scrollAnchor.current?.top;
+    let anchor = scrollAnchor.current;
     if (reduced || Math.abs(origin - target) < 2) {
       viewport.scrollTop = target;
       done();
       return () => {};
     }
-    const duration = Math.min(760, 460 + Math.abs(origin - target) * 0.34);
+    const duration = Math.min(950, 580 + Math.abs(origin - target) * 0.4);
     const started = performance.now();
     let frame: number;
     function tick(now: number) {
-      const top = scrollAnchor.current?.top;
+      const top = scrollAnchor.current;
       if (top !== anchor) {
         origin += (top ?? 0) - (anchor ?? 0);
         target = positionFor(time, viewport!, timeline!);
@@ -343,49 +287,11 @@ export function SchedulePage({
       positioned.current = date;
       return;
     }
-    if (positioned.current === date) return;
+    if (positioned.current === date && displayedDate === date) return;
     positioned.current = date;
-    setRevealDate(undefined);
-    let arrived = false;
-    let swapped = false;
-    const revealWhenReady = () => {
-      if (arrived && swapped) setRevealDate(date);
-    };
-    // Movement and outgoing content start in the same frame as the new selection.
-    const cancelScroll = animatePosition(destination.current, () => {
-      arrived = true;
-      revealWhenReady();
-    });
-    const completeExit = () => {
-      for (const layer of [untimedLayer.current, timedLayer.current]) {
-        layer?.style.removeProperty('opacity');
-        layer?.style.removeProperty('filter');
-      }
-      setScene({ date, entering: true });
-      swapped = true;
-      cancelExit?.(false);
-      revealWhenReady();
-    };
-    const cancelExit = scene.entering ? undefined : fadeItems(false, completeExit);
-    if (!cancelExit) completeExit();
-    return () => {
-      cancelScroll();
-      cancelExit?.(!swapped);
-    };
+    // The current day's cards stay in place until the new destination has settled.
+    return animatePosition(destination.current, () => setDisplayedDate(date));
   }, [active, date, waitingForData]);
-
-  useLayoutEffect(() => {
-    if (!active || scene.date !== date || !scene.entering || revealDate !== date) return;
-    // A very short scroll can finish before the new all-day rows mount.
-    if (!userScrolling.current && scroll.current && axis.current)
-      scroll.current.scrollTop = positionFor(destination.current, scroll.current, axis.current);
-    let finished = false;
-    const cancel = fadeItems(true, () => {
-      finished = true;
-      setScene({ date, entering: false });
-    });
-    return () => cancel(!finished);
-  }, [active, date, scene, revealDate]);
 
   useEffect(() => {
     if (!active || !todaySelected) return;
@@ -415,8 +321,7 @@ export function SchedulePage({
   function startPress(event: PointerEvent<HTMLDivElement>) {
     if (
       !canWrite ||
-      scene.date !== date ||
-      scene.entering ||
+      displayedDate !== date ||
       !event.isPrimary ||
       event.button !== 0 ||
       (event.target as Element).closest('button')
@@ -575,12 +480,7 @@ export function SchedulePage({
         aria-label="全天时间轴"
       >
         <div className="agenda-day-content">
-          <div
-            ref={untimedLayer}
-            className="agenda-item-layer"
-            data-hidden={scene.entering || undefined}
-            inert={scene.date !== date || scene.entering}
-          >
+          <div className="agenda-item-layer" inert={displayedDate !== date}>
             {groups.map((period) => {
               const group = schedules.filter((item) => item.period === period);
               const other =
@@ -632,12 +532,7 @@ export function SchedulePage({
               </time>
             ))}
             <div className="agenda-lanes" aria-hidden="true" />
-            <div
-              ref={timedLayer}
-              className="agenda-item-layer agenda-timed-layer"
-              data-hidden={scene.entering || undefined}
-              inert={scene.date !== date || scene.entering}
-            >
+            <div className="agenda-item-layer agenda-timed-layer" inert={displayedDate !== date}>
               {timed.map((entry) => {
                 const related =
                   entry.kind === 'schedule' && entry.item.task_id

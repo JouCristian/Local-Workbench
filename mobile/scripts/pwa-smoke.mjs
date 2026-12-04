@@ -339,21 +339,23 @@ try {
       ['0.25s', 'cubic-bezier(0.65, 0, 0.35, 1)'],
     ],
   );
-  await page.getByRole('link', { name: '下一周', exact: true }).tap();
-  assert.notEqual(new URL(page.url()).hash, today);
-  await currentScreen.getByText('当天暂无安排', { exact: true }).waitFor();
-  await currentScreen
-    .locator('.agenda-item-layer[data-hidden]')
-    .first()
-    .waitFor({ state: 'detached' });
+  const weekTrack = currentScreen.locator('.agenda-week-track');
+  const settleWeek = () =>
+    weekTrack.evaluate(async (element) =>
+      Promise.all(element.getAnimations().map((animation) => animation.finished)),
+    );
+  await page.getByRole('button', { name: '下一周', exact: true }).tap();
+  await currentScreen.getByRole('link', { name: /12月7日/ }).waitFor();
+  await settleWeek();
+  assert.equal(new URL(page.url()).hash, today);
+  assert.equal(await currentScreen.locator('.agenda-capsule').count(), 0);
   assert.equal(await currentScreen.locator('.agenda-hour').count(), 25);
-  assert.equal(await currentScreen.locator('.schedule-now').count(), 0);
+  assert.equal(await currentScreen.locator('.schedule-now').count(), 1);
   assert(
     await axisHandle.evaluate((element) => element === document.querySelector('.agenda-axis')),
   );
 
   const weekViewport = await currentScreen.locator('.agenda-week-viewport').boundingBox();
-  const weekTrack = currentScreen.locator('.agenda-week-track');
   const trackX = () =>
     weekTrack.evaluate((element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).m41);
   const baseX = await trackX();
@@ -383,29 +385,65 @@ try {
       );
     }
   }
-  const previousScroll = await timelineScroll.evaluate((el) => el.scrollTop);
   await weekTouch('touchStart', touchX);
   await weekTouch('touchMove', touchX + 35);
   assert(Math.abs((await trackX()) - baseX - 35) < 3);
   assert.equal(new URL(page.url()).hash, weekHash);
   await weekTouch('touchMove', touchX + 150);
   await weekTouch('touchEnd', touchX + 150);
+  await currentScreen.getByRole('link', { name: /12月1日/ }).waitFor();
+  await settleWeek();
+  assert.equal(new URL(page.url()).hash, today);
+  assert.equal(await currentScreen.locator('.agenda-capsule').count(), 0);
+  assert.equal(await currentScreen.locator('.schedule-day[aria-current="date"]').count(), 0);
+
+  const taskHandle = await running.elementHandle();
+  const oldScroll = await timelineScroll.evaluate((element) => element.scrollTop);
+  await currentScreen.getByRole('link', { name: /12月2日/ }).tap();
+  await page.waitForURL('**date=2026-12-02');
+  assert.equal(
+    await currentScreen
+      .locator('.agenda-capsule')
+      .evaluate((mark) => mark.getAnimations()[0]?.effect.getKeyframes()[0].transform),
+    'translateX(-100%)',
+  );
+  await page.waitForFunction(
+    (top) => Math.abs(document.querySelector('.agenda-scroll').scrollTop - top) > 10,
+    oldScroll,
+  );
+  const cardUntouched = () =>
+    taskHandle.evaluate((node) => {
+      const items = node.closest('.agenda-item-layer');
+      return (
+        node.isConnected &&
+        getComputedStyle(items).opacity === '1' &&
+        getComputedStyle(items).filter === 'none' &&
+        !items.getAnimations().length
+      );
+    });
+  assert(await cardUntouched());
+  await currentScreen.getByRole('link', { name: /11月30日/ }).tap();
   await page.waitForURL(`**${today}`);
-  await page.waitForFunction((start) => {
-    const items = document.querySelector('.agenda-timed-layer');
-    return (
-      document.querySelector('.agenda-scroll').scrollTop > start + 10 &&
-      items.getAnimations().some((animation) => animation.effect.getTiming().duration === 650)
-    );
-  }, previousScroll);
   await currentScreen.locator('.agenda-timed-layer:not([inert]) .schedule-now').waitFor();
-  assert(await timelineScroll.evaluate((element) => element.scrollTop > 800));
+  assert(await cardUntouched());
   assert(
     await axisHandle.evaluate((element) => element === document.querySelector('.agenda-axis')),
   );
-  // The second date can replace an in-progress scroll and fade.
-  await currentScreen.getByRole('link', { name: /12月2日/ }).tap();
-  await page.waitForURL('**date=2026-12-02');
+
+  await page.getByRole('button', { name: '上一周', exact: true }).tap();
+  await currentScreen.getByRole('link', { name: /11月29日/ }).waitFor();
+  await settleWeek();
+  await currentScreen.getByRole('link', { name: /11月29日/ }).tap();
+  await page.waitForURL('**date=2026-11-29');
+  assert.equal(
+    await currentScreen
+      .locator('.agenda-capsule')
+      .evaluate((mark) => mark.getAnimations()[0]?.effect.getKeyframes()[0].transform),
+    'translateX(700%)',
+  );
+  await page.getByRole('link', { name: '今天', exact: true }).tap();
+  await page.waitForURL(`**${today}`);
+
   await currentScreen.getByRole('link', { name: /12月1日/ }).tap();
   await currentScreen.getByRole('button', { name: /宣讲会复盘.*固定事件/ }).waitFor();
 
@@ -416,7 +454,7 @@ try {
   await month.waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), null);
   await page.waitForFunction(
-    () => document.querySelector('.app-frame').style.getPropertyValue('--month-progress') === '1',
+    () => getComputedStyle(document.querySelector('.agenda-month-glass')).opacity === '1',
   );
   assert.deepEqual(await page.locator('.schedule-top-nav').boundingBox(), monthHeader);
   assert.equal(
@@ -430,23 +468,18 @@ try {
   await page.mouse.down();
   await page.mouse.move(monthX, monthY - 58, { steps: 6 });
   await page.waitForFunction(() => {
-    const schedule = document.querySelector('.screen-stack');
     const progress = Number(
-      document.querySelector('.app-frame').style.getPropertyValue('--month-progress'),
+      getComputedStyle(document.querySelector('.agenda-month-glass')).opacity,
     );
     return (
-      progress > 0.65 && progress < 0.95 && getComputedStyle(schedule).filter.startsWith('blur(')
+      progress > 0.65 &&
+      progress < 0.95 &&
+      getComputedStyle(document.querySelector('.screen-stack')).filter === 'none'
     );
   });
   await page.mouse.move(monthX, monthY - 170, { steps: 6 });
   await page.mouse.up();
   await month.waitFor({ state: 'detached' });
-  assert.equal(
-    await page
-      .locator('.app-frame')
-      .evaluate((frame) => frame.style.getPropertyValue('--month-progress')),
-    '',
-  );
   await monthTrigger.tap();
   await month.getByRole('button', { name: '下个月' }).tap();
   await month.getByRole('heading', { name: '2027年1月' }).waitFor();
@@ -465,7 +498,7 @@ try {
   await heading('AI 助手').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'tab');
   const fadeFrames = await screenStack.evaluate((stack) =>
-    Array.from(stack.children).map((screen) => {
+    Array.from(stack.querySelectorAll('.screen')).map((screen) => {
       const animation = screen.getAnimations()[0];
       return {
         active: screen.hasAttribute('data-current'),
@@ -516,16 +549,32 @@ try {
   assert(await page.getByText('Local Workbench · 开源项目', { exact: true }).isVisible());
 
   // 1) 个人资料子页：Push 转场、无底部 Tab Bar、诚实提示弹层、Pop 返回
+  const homeHeaderBounds = await page.locator('.top-nav').boundingBox();
+  const homeDockBounds = await page.locator('.tab-bar').boundingBox();
   await page.getByRole('link', { name: /JouJou.*本机体验/ }).tap();
   await heading('个人资料').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'push');
+  const enteringPage = screenStack.locator('.screen-layer[data-current]');
+  const coveredPage = screenStack.locator('.screen-layer[inert]');
   assert.equal(
-    await currentScreen.evaluate(
-      (screen) => screen.getAnimations()[0].effect.getKeyframes()[0].transform,
+    await enteringPage.evaluate(
+      (layer) => layer.getAnimations()[0].effect.getKeyframes()[0].transform,
     ),
     'translateX(100%)',
   );
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.deepEqual(await coveredPage.locator('.top-nav').boundingBox(), homeHeaderBounds);
+  assert.deepEqual(await coveredPage.locator('.tab-bar').boundingBox(), homeDockBounds);
+  assert.deepEqual(
+    await coveredPage.evaluate((layer) => {
+      const frames = layer.getAnimations()[0].effect.getKeyframes();
+      return frames.map(({ transform, filter }) => [transform, filter]);
+    }),
+    [
+      ['none', 'none'],
+      ['none', 'blur(6px)'],
+    ],
+  );
+  assert.equal(await enteringPage.locator('.tab-bar').count(), 0);
   await page.getByRole('button', { name: /显示名称/ }).tap();
   await sheet.getByRole('heading', { name: '显示名称' }).waitFor();
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
@@ -535,15 +584,25 @@ try {
   assert.equal(await screenStack.getAttribute('data-transition'), 'pop');
   assert.equal(
     await screenStack
-      .locator('.screen[inert]')
+      .locator('.screen-layer[inert]')
       .evaluate((screen) => screen.getAnimations()[0].effect.getKeyframes().at(-1).transform),
     'translateX(100%)',
+  );
+
+  assert.deepEqual(
+    await enteringPage.evaluate((layer) =>
+      layer
+        .getAnimations()[0]
+        .effect.getKeyframes()
+        .map(({ filter }) => filter),
+    ),
+    ['blur(6px)', 'none'],
   );
 
   // 2) 外观与动效子页：主题三态、强调色、动效开关与持久化
   await page.getByRole('link', { name: /外观与动效/ }).tap();
   await heading('外观与动效').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   const themeGroup = page.getByRole('radiogroup', { name: '主题' });
   const setLight = themeGroup.getByRole('radio', { name: '浅色' });
   const setDark = themeGroup.getByRole('radio', { name: 'OLED 纯黑' });
@@ -571,7 +630,7 @@ try {
   // 3) AI 模型与 API 子页：明确未开放，点击诚实反馈不伪造成功
   await page.getByRole('link', { name: /AI 模型与 API/ }).tap();
   await heading('AI 模型与 API').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   await page.getByRole('button', { name: '测试连接', exact: true }).tap();
   await page.getByText(/暂未开放真实 AI 服务连接/).waitFor();
   await page.getByRole('link', { name: '我的', exact: true }).tap();
@@ -580,7 +639,7 @@ try {
   // 4) 数据与同步子页
   await page.getByRole('link', { name: /数据与同步/ }).tap();
   await heading('数据与同步').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   assert(await page.getByText('演示数据空间', { exact: true }).isVisible());
   assert.equal(await page.getByText('暂不可用', { exact: true }).count(), 2);
   await page.getByRole('link', { name: '我的', exact: true }).tap();
@@ -589,11 +648,11 @@ try {
   // 5) 安装与设备子页：离线缓存真实状态与安装指南二级跳转
   await page.getByRole('link', { name: /安装与设备/ }).tap();
   await heading('安装与设备').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   assert(await page.getByText('已就绪', { exact: true }).isVisible());
   await page.getByRole('link', { name: /查看安装指南/ }).tap();
   await heading('安装到主屏幕').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   await page.getByRole('link', { name: '安装与设备', exact: true }).tap();
   await heading('安装与设备').waitFor();
   await page.getByRole('link', { name: '我的', exact: true }).tap();
@@ -602,7 +661,7 @@ try {
   // 6) 关于子页：真实版本号与开源许可弹层
   await page.getByRole('link', { name: /关于 Local Workbench/ }).tap();
   await heading('关于').waitFor();
-  assert.equal(await page.locator('.tab-bar').count(), 0);
+  assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
   const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
   assert.match(release, /^[0-9a-f]{16}$/);
   assert(await page.getByText(release.slice(0, 8), { exact: true }).isVisible());

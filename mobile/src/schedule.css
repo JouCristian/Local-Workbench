@@ -323,7 +323,13 @@
 .agenda-week :is(.agenda-week-prev, .agenda-week-next) svg {
   width: 12px;
 }
-.agenda-week a:focus-visible {
+.agenda-week :is(.agenda-week-prev, .agenda-week-next) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.agenda-week button:focus-visible {
   opacity: 1;
 }
 @media (hover: hover) {
@@ -460,9 +466,6 @@
 }
 .agenda-timed-layer[inert] .agenda-entry {
   pointer-events: none;
-}
-.agenda-item-layer[data-hidden] {
-  opacity: 0;
 }
 [data-tone='schedule'],
 .schedule-day-marks [data-kind='schedule'] {
@@ -867,12 +870,10 @@
 .app-frame:has(.agenda-month-drawer) .schedule-top-nav {
   z-index: 7;
 }
-.app-frame:has(.agenda-month-drawer) :is(.screen-stack, .tab-bar) {
-  translate: 0 calc(var(--month-progress, 0) * 12px);
-  filter: blur(calc(var(--month-progress, 0) * 6px));
-}
-.app-frame:has(.agenda-month-drawer) .agenda-fixed {
-  filter: blur(calc(var(--month-progress, 0) * 5px));
+/* Only the compact week strip needs a blur surface. This stays rasterized
+   while the calendar and full-screen tint slide on their own layers. */
+.app-frame:has(.agenda-month-drawer[data-soften]) .agenda-fixed {
+  filter: blur(5px);
 }
 .schedule-month-link svg {
   transition: rotate 380ms var(--ease-ios-decel);
@@ -890,20 +891,21 @@
 .agenda-month-glass {
   position: absolute;
   inset: 0;
-  opacity: var(--month-progress, 0);
+  opacity: 0;
+  will-change: opacity;
   background: linear-gradient(
     #000 3%,
-    rgb(0 0 0 / 0.9) 28%,
-    rgb(0 0 0 / 0.54) 67%,
-    rgb(0 0 0 / 0.35)
+    rgb(0 0 0 / 0.93) 28%,
+    rgb(0 0 0 / 0.8) 65%,
+    rgb(0 0 0 / 0.46)
   );
 }
 :root[data-theme='light'] .agenda-month-glass {
   background: linear-gradient(
     #f2f2f7 3%,
-    rgb(242 242 247 / 0.94) 28%,
-    rgb(242 242 247 / 0.65) 67%,
-    rgb(242 242 247 / 0.4)
+    rgb(242 242 247 / 0.96) 28%,
+    rgb(242 242 247 / 0.83) 65%,
+    rgb(242 242 247 / 0.49)
   );
 }
 .agenda-month-panel {
@@ -913,8 +915,9 @@
   flex-direction: column;
   max-height: calc(100% - var(--month-top, 50px) - var(--safe-bottom));
   padding-inline: var(--inset-left) var(--inset-right);
-  opacity: var(--month-progress, 0);
-  transform: translateY(calc((var(--month-progress, 0) - 1) * 54px));
+  opacity: 0;
+  transform: translate3d(0, -54px, 0);
+  will-change: transform, opacity;
 }
 .agenda-month-drawer[data-closing] .agenda-month-panel {
   pointer-events: none;
@@ -948,23 +951,15 @@
 
 :root:is([data-reduced-motion], [data-page-transition='off'])
   .app-frame:has(.agenda-month-drawer)
-  :is(.screen-stack, .tab-bar, .agenda-fixed) {
-  translate: none;
+  .agenda-fixed {
   filter: none;
-}
-:root:is([data-reduced-motion], [data-page-transition='off']) .agenda-month-panel {
-  transform: none;
 }
 :root:is([data-reduced-motion], [data-page-transition='off']) .schedule-month-link svg {
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-frame:has(.agenda-month-drawer) :is(.screen-stack, .tab-bar, .agenda-fixed) {
-    translate: none;
+  .app-frame:has(.agenda-month-drawer) .agenda-fixed {
     filter: none;
-  }
-  .agenda-month-panel {
-    transform: none;
   }
   .schedule-month-link svg {
     transition: none;

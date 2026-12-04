@@ -224,13 +224,13 @@ function WorkspaceShell({
   const settleRoute = useCallback(() => {
     setRouteTransition((state) => ({ ...state, previous: null }));
   }, []);
-  const { incoming: currentScreenRef, outgoing: previousScreenRef } =
-    useScreenMotion<HTMLDivElement>(
-      previous,
-      kind,
-      settleRoute,
-      current.screen === 'month' || previous?.screen === 'month',
-    );
+  const currentScreenRef = useRef<HTMLDivElement>(null);
+  const { incoming: currentLayerRef, outgoing: previousLayerRef } = useScreenMotion<HTMLDivElement>(
+    previous,
+    kind,
+    settleRoute,
+    current.screen === 'month' || previous?.screen === 'month',
+  );
   const tab: Tab = activeTabForScreen(screen, installFrom);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);
@@ -246,37 +246,37 @@ function WorkspaceShell({
             ? routeTransition.foreground
             : screen,
       animateTab:
-        routeTransition.animateTab ||
-        activeTabForScreen(current.screen, current.installFrom) !== tab,
+        nextKind !== 'push' &&
+        nextKind !== 'pop' &&
+        (routeTransition.animateTab ||
+          activeTabForScreen(current.screen, current.installFrom) !== tab),
     });
   } else if (current.date !== route.date || current.installFrom !== installFrom) {
     setRouteTransition({ ...routeTransition, current: route });
   }
 
-  const meSubpage = isMeSubscreen(screen);
   const editingSchedule = screen === 'schedule-editor';
-  const editorTitle = editTarget ? scheduleEditorTitle(editTarget) : screenTitle['schedule-editor'];
-  const hideTabBar =
-    editingSchedule || meSubpage || (screen === 'install' && installFrom !== 'today');
+  const layered = previous !== null && (kind === 'push' || kind === 'pop');
+  const hideTabBar = hidesDock(route);
+  const backHref = backLink(route);
 
-  const backHref =
-    screen === 'month' || editingSchedule
-      ? scheduleLink(route.date)
-      : meSubpage
-        ? tabLinks.me
-        : screen === 'install'
-          ? installFrom === 'device'
-            ? meLinks['me-device']
-            : installFrom === 'settings'
-              ? meLinks['me-appearance']
-              : tabLinks.today
-          : undefined;
+  function hidesDock(page: Route) {
+    return (
+      page.screen === 'schedule-editor' ||
+      isMeSubscreen(page.screen) ||
+      (page.screen === 'install' && page.installFrom !== 'today')
+    );
+  }
 
-  const backLabel = meSubpage
-    ? '我的'
-    : screen === 'install' && installFrom === 'device'
-      ? '安装与设备'
-      : '返回';
+  function backLink(page: Route) {
+    if (page.screen === 'month' || page.screen === 'schedule-editor')
+      return scheduleLink(page.date);
+    if (isMeSubscreen(page.screen)) return tabLinks.me;
+    if (page.screen !== 'install') return undefined;
+    if (page.installFrom === 'device') return meLinks['me-device'];
+    if (page.installFrom === 'settings') return meLinks['me-appearance'];
+    return tabLinks.today;
+  }
 
   useLayoutEffect(() => {
     document.title = `${screenTitle[screen]} · Local Workbench`;
@@ -377,6 +377,123 @@ function WorkspaceShell({
     }
   }
 
+  function renderHeader(page: Route, active: boolean) {
+    const { screen, installFrom } = page;
+    const meSubpage = isMeSubscreen(screen);
+    const editingSchedule = screen === 'schedule-editor';
+    const editorTitle = editTarget
+      ? scheduleEditorTitle(editTarget)
+      : screenTitle['schedule-editor'];
+    const backHref = backLink(page);
+    const headerScrolled = active ? scrolled : routeTransition.previousScrolled;
+    const backLabel = meSubpage
+      ? '我的'
+      : screen === 'install' && installFrom === 'device'
+        ? '安装与设备'
+        : '返回';
+    return screen === 'today' ? (
+      <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
+    ) : screen === 'schedule' ? (
+      <ScheduleHeader
+        date={page.date}
+        today={today}
+        online={online}
+        monthOpen={monthLayer === 'open'}
+        onOpenMonth={() => {
+          monthDay.current = undefined;
+          setMonthLayer((current) => (current === 'open' ? 'closing' : 'open'));
+        }}
+      />
+    ) : screen === 'assistant' ? (
+      <header className="top-nav assistant-top-nav" ref={active ? setAssistantHeader : undefined} />
+    ) : screen === 'me' ? (
+      <MeHomeHeader resolvedTheme={resolvedTheme} online={online} />
+    ) : (
+      <header
+        className="top-nav"
+        data-scrolled={headerScrolled || undefined}
+        data-subpage={meSubpage || editingSchedule || undefined}
+      >
+        <div className="top-nav-left">
+          {backHref ? (
+            <a
+              href={backHref}
+              className="nav-back"
+              aria-disabled={(editingSchedule && editorBusy) || undefined}
+              onClick={(event) => {
+                if (!editingSchedule || !editTarget) return;
+                event.preventDefault();
+                if (!editorBusy) history.back();
+              }}
+            >
+              <ChevronLeft aria-hidden="true" />
+              <span>{backLabel}</span>
+            </a>
+          ) : (
+            <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
+              <img src={logo} alt="" width="20" height="20" />
+              <span>Workbench</span>
+            </a>
+          )}
+        </div>
+        {meSubpage || editingSchedule ? (
+          <h1 className="top-nav-title">{editingSchedule ? editorTitle : screenTitle[screen]}</h1>
+        ) : (
+          <span className="top-nav-title" aria-hidden="true">
+            {screenTitle[screen]}
+          </span>
+        )}
+        <div className="top-nav-right">
+          {!online && (
+            <span className="offline-pill" role="status">
+              <CloudOff aria-hidden="true" />
+              离线
+            </span>
+          )}
+        </div>
+      </header>
+    );
+  }
+
+  function renderDock(page: Route, animate: boolean) {
+    if (hidesDock(page)) return null;
+    const selected = activeTabForScreen(page.screen, page.installFrom);
+    return (
+      <nav
+        className="tab-bar"
+        inert={monthLayer !== null}
+        aria-label="主要导航"
+        data-animate-tab={animate || undefined}
+      >
+        <div
+          className="tab-inner"
+          style={
+            { '--selected-tab': navigation.findIndex(({ id }) => id === selected) } as CSSProperties
+          }
+        >
+          <span className="tab-indicator" aria-hidden="true" />
+          {navigation.map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <a
+                key={id}
+                href={tabLinks[id]}
+                className="tab-link"
+                data-tab={id}
+                aria-current={active ? 'page' : undefined}
+              >
+                <span className="tab-icon" aria-hidden="true">
+                  <Icon strokeWidth={active ? 2.15 : 1.7} />
+                </span>
+                <span className="tab-label">{label}</span>
+              </a>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
+
   return (
     <div
       ref={appSurface}
@@ -384,73 +501,13 @@ function WorkspaceShell({
       data-screen={screen}
       data-hide-tab-bar={hideTabBar || undefined}
     >
-      {screen === 'today' ? (
-        <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
-      ) : screen === 'schedule' ? (
-        <ScheduleHeader
-          date={route.date}
-          today={today}
-          online={online}
-          monthOpen={monthLayer === 'open'}
-          onOpenMonth={() => {
-            monthDay.current = undefined;
-            setMonthLayer((current) => (current === 'open' ? 'closing' : 'open'));
-          }}
-        />
-      ) : screen === 'assistant' ? (
-        <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
-      ) : screen === 'me' ? (
-        <MeHomeHeader resolvedTheme={resolvedTheme} online={online} />
-      ) : (
-        <header
-          className="top-nav"
-          data-scrolled={scrolled || undefined}
-          data-subpage={meSubpage || editingSchedule || undefined}
-        >
-          <div className="top-nav-left">
-            {backHref ? (
-              <a
-                href={backHref}
-                className="nav-back"
-                aria-disabled={(editingSchedule && editorBusy) || undefined}
-                onClick={(event) => {
-                  if (!editingSchedule || !editTarget) return;
-                  event.preventDefault();
-                  if (!editorBusy) history.back();
-                }}
-              >
-                <ChevronLeft aria-hidden="true" />
-                <span>{backLabel}</span>
-              </a>
-            ) : (
-              <a href={tabLinks.today} className="nav-brand" aria-label="Local Workbench 工作台">
-                <img src={logo} alt="" width="20" height="20" />
-                <span>Workbench</span>
-              </a>
-            )}
-          </div>
-          {meSubpage || editingSchedule ? (
-            <h1 className="top-nav-title">{editingSchedule ? editorTitle : screenTitle[screen]}</h1>
-          ) : (
-            <span className="top-nav-title" aria-hidden="true">
-              {screenTitle[screen]}
-            </span>
-          )}
-          <div className="top-nav-right">
-            {!online && (
-              <span className="offline-pill" role="status">
-                <CloudOff aria-hidden="true" />
-                离线
-              </span>
-            )}
-          </div>
-        </header>
-      )}
+      {!layered && renderHeader(route, true)}
       <main
         className="screen-stack"
         id="main"
         inert={monthLayer !== null}
         data-transition={previous ? kind : undefined}
+        data-layered={layered || undefined}
         onTouchStart={(event) => {
           if (!backHref || event.touches.length !== 1) {
             edgeSwipe.current = null;
@@ -481,61 +538,42 @@ function WorkspaceShell({
           return (
             <div
               key={page.screen}
-              ref={active ? currentScreenRef : previousScreenRef}
-              className="screen"
+              ref={active ? currentLayerRef : previousLayerRef}
+              className="screen-layer"
               data-current={active || undefined}
               data-foreground={page.screen === routeTransition.foreground || undefined}
-              data-scrolled={(active ? scrolled : routeTransition.previousScrolled) || undefined}
+              data-without-dock={hidesDock(page) || undefined}
               aria-hidden={active ? undefined : true}
               inert={!active}
-              onScroll={
-                active
-                  ? (event) => {
-                      const next = event.currentTarget.scrollTop > 14;
-                      if (next !== scrolled) setScrolled(next);
-                    }
-                  : undefined
-              }
             >
-              {renderScreen(page, active)}
+              {layered && renderHeader(page, active)}
+              <div className="screen-viewport">
+                <div
+                  ref={active ? currentScreenRef : undefined}
+                  className="screen"
+                  data-current={active || undefined}
+                  inert={!active}
+                  data-scrolled={
+                    (active ? scrolled : routeTransition.previousScrolled) || undefined
+                  }
+                  onScroll={
+                    active
+                      ? (event) => {
+                          const next = event.currentTarget.scrollTop > 14;
+                          if (next !== scrolled) setScrolled(next);
+                        }
+                      : undefined
+                  }
+                >
+                  {renderScreen(page, active)}
+                </div>
+              </div>
+              {layered && renderDock(page, false)}
             </div>
           );
         })}
       </main>
-      {!hideTabBar && (
-        <nav
-          className="tab-bar"
-          inert={monthLayer !== null}
-          aria-label="主要导航"
-          data-animate-tab={routeTransition.animateTab || undefined}
-        >
-          <div
-            className="tab-inner"
-            style={
-              { '--selected-tab': navigation.findIndex(({ id }) => id === tab) } as CSSProperties
-            }
-          >
-            <span className="tab-indicator" aria-hidden="true" />
-            {navigation.map(({ id, label, Icon }) => {
-              const active = tab === id;
-              return (
-                <a
-                  key={id}
-                  href={tabLinks[id]}
-                  className="tab-link"
-                  data-tab={id}
-                  aria-current={active ? 'page' : undefined}
-                >
-                  <span className="tab-icon" aria-hidden="true">
-                    <Icon strokeWidth={active ? 2.15 : 1.7} />
-                  </span>
-                  <span className="tab-label">{label}</span>
-                </a>
-              );
-            })}
-          </div>
-        </nav>
-      )}
+      {!layered && renderDock(route, routeTransition.animateTab)}
       {screen === 'schedule' && monthLayer && (
         <AgendaMonthDrawer
           date={route.date}

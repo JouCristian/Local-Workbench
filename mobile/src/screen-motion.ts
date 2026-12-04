@@ -2,13 +2,13 @@ import { useLayoutEffect, useRef } from 'react';
 import type { ScreenTransition } from './navigation';
 
 const resting = { opacity: 1, transform: 'none' };
-const covered = { opacity: 0.92, transform: 'translateX(-16%)' };
+const covered = { opacity: 1, transform: 'none', filter: 'blur(6px)' };
 const right = { opacity: 1, transform: 'translateX(100%)' };
 const faded = { opacity: 0, transform: 'none' };
 
 function renderedFrame(screen: HTMLElement) {
-  const { opacity, transform } = getComputedStyle(screen);
-  return { opacity, transform };
+  const { opacity, transform, filter } = getComputedStyle(screen);
+  return { opacity, transform, filter };
 }
 
 function screenTiming(kind: ScreenTransition): KeyframeAnimationOptions {
@@ -38,26 +38,15 @@ function animateScreens(
 
   const timing = screenTiming(kind);
   if (calendar && (kind === 'push' || kind === 'pop')) {
-    const sign = kind === 'push' ? 1 : -1;
-    const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
-    return [
-      incoming.animate(
-        [
-          wasAnimating
-            ? incomingStart
-            : { opacity: 0, transform: `translateX(${sign * 150}px) scale(1.008)` },
-          resting,
-        ],
-        { ...timing, duration: 760, easing, id: 'screen-enter' },
-      ),
-      outgoing.animate(
-        [outgoingStart, { opacity: 0, transform: `translateX(${-sign * 90}px) scale(.985)` }],
-        { ...timing, duration: 540, easing, id: 'screen-leave' },
-      ),
-    ];
+    timing.duration = kind === 'push' ? 760 : 540;
+    timing.easing = 'cubic-bezier(.22,1,.36,1)';
   }
+
   return [
-    incoming.animate([incomingStart, resting], { ...timing, id: 'screen-enter' }),
+    incoming.animate([incomingStart, { ...resting, filter: 'none' }], {
+      ...timing,
+      id: 'screen-enter',
+    }),
     outgoing.animate([outgoingStart, to], { ...timing, id: 'screen-leave' }),
   ];
 }
@@ -73,8 +62,13 @@ export function useScreenMotion<T extends HTMLElement>(
   const running = useRef<Animation[]>([]);
 
   useLayoutEffect(() => {
-    const next = incoming.current;
-    const last = outgoing.current;
+    const layered = kind === 'push' || kind === 'pop';
+    const animatedContent = (element: HTMLElement | null) =>
+      !layered && element?.matches('.screen-layer')
+        ? element.querySelector<HTMLElement>('.screen')
+        : element;
+    const next = animatedContent(incoming.current);
+    const last = animatedContent(outgoing.current);
     const preference = matchMedia('(prefers-reduced-motion: reduce)');
     const rootReduced =
       document.documentElement.hasAttribute('data-reduced-motion') ||

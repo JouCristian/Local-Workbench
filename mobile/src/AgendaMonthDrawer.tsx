@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type PointerEvent, type RefObject } from 'react';
 import { ScheduleMonth } from './SchedulePage';
 import { prefersReducedMotion } from './preferences';
-import { scheduleEase } from './schedule-motion';
 import type { WorkspaceView } from './cloud-workspace';
 
 export function AgendaMonthDrawer({
@@ -23,31 +22,62 @@ export function AgendaMonthDrawer({
 }) {
   const drawer = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const glass = useRef<HTMLDivElement>(null);
+  const motion = useRef<Animation[]>([]);
   const drag = useRef<{ id: number; y: number; time: number; height: number; from: number } | null>(
     null,
   );
   const progress = useRef(0);
-  const frame = useRef(0);
+  function reducedMotion() {
+    return prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
+  }
+
+  function panelFrame(value: number) {
+    return {
+      opacity: value,
+      transform: reducedMotion() ? 'none' : `translate3d(0, ${(value - 1) * 54}px, 0)`,
+    };
+  }
 
   function draw(value: number) {
     progress.current = value;
-    surface.current?.style.setProperty('--month-progress', String(value));
+    if (panel.current) Object.assign(panel.current.style, panelFrame(value));
+    if (glass.current) glass.current.style.opacity = String(value);
+    if (value < 0.8) drawer.current?.removeAttribute('data-soften');
+  }
+
+  function freeze() {
+    if (motion.current.length && glass.current) {
+      const shown = Number(getComputedStyle(glass.current).opacity);
+      motion.current.forEach((animation) => animation.cancel());
+      motion.current = [];
+      draw(shown);
+    }
   }
 
   function settle(target: number, done?: () => void) {
-    cancelAnimationFrame(frame.current);
+    freeze();
+    if (!panel.current || !glass.current) return;
     const from = progress.current;
-    const reduced =
-      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
-    const duration = reduced ? 100 : 380;
-    const start = performance.now();
-    function tick(now: number) {
-      const t = Math.min(1, (now - start) / duration);
-      draw(from + (target - from) * scheduleEase(t));
-      if (t < 1) frame.current = requestAnimationFrame(tick);
-      else done?.();
-    }
-    frame.current = requestAnimationFrame(tick);
+    const timing = {
+      duration: reducedMotion() ? 100 : 420,
+      easing: 'cubic-bezier(.22,1,.36,1)',
+    };
+    draw(target);
+    const animations = [
+      panel.current.animate([panelFrame(from), panelFrame(target)], timing),
+      glass.current.animate([{ opacity: from }, { opacity: target }], timing),
+    ];
+    motion.current = animations;
+    void Promise.all(animations.map((animation) => animation.finished)).then(
+      () => {
+        if (motion.current !== animations) return;
+        motion.current = [];
+        drawer.current?.toggleAttribute('data-soften', target === 1 && !reducedMotion());
+        done?.();
+      },
+      () => {},
+    );
   }
 
   useLayoutEffect(() => {
@@ -63,8 +93,8 @@ export function AgendaMonthDrawer({
     drawer.current?.focus({ preventScroll: true });
     return () => {
       observer.disconnect();
-      cancelAnimationFrame(frame.current);
-      app.style.removeProperty('--month-progress');
+      motion.current.forEach((animation) => animation.cancel());
+      motion.current = [];
       if (document.activeElement === document.body || overlay.contains(document.activeElement))
         app.querySelector<HTMLElement>('.schedule-month-link')?.focus({ preventScroll: true });
     };
@@ -73,12 +103,11 @@ export function AgendaMonthDrawer({
   useLayoutEffect(() => {
     drag.current = null;
     settle(open ? 1 : 0, open ? undefined : onClosed);
-    return () => cancelAnimationFrame(frame.current);
   }, [open]);
 
   function begin(event: PointerEvent<HTMLDivElement>) {
     if (!open || !event.isPrimary || event.button !== 0) return;
-    cancelAnimationFrame(frame.current);
+    freeze();
     drag.current = {
       id: event.pointerId,
       y: event.clientY,
@@ -91,7 +120,7 @@ export function AgendaMonthDrawer({
 
   function move(event: PointerEvent<HTMLDivElement>) {
     const gesture = drag.current;
-    if (gesture?.id !== event.pointerId || prefersReducedMotion()) return;
+    if (gesture?.id !== event.pointerId || reducedMotion()) return;
     const distance = gesture.y - event.clientY;
     draw(Math.max(0, Math.min(1, gesture.from - distance / gesture.height)));
   }
@@ -123,7 +152,12 @@ export function AgendaMonthDrawer({
         if (event.key === 'Escape') onDismiss();
       }}
     >
-      <div className="agenda-month-glass" aria-hidden="true" onClick={() => onDismiss()} />
+      <div
+        ref={glass}
+        className="agenda-month-glass"
+        aria-hidden="true"
+        onClick={() => onDismiss()}
+      />
       <div ref={panel} className="agenda-month-panel">
         <div className="agenda-month-body">
           <ScheduleMonth date={date} today={today} workspace={workspace} onSelect={onDismiss} />

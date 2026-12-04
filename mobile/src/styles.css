@@ -334,6 +334,28 @@ img {
   isolation: isolate;
 }
 
+.screen-stack[data-layered] {
+  position: absolute;
+  inset: var(--safe-top) 0 0;
+}
+.screen-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+.screen-layer[data-foreground] {
+  z-index: 1;
+}
+.screen-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.screen-stack[data-layered] > .screen-layer {
+  background: var(--mobile-background);
+}
 .screen {
   position: absolute;
   inset: 0;
@@ -343,16 +365,12 @@ img {
   padding: 4px var(--inset-right) 28px var(--inset-left);
 }
 
-.app-frame[data-hide-tab-bar] .screen {
+.screen-layer[data-without-dock] .screen {
   padding-bottom: calc(28px + var(--safe-bottom));
 }
 
-.screen-stack[data-transition] > .screen {
+.screen-stack[data-transition] .screen {
   background: var(--mobile-background);
-}
-
-.screen[data-foreground] {
-  z-index: 1;
 }
 
 .screen[inert] {
