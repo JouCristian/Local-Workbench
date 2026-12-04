@@ -11,7 +11,7 @@ function renderedFrame(screen: HTMLElement) {
   return { opacity, transform, filter };
 }
 
-function screenTiming(kind: ScreenTransition): KeyframeAnimationOptions {
+export function screenTiming(kind: ScreenTransition): KeyframeAnimationOptions {
   const mode = document.documentElement.dataset.pageTransition;
   const scale = mode === 'snappy' ? 0.65 : 1;
   const base = kind === 'push' ? 380 : kind === 'pop' ? 340 : 300;

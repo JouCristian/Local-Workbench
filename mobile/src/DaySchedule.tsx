@@ -247,7 +247,7 @@ export function SchedulePage({
       done();
       return () => {};
     }
-    const duration = Math.min(950, 580 + Math.abs(origin - target) * 0.4);
+    const duration = Math.min(1120, 680 + Math.abs(origin - target) * 0.46);
     const started = performance.now();
     let frame: number;
     function tick(now: number) {
@@ -476,7 +476,7 @@ export function SchedulePage({
             interruptScroll.current?.();
           }
         }}
-        tabIndex={0}
+        tabIndex={-1}
         aria-label="全天时间轴"
       >
         <div className="agenda-day-content">

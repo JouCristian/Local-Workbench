@@ -272,6 +272,25 @@ try {
   assert.equal(await currentScreen.locator('.agenda-hour').count(), 25);
   const timelineScroll = currentScreen.locator('.agenda-scroll');
   assert(await timelineScroll.evaluate((element) => element.scrollTop > 800));
+  await timelineScroll.evaluate((element) => element.focus({ preventScroll: true }));
+  assert.deepEqual(
+    await timelineScroll.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [element.tabIndex, style.outlineStyle, style.borderRadius];
+    }),
+    [-1, 'none', '0px'],
+  );
+  assert.equal(
+    await running.evaluate((element) => getComputedStyle(element).animationName),
+    'agenda-appear',
+  );
+  assert.equal(
+    await currentScreen
+      .locator('.agenda-now span')
+      .evaluate((element) => getComputedStyle(element).animationName),
+    'agenda-now-reveal',
+  );
+
   const fixedHeader = await currentScreen.locator('.agenda-fixed').boundingBox();
   const fixedTabBar = await page.locator('.tab-bar').boundingBox();
   await timelineScroll.evaluate((element) => {
@@ -418,7 +437,8 @@ try {
         node.isConnected &&
         getComputedStyle(items).opacity === '1' &&
         getComputedStyle(items).filter === 'none' &&
-        !items.getAnimations().length
+        !items.getAnimations().length &&
+        !node.getAnimations().some((animation) => animation.playState === 'running')
       );
     });
   assert(await cardUntouched());
@@ -453,6 +473,12 @@ try {
   await monthTrigger.tap();
   await month.waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), null);
+  const monthTiming = await month.locator('.agenda-month-panel').evaluate((panel) => {
+    const timing = panel.getAnimations()[0].effect.getTiming();
+    return [timing.duration, timing.easing];
+  });
+  assert.deepEqual(monthTiming, [380, 'cubic-bezier(0.32, 0.14, 0.28, 1)']);
+
   await page.waitForFunction(
     () => getComputedStyle(document.querySelector('.agenda-month-glass')).opacity === '1',
   );
@@ -468,18 +494,31 @@ try {
   await page.mouse.down();
   await page.mouse.move(monthX, monthY - 58, { steps: 6 });
   await page.waitForFunction(() => {
+    const style = getComputedStyle(document.querySelector('.screen-stack'));
+    const dock = getComputedStyle(document.querySelector('.tab-bar'));
     const progress = Number(
       getComputedStyle(document.querySelector('.agenda-month-glass')).opacity,
     );
     return (
       progress > 0.65 &&
       progress < 0.95 &&
-      getComputedStyle(document.querySelector('.screen-stack')).filter === 'none'
+      Math.abs(parseFloat(style.filter.slice(5)) - 8 * progress) < 0.1 &&
+      Math.abs(new DOMMatrixReadOnly(style.transform).m42 - 12 * progress) < 0.1 &&
+      Math.abs(new DOMMatrixReadOnly(dock.transform).m42 - 8 * progress) < 0.1
     );
   });
+  assert.equal(await page.evaluate(() => window.getSelection()?.toString()), '');
   await page.mouse.move(monthX, monthY - 170, { steps: 6 });
   await page.mouse.up();
   await month.waitFor({ state: 'detached' });
+  assert.deepEqual(
+    await screenStack.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.transform, style.filter];
+    }),
+    ['none', 'none'],
+  );
+
   await monthTrigger.tap();
   await month.getByRole('button', { name: '下个月' }).tap();
   await month.getByRole('heading', { name: '2027年1月' }).waitFor();
