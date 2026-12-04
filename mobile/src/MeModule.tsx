@@ -44,7 +44,8 @@ import {
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
-import { AUTH_EASE, OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
+import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
+import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -515,22 +516,27 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       return;
     }
     const reduced = prefersReducedMotionNow();
-    const hold = reduced ? 180 : 110;
-    const fade = reduced ? 100 : 240;
-    const duration = reduced ? 100 : 220;
+    const hold = reduced ? 180 : 380;
+    const fade = reduced ? 100 : 650;
+    const duration = reduced ? 100 : 460;
+    const easing = getComputedStyle(label).getPropertyValue('--ease-ios-in-out').trim();
     const exit = mark.animate(
-      [
-        { opacity: 1, filter: 'none' },
-        { opacity: 0, filter: reduced ? 'none' : 'blur(5px)' },
-      ],
-      { duration: fade, delay: hold, easing: AUTH_EASE, fill: 'both' },
+      reduced
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+            { opacity: 1, filter: 'blur(0px)' },
+            { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
+            { opacity: 0, filter: 'blur(7px)' },
+          ],
+      { duration: fade, delay: hold, easing, fill: 'both' },
     );
-    const enter = label.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration,
-      delay: hold + fade,
-      easing: AUTH_EASE,
-      fill: 'both',
-    });
+    const enter = label.animate(
+      [
+        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)' },
+        { opacity: 1, filter: 'none' },
+      ],
+      { duration, delay: hold + fade, easing, fill: 'both' },
+    );
     void enter.finished.then(
       () => setAvatarFeedback(null),
       () => {},
@@ -574,12 +580,17 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
     void run(async () => {
       avatarHadReset.current = hadResetAction;
       setAvatarFeedback('saving');
+      const minimumFeedbackTime = prefersReducedMotionNow() ? 180 : 500;
+      const started = performance.now();
       try {
         await cloud.updateAvatar(image);
       } catch (cause) {
         setAvatarFeedback(null);
         throw cause;
       }
+      const remaining = minimumFeedbackTime - (performance.now() - started);
+      if (remaining > 0)
+        await new Promise<void>((resolve) => window.setTimeout(resolve, remaining));
       setAvatarDraft(undefined);
       setAvatarFeedback('drawing');
     });
@@ -1301,8 +1312,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   const pendingAvatar = avatarDraft !== avatar ? avatarDraft : undefined;
   const avatarLocked = busy || avatarFeedback !== null;
   const showAvatarCheck = avatarFeedback === 'drawing' || avatarFeedback === 'returning';
-  const avatarAction =
-    avatarFeedback === 'saving' ? '正在保存…' : pendingAvatar ? '保存头像' : '更换头像';
+  const avatarAction = pendingAvatar ? '保存头像' : '更换头像';
   const showResetAvatar = avatarFeedback ? avatarHadReset.current : Boolean(avatar);
   return (
     <div className="me-page me-subpage">
@@ -1431,19 +1441,31 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               type="button"
               className="workbench-detail-button me-avatar-action"
               disabled={avatarLocked}
-              data-confirmed={showAvatarCheck || undefined}
-              aria-label={showAvatarCheck ? '头像已更新' : avatarAction}
+              data-feedback={avatarFeedback ?? undefined}
+              aria-label={
+                avatarFeedback === 'saving'
+                  ? '正在保存…'
+                  : showAvatarCheck
+                    ? '头像已更新'
+                    : avatarAction
+              }
               onClick={() => {
                 if (pendingAvatar) saveAvatar(pendingAvatar, Boolean(avatar));
                 else avatarInput.current?.click();
               }}
             >
               <span ref={avatarActionLabel} className="me-avatar-action-label">
-                {avatarAction}
+                <Crossfade view={avatarAction} inline>
+                  {avatarAction}
+                </Crossfade>
+              </span>
+              <span className="me-avatar-action-progress" aria-hidden="true">
+                <span className="me-avatar-action-spinner" />
+                正在保存…
               </span>
               {showAvatarCheck && (
                 <span ref={avatarCheck} className="me-avatar-action-check" aria-hidden="true">
-                  <OneStrokeCheck onDrawn={revealAvatarAction} />
+                  <OneStrokeCheck large onDrawn={revealAvatarAction} />
                 </span>
               )}
             </button>

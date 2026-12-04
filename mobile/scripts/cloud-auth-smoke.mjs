@@ -1083,6 +1083,12 @@ try {
   assert.equal(avatars.has(bob.id), false);
   avatarWriteFails = false;
 
+  const cameraPaint = () =>
+    camera.evaluate((element) => {
+      const { opacity, color, backgroundColor, borderColor } = getComputedStyle(element);
+      return { opacity, color, backgroundColor, borderColor };
+    });
+  const unlockedCameraPaint = await cameraPaint();
   const write = Promise.withResolvers();
   avatarWriteGate = write.promise;
   await saveAvatar.click();
@@ -1090,7 +1096,14 @@ try {
   await saving.waitFor();
   assert(await saving.isDisabled());
   assert(await camera.isDisabled());
+  assert.deepEqual(await cameraPaint(), unlockedCameraPaint);
   assert(await closeAvatar.isDisabled());
+  assert.equal(
+    await saving
+      .locator('.me-avatar-action-spinner')
+      .evaluate((spinner) => getComputedStyle(spinner).animationName),
+    'auth-spin',
+  );
   await page.keyboard.press('Escape');
   await avatarSheet.click({ position: { x: 12, y: 12 } });
   assert(await avatarSheet.isVisible());
@@ -1100,18 +1113,23 @@ try {
   const drawnCheck = avatarSheet.locator('.me-avatar-action-check .auth-stroke[data-drawn]');
   await drawnCheck.waitFor();
   assert(await closeAvatar.isDisabled());
-  const markDismissal = await avatarSheet
-    .locator('.me-avatar-action-check')
-    .evaluate((mark) =>
-      mark
-        .getAnimations()
-        .some((animation) =>
-          animation.effect.getKeyframes().some((frame) => frame.filter === 'blur(5px)'),
-        ),
-    );
-  assert(markDismissal, 'the completed check dissolves before the action label returns');
+  const returning = await avatarSheet.locator('.me-avatar-action').evaluate((button) => {
+    const mark = button.querySelector('.me-avatar-action-check').getAnimations()[0].effect;
+    const label = button.querySelector('.me-avatar-action-label').getAnimations()[0].effect;
+    return {
+      blur: mark.getKeyframes().at(-1).filter,
+      hold: mark.getTiming().delay,
+      dissolve: mark.getTiming().duration,
+      labelDelay: label.getTiming().delay,
+      labelDuration: label.getTiming().duration,
+    };
+  });
+  assert.equal(returning.blur, 'blur(7px)');
+  assert(returning.hold >= 350 && returning.dissolve >= 600 && returning.labelDuration >= 440);
+  assert.equal(returning.labelDelay, returning.hold + returning.dissolve);
   await changeAvatar.waitFor();
   await page.waitForFunction(() => !document.querySelector('.me-avatar-action').disabled);
+  assert.deepEqual(await cameraPaint(), unlockedCameraPaint);
   assert(await avatarSheet.isVisible());
   assert.match(avatars.get(bob.id).image, /^data:image\/png;base64,/);
   assert.equal(avatars.has(alice.id), false);

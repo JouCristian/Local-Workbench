@@ -466,21 +466,66 @@
 }
 
 .me-avatar-editor-preview .me-avatar-camera:disabled {
-  opacity: 0.55;
   cursor: default;
 }
 
 .me-avatar-action {
+  --avatar-confirm-ink: #30d158;
+  --avatar-feedback-transition: 520ms;
+  --avatar-label-transition: 260ms;
+  --avatar-progress-transition: 300ms;
   position: relative;
   overflow: hidden;
+  transition: background-color var(--avatar-feedback-transition) var(--ease-ios-in-out);
+}
+
+:root[data-theme='light'] .me-avatar-action {
+  --avatar-confirm-ink: #248a3d;
+}
+
+.me-avatar-action:is([data-feedback='drawing'], [data-feedback='returning']) {
+  background-color: color-mix(in srgb, var(--avatar-confirm-ink) 17%, var(--bg-surface));
 }
 
 .me-avatar-action-label {
   display: block;
+  transition: opacity var(--avatar-label-transition) var(--ease-ios-in-out);
 }
 
-.me-avatar-action[data-confirmed] .me-avatar-action-label {
+.me-avatar-action:is([data-feedback='saving'], [data-feedback='drawing']) .me-avatar-action-label {
   opacity: 0;
+}
+
+.me-avatar-action[data-feedback='returning'] .me-avatar-action-label {
+  transition: none;
+}
+
+.me-avatar-action-progress {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transition: opacity var(--avatar-progress-transition) var(--ease-ios-in-out);
+}
+
+.me-avatar-action[data-feedback='saving'] .me-avatar-action-progress {
+  opacity: 1;
+}
+
+.me-avatar-action-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+
+.me-avatar-action:is([data-feedback='saving'], [data-feedback='drawing'])
+  .me-avatar-action-spinner {
+  animation: auth-spin 1000ms linear infinite;
 }
 
 .me-avatar-action-check {
@@ -488,14 +533,11 @@
   inset: 0;
   display: grid;
   place-items: center;
-  color: #30d158;
-}
-
-:root[data-theme='light'] .me-avatar-action-check {
-  color: #248a3d;
+  color: var(--avatar-confirm-ink);
 }
 
 .me-avatar-action-check .auth-stroke {
+  --check-delay: 230ms;
   width: 26px;
   height: 26px;
 }
@@ -509,7 +551,7 @@
   white-space: nowrap;
 }
 
-:root:not([data-spring-off]):not([data-reduced-motion]) .me-avatar-camera:active {
+:root:not([data-spring-off]):not([data-reduced-motion]) .me-avatar-camera:active:not(:disabled) {
   transform: scale(0.92);
 }
 
@@ -1280,7 +1322,27 @@
   animation: none !important;
 }
 
+:root:is([data-reduced-motion], [data-page-transition='off']) .me-avatar-action {
+  --avatar-feedback-transition: 100ms;
+  --avatar-label-transition: 100ms;
+  --avatar-progress-transition: 100ms;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off']) .me-avatar-action-spinner {
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .me-avatar-action {
+    --avatar-feedback-transition: 100ms;
+    --avatar-label-transition: 100ms;
+    --avatar-progress-transition: 100ms;
+  }
+
+  .me-avatar-action[data-feedback] .me-avatar-action-spinner {
+    animation: none;
+  }
+
   .me-profile-card,
   .me-row,
   .me-avatar-camera,
