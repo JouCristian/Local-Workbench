@@ -377,22 +377,28 @@ function useAuthKeyboardMotion(frameRef: RefObject<HTMLDivElement | null>, viewK
   }, [viewKey]);
 }
 
-function OneStrokeCheck({
+export function OneStrokeCheck({
   strokeWidth = 1.75,
   className = '',
   large = false,
   animated = true,
+  onDrawn,
 }: {
   strokeWidth?: number;
   className?: string;
   large?: boolean;
   animated?: boolean;
+  onDrawn?: () => void;
 }) {
   const icon = useRef<SVGSVGElement>(null);
 
   useLayoutEffect(() => {
     const svg = icon.current;
-    if (!svg || !animated || prefersReducedMotionNow() || !svg.animate) return;
+    if (!svg || !animated) return;
+    if (prefersReducedMotionNow() || !svg.animate) {
+      onDrawn?.();
+      return;
+    }
     const ring = svg.querySelector<SVGPathElement>('.auth-stroke-ring');
     const tick = svg.querySelector<SVGPathElement>('.auth-stroke-tick');
     if (!ring || !tick) return;
@@ -433,17 +439,25 @@ function OneStrokeCheck({
         path.style.removeProperty('stroke-dasharray');
         current.cancel();
       }
-      if (running) svg.dataset.drawn = '';
+      if (running) {
+        svg.dataset.drawn = '';
+        onDrawn?.();
+      }
     };
 
     const timer = window.setTimeout(() => {
       void draw().catch(() => {
-        if (running) restoreStrokes();
+        if (!running) return;
+        restoreStrokes();
+        onDrawn?.();
       });
     }, delay);
     const motion = matchMedia('(prefers-reduced-motion: reduce)');
     const stopForReducedMotion = () => {
-      if (motion.matches) restoreStrokes();
+      if (motion.matches && running) {
+        restoreStrokes();
+        onDrawn?.();
+      }
     };
     motion.addEventListener('change', stopForReducedMotion);
 
@@ -453,7 +467,7 @@ function OneStrokeCheck({
       delete svg.dataset.drawn;
       restoreStrokes();
     };
-  }, [animated, large, strokeWidth]);
+  }, [animated, large, onDrawn, strokeWidth]);
 
   return (
     <svg

@@ -10,6 +10,7 @@ export function MobileSheet({
   withinTodos = false,
   kind,
   swipeToClose = false,
+  dismissDisabled = false,
   onBack,
   onDismiss,
 }: {
@@ -19,6 +20,7 @@ export function MobileSheet({
   withinTodos?: boolean;
   kind?: 'auth-legal';
   swipeToClose?: boolean;
+  dismissDisabled?: boolean;
   onBack?: () => void;
   onDismiss: () => void;
 }) {
@@ -45,7 +47,7 @@ export function MobileSheet({
   }, [title]);
 
   function dismiss(after?: () => void) {
-    if (closing || !panel.current) return;
+    if (dismissDisabled || closing || !panel.current) return;
     afterClose.current = after;
     const { transform, opacity } = getComputedStyle(panel.current);
     panel.current.style.setProperty('--workbench-exit-transform', transform);
@@ -60,7 +62,7 @@ export function MobileSheet({
   }
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
-    if (closing || !event.isPrimary || event.button !== 0) return;
+    if (dismissDisabled || closing || !event.isPrimary || event.button !== 0) return;
     if (panel.current?.getAnimations().some((animation) => animation.playState === 'running'))
       return;
     drag.current = {
@@ -177,6 +179,7 @@ export function MobileSheet({
               type="button"
               className="workbench-sheet-action workbench-sheet-close"
               aria-label={kind === 'auth-legal' ? '关闭文档' : '关闭详情'}
+              disabled={dismissDisabled}
               onClick={() => dismiss()}
             >
               <span>

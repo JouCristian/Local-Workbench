@@ -64,6 +64,8 @@ const profiles = new Map(
 
 const otpCodes = new Map(); // key `${type}:${email}` -> { code, expired }
 const avatars = new Map();
+let avatarWriteGate;
+let avatarWriteFails = false;
 const sessions = new Map(); // sessionId -> { id, userId, amr, revoked }
 const accessTokens = new Map(); // accessToken -> sessionId
 const refreshTokens = new Map(); // refreshToken -> sessionId
@@ -481,6 +483,8 @@ try {
         if (method === 'POST') {
           const { owner_id, image } = request.postDataJSON();
           assert.equal(owner_id, user.id);
+          await avatarWriteGate;
+          if (avatarWriteFails) return send({ code: 'avatar_write_failed' }, 500);
           avatars.set(owner_id, { image, image_etag: randomUUID() });
           return send(null, 201);
         }
@@ -1044,8 +1048,11 @@ try {
   assert.equal(await avatarSheet.getByText('演示数据', { exact: true }).count(), 0);
   assert.equal(await avatarSheet.locator('input[type="file"]').isVisible(), false);
   const camera = avatarSheet.getByRole('button', { name: '选择头像图片' });
+  const changeAvatar = avatarSheet.getByRole('button', { name: '更换头像', exact: true });
   const saveAvatar = avatarSheet.getByRole('button', { name: '保存头像' });
-  assert(await saveAvatar.isDisabled());
+  const closeAvatar = avatarSheet.getByRole('button', { name: '关闭详情' });
+  assert(await changeAvatar.isEnabled());
+  assert.equal(await saveAvatar.count(), 0);
   await captureAuth(page, 'avatar-picker');
   const png = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -1055,7 +1062,9 @@ try {
     context.fillRect(0, 0, 16, 16);
     return canvas.toDataURL('image/png').split(',')[1];
   });
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), camera.click()]);
+  const [cameraChooser] = await Promise.all([page.waitForEvent('filechooser'), camera.click()]);
+  await cameraChooser.setFiles([]);
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), changeAvatar.click()]);
   await chooser.setFiles({
     name: 'fixture.png',
     mimeType: 'image/png',
@@ -1063,13 +1072,54 @@ try {
   });
   await avatarSheet.locator('.me-avatar img[src^="data:image/png"]').waitFor();
   assert.equal(avatars.has(bob.id), false, 'selecting a photo only updates its preview');
+  avatarWriteFails = true;
   await saveAvatar.click();
-  await avatarSheet.waitFor({ state: 'detached' });
+  await avatarSheet
+    .getByRole('alert')
+    .getByText(/云端未能保存头像/)
+    .waitFor();
+  assert(await saveAvatar.isEnabled());
+  assert(await closeAvatar.isEnabled());
+  assert.equal(avatars.has(bob.id), false);
+  avatarWriteFails = false;
+
+  const write = Promise.withResolvers();
+  avatarWriteGate = write.promise;
+  await saveAvatar.click();
+  const saving = avatarSheet.getByRole('button', { name: '正在保存…' });
+  await saving.waitFor();
+  assert(await saving.isDisabled());
+  assert(await camera.isDisabled());
+  assert(await closeAvatar.isDisabled());
+  await page.keyboard.press('Escape');
+  await avatarSheet.click({ position: { x: 12, y: 12 } });
+  assert(await avatarSheet.isVisible());
+  assert.equal(avatars.has(bob.id), false);
+  write.resolve();
+  avatarWriteGate = undefined;
+  const drawnCheck = avatarSheet.locator('.me-avatar-action-check .auth-stroke[data-drawn]');
+  await drawnCheck.waitFor();
+  assert(await closeAvatar.isDisabled());
+  const markDismissal = await avatarSheet
+    .locator('.me-avatar-action-check')
+    .evaluate((mark) =>
+      mark
+        .getAnimations()
+        .some((animation) =>
+          animation.effect.getKeyframes().some((frame) => frame.filter === 'blur(5px)'),
+        ),
+    );
+  assert(markDismissal, 'the completed check dissolves before the action label returns');
+  await changeAvatar.waitFor();
+  await page.waitForFunction(() => !document.querySelector('.me-avatar-action').disabled);
+  assert(await avatarSheet.isVisible());
   assert.match(avatars.get(bob.id).image, /^data:image\/png;base64,/);
   assert.equal(avatars.has(alice.id), false);
   await page.locator('.me-profile-hero img[src^="data:image/png"]').waitFor();
-  await button('头像').click();
   await avatarSheet.getByRole('button', { name: '恢复默认头像' }).click();
+  await page.waitForFunction(() => !document.querySelector('.me-avatar-action').disabled);
+  assert(await avatarSheet.isVisible());
+  await closeAvatar.click();
   await avatarSheet.waitFor({ state: 'detached' });
   assert.equal(avatars.get(bob.id).image, null);
   assert.equal(await page.locator('.me-profile-hero img').count(), 0);

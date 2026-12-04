@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import {
   Activity,
   AppWindow,
@@ -36,6 +44,7 @@ import {
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
+import { AUTH_EASE, OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
 import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -488,7 +497,49 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   );
   const [avatarDraft, setAvatarDraft] = useState<string>();
   const avatarInput = useRef<HTMLInputElement>(null);
+  const [avatarFeedback, setAvatarFeedback] = useState<'saving' | 'drawing' | 'returning' | null>(
+    null,
+  );
+  const avatarCheck = useRef<HTMLSpanElement>(null);
+  const avatarActionLabel = useRef<HTMLSpanElement>(null);
+  const avatarHadReset = useRef(false);
+  const revealAvatarAction = useCallback(() => setAvatarFeedback('returning'), []);
   const [pwdChangeSent, setPwdChangeSent] = useState(false);
+
+  useLayoutEffect(() => {
+    const mark = avatarCheck.current;
+    const label = avatarActionLabel.current;
+    if (avatarFeedback !== 'returning' || !mark || !label) return;
+    if (!mark.animate) {
+      setAvatarFeedback(null);
+      return;
+    }
+    const reduced = prefersReducedMotionNow();
+    const hold = reduced ? 180 : 110;
+    const fade = reduced ? 100 : 240;
+    const duration = reduced ? 100 : 220;
+    const exit = mark.animate(
+      [
+        { opacity: 1, filter: 'none' },
+        { opacity: 0, filter: reduced ? 'none' : 'blur(5px)' },
+      ],
+      { duration: fade, delay: hold, easing: AUTH_EASE, fill: 'both' },
+    );
+    const enter = label.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration,
+      delay: hold + fade,
+      easing: AUTH_EASE,
+      fill: 'both',
+    });
+    void enter.finished.then(
+      () => setAvatarFeedback(null),
+      () => {},
+    );
+    return () => {
+      exit.cancel();
+      enter.cancel();
+    };
+  }, [avatarFeedback]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -517,6 +568,21 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
     } finally {
       setBusy(false);
     }
+  }
+
+  function saveAvatar(image: string | null, hadResetAction: boolean) {
+    void run(async () => {
+      avatarHadReset.current = hadResetAction;
+      setAvatarFeedback('saving');
+      try {
+        await cloud.updateAvatar(image);
+      } catch (cause) {
+        setAvatarFeedback(null);
+        throw cause;
+      }
+      setAvatarDraft(undefined);
+      setAvatarFeedback('drawing');
+    });
   }
 
   function renderSignedOutForm() {
@@ -1232,6 +1298,12 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
 
   const { profile } = state;
   const avatar = cloudAvatar(profile.avatar_url, profile.avatar_image);
+  const pendingAvatar = avatarDraft !== avatar ? avatarDraft : undefined;
+  const avatarLocked = busy || avatarFeedback !== null;
+  const showAvatarCheck = avatarFeedback === 'drawing' || avatarFeedback === 'returning';
+  const avatarAction =
+    avatarFeedback === 'saving' ? '正在保存…' : pendingAvatar ? '保存头像' : '更换头像';
+  const showResetAvatar = avatarFeedback ? avatarHadReset.current : Boolean(avatar);
   return (
     <div className="me-page me-subpage">
       <div className="me-profile-hero">
@@ -1313,21 +1385,10 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         <MobileSheet
           title="更换头像"
           subtitle={null}
-          onDismiss={() => {
-            if (!busy) setActiveSheet(null);
-          }}
+          dismissDisabled={avatarLocked}
+          onDismiss={() => setActiveSheet(null)}
         >
-          <form
-            className="me-cloud-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (avatarDraft)
-                void run(async () => {
-                  await cloud.updateAvatar(avatarDraft);
-                  setActiveSheet(null);
-                });
-            }}
-          >
+          <div className="me-cloud-form">
             <div className="me-profile-avatar-wrap me-avatar-editor-preview">
               <DefaultAvatar
                 size="lg"
@@ -1338,7 +1399,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
                 type="button"
                 className="me-avatar-camera"
                 aria-label="选择头像图片"
-                disabled={busy}
+                disabled={avatarLocked}
                 onClick={() => avatarInput.current?.click()}
               >
                 <Camera aria-hidden="true" />
@@ -1349,13 +1410,12 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               type="file"
               accept="image/png,image/jpeg,image/webp"
               hidden
-              disabled={busy}
+              disabled={avatarLocked}
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
                 if (file) {
                   void run(async () => {
-                    setAvatarDraft(undefined);
                     setAvatarDraft(await prepareAvatar(file));
                   });
                 }
@@ -1368,28 +1428,39 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
               </p>
             )}
             <button
-              type="submit"
-              className="workbench-detail-button"
-              disabled={!avatarDraft || busy}
+              type="button"
+              className="workbench-detail-button me-avatar-action"
+              disabled={avatarLocked}
+              data-confirmed={showAvatarCheck || undefined}
+              aria-label={showAvatarCheck ? '头像已更新' : avatarAction}
+              onClick={() => {
+                if (pendingAvatar) saveAvatar(pendingAvatar, Boolean(avatar));
+                else avatarInput.current?.click();
+              }}
             >
-              保存头像
+              <span ref={avatarActionLabel} className="me-avatar-action-label">
+                {avatarAction}
+              </span>
+              {showAvatarCheck && (
+                <span ref={avatarCheck} className="me-avatar-action-check" aria-hidden="true">
+                  <OneStrokeCheck onDrawn={revealAvatarAction} />
+                </span>
+              )}
             </button>
-            {avatar && (
+            <span role="status" className="me-avatar-action-status">
+              {showAvatarCheck ? '头像已更新' : avatarFeedback === 'saving' ? '正在保存头像' : ''}
+            </span>
+            {showResetAvatar && (
               <button
                 type="button"
                 className="workbench-detail-button"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await cloud.updateAvatar(null);
-                    setActiveSheet(null);
-                  })
-                }
+                disabled={avatarLocked}
+                onClick={() => saveAvatar(null, true)}
               >
                 恢复默认头像
               </button>
             )}
-          </form>
+          </div>
         </MobileSheet>
       )}
 

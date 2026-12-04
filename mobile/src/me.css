@@ -470,6 +470,45 @@
   cursor: default;
 }
 
+.me-avatar-action {
+  position: relative;
+  overflow: hidden;
+}
+
+.me-avatar-action-label {
+  display: block;
+}
+
+.me-avatar-action[data-confirmed] .me-avatar-action-label {
+  opacity: 0;
+}
+
+.me-avatar-action-check {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #30d158;
+}
+
+:root[data-theme='light'] .me-avatar-action-check {
+  color: #248a3d;
+}
+
+.me-avatar-action-check .auth-stroke {
+  width: 26px;
+  height: 26px;
+}
+
+.me-avatar-action-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 :root:not([data-spring-off]):not([data-reduced-motion]) .me-avatar-camera:active {
   transform: scale(0.92);
 }
