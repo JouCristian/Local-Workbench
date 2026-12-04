@@ -804,4 +804,58 @@ mod tests {
         assert!(saved.pending.is_none());
         assert_eq!(saved.saved.unwrap().hash, "snapshot-hash");
     }
+
+    #[tokio::test]
+    async fn mobile_revision_imports_linked_rows_and_the_following_revision_removes_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = crate::workspace::open(&dir.path().join("workbench.db"), true, false)
+            .await
+            .unwrap();
+        crate::workspace::MIGRATOR
+            .run_direct(&mut conn)
+            .await
+            .unwrap();
+        let project = Uuid::new_v4().to_string();
+        let stage = Uuid::new_v4().to_string();
+        let task = Uuid::new_v4().to_string();
+        let schedule = Uuid::new_v4().to_string();
+        let event = Uuid::new_v4().to_string();
+        let timestamp = "2026-12-04T08:00:00.000Z";
+        let date = "2026-12-04";
+        let mut snapshot = json!({
+            "format": "local-workbench", "version": 1,
+            "projects": [{"id":project, "title":"Phone project", "notes":"",
+                "created_at":timestamp, "updated_at":timestamp, "archived_at":null}],
+            "stages": [{"id":stage, "project_id":project, "title":"First stage",
+                "start_date":date, "end_date":date, "created_at":timestamp, "updated_at":timestamp}],
+            "tasks": [{"id":task, "project_id":project, "stage_id":stage, "title":"Phone task",
+                "notes":"", "status":"todo", "priority":"high", "due_date":date, "due_time":"13:30",
+                "created_at":timestamp, "updated_at":timestamp, "archived_at":null}],
+            "schedules": [{"id":schedule, "task_id":task, "title":"Phone schedule", "notes":"",
+                "date":date, "period":"exact", "start_time":"11:00", "end_time":"12:00",
+                "created_at":timestamp, "updated_at":timestamp, "completed_at":timestamp}],
+            "events": [{"id":event, "title":"Day off", "notes":"", "kind":"rest", "date":date,
+                "created_at":timestamp, "updated_at":timestamp}]
+        });
+        for revision in 1..=2 {
+            crate::validate_snapshot(&snapshot).unwrap();
+            for (table, _) in crate::TABLES {
+                for row in crate::assistant_operations::rows(&snapshot, table) {
+                    crate::assistant_operations::validate_workspace(table, row, &snapshot).unwrap();
+                }
+            }
+            let mut tx = conn.begin().await.unwrap();
+            crate::replace_rows(&mut tx, &snapshot).await.unwrap();
+            let local = crate::assistant_operations::load(&mut tx).await.unwrap();
+            tx.commit().await.unwrap();
+            for (table, _) in crate::TABLES {
+                assert_eq!(local[*table], snapshot[*table]);
+            }
+            if revision == 1 {
+                assert_eq!(local["tasks"][0]["status"], "todo");
+                snapshot["tasks"] = json!([]);
+                snapshot["schedules"] = json!([]);
+            }
+        }
+    }
 }

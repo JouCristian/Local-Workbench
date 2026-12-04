@@ -124,6 +124,8 @@ let cloudUnavailable = false;
 let forceRateLimitNextSend = false;
 let workspaceRevision = 1;
 let workspaceTitle = 'Windows 同步任务';
+const mobileWorkspaces = new Map();
+let conflictOnPublish = false;
 let lastIssuedSignupOtpToken = '';
 let lastIssuedRecoveryOtpToken = '';
 const usedChallengeTokens = new Set();
@@ -383,11 +385,12 @@ try {
         return send(normalized);
       }
       case '/rest/v1/workbench_workspace_snapshots': {
-        assert.equal(method, 'GET', 'the mobile client must never publish a workspace');
+        assert.equal(method, 'GET', 'workspace writes must go through the versioned RPC');
         if (!user || !isPasswordSession(activeSession)) {
           return send([], 200);
         }
         assert.equal(url.searchParams.get('owner_id'), `eq.${user.id}`);
+        if (mobileWorkspaces.has(user.id)) return send([mobileWorkspaces.get(user.id)]);
         return send(
           user === alice
             ? [
@@ -433,6 +436,30 @@ try {
               ]
             : [],
         );
+      }
+      case '/rest/v1/rpc/workbench_workspace_identity':
+        if (!user || !isPasswordSession(activeSession)) return send({ code: '42501' }, 403);
+        return send({
+          cloud_user_id: user.id,
+          local_user_id: user.id,
+          account_name: user.name,
+          legacy_approved: false,
+        });
+      case '/rest/v1/rpc/workbench_publish_workspace': {
+        if (!user || !isPasswordSession(activeSession)) return send({ code: '42501' }, 403);
+        const { source_id, base_revision, submission_id, document } = request.postDataJSON();
+        assert.equal(source_id, user.id);
+        assert.equal(user.id, bob.id);
+        const current = mobileWorkspaces.get(user.id);
+        if (conflictOnPublish || base_revision !== (current?.revision ?? 0))
+          return send({ code: '40001' }, 409);
+        const receipt = {
+          revision: base_revision + 1,
+          write_id: submission_id,
+          synced_at: new Date().toISOString(),
+        };
+        mobileWorkspaces.set(user.id, { ...receipt, workspace: document });
+        return send(receipt);
       }
       case '/rest/v1/workbench_profiles': {
         if (!user || !isPasswordSession(activeSession)) {
@@ -942,9 +969,7 @@ try {
   workspaceRevision++;
   workspaceTitle = 'Windows 已更新任务';
   await tab('日程').click();
-  await page
-    .getByRole('button', { name: `${workspaceTitle}日程 全天 / 未指定 · 未执行` })
-    .waitFor();
+  await page.getByRole('button', { name: `${workspaceTitle}日程 日程` }).waitFor();
   await tab('工作台').click();
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
 
@@ -1007,6 +1032,107 @@ try {
   await tab('工作台').click();
   await page.getByText('等待 Windows 首次同步', { exact: true }).first().waitFor();
   assert.equal(await page.getByText(workspaceTitle, { exact: true }).count(), 0);
+  await tab('日程').click();
+  await page.getByText('云端空间为空', { exact: true }).waitFor();
+  const agendaDialog = (name) => page.getByRole('dialog', { name, exact: true });
+  async function createAgenda(label) {
+    await button('快捷创建').click();
+    await agendaDialog('快捷创建').getByRole('button', { name: label, exact: true }).click();
+    const editor = agendaDialog(label);
+    await editor.getByLabel('名称', { exact: true }).waitFor();
+    return editor;
+  }
+  async function saveAgenda(editor) {
+    await editor.getByRole('button', { name: '保存', exact: true }).click();
+    await editor.waitFor({ state: 'detached' });
+  }
+  let editor = await createAgenda('新建项目');
+  await editor.getByLabel('名称', { exact: true }).fill('移动端项目');
+  await editor.getByRole('button', { name: '添加首个阶段' }).click();
+  await editor.getByLabel('阶段名称').fill('第一阶段');
+  await saveAgenda(editor);
+  const stored = () => mobileWorkspaces.get(bob.id).workspace;
+  assert.equal(stored().stages[0].project_id, stored().projects[0].id);
+  editor = await createAgenda('新建任务');
+  await editor.getByLabel('名称', { exact: true }).fill('移动端截止任务');
+  await editor.getByLabel('项目', { exact: true }).selectOption({ label: '移动端项目' });
+  await editor.getByLabel('阶段', { exact: true }).selectOption({ label: '第一阶段' });
+  await editor.getByLabel('截止时间').fill('08:30');
+  await saveAgenda(editor);
+  assert.equal(stored().tasks[0].stage_id, stored().stages[0].id);
+  editor = await createAgenda('新建日程');
+  await editor.getByLabel('名称', { exact: true }).fill('手机创建工作日程');
+  await editor.getByLabel('时段').selectOption('exact');
+  await editor.getByLabel('开始时间').fill('08:00');
+  await editor.getByLabel('结束时间').fill('07:00');
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await editor
+    .getByRole('alert')
+    .getByText(/跨日请拆分/)
+    .waitFor();
+  assert.equal(stored().schedules.length, 0);
+  await editor.getByLabel('结束时间').fill('09:00');
+  await editor.getByLabel('关联任务').selectOption({ label: '移动端截止任务' });
+  conflictOnPublish = true;
+  await editor.getByRole('button', { name: '保存', exact: true }).click();
+  await editor
+    .getByRole('alert')
+    .getByText(/云端已有新改动/)
+    .waitFor();
+  assert.equal(await editor.getByLabel('名称', { exact: true }).inputValue(), '手机创建工作日程');
+  conflictOnPublish = false;
+  await saveAgenda(editor);
+  assert.equal(stored().schedules[0].task_id, stored().tasks[0].id);
+  const scheduleCard = page.locator('.agenda-entry[data-kind="schedule"]');
+  const deadlineCard = page.locator('.agenda-entry[data-kind="deadline"]');
+  assert.equal((await scheduleCard.boundingBox()).height, 72);
+  assert.notEqual((await scheduleCard.boundingBox()).x, (await deadlineCard.boundingBox()).x);
+  await scheduleCard.click();
+  let detail = agendaDialog('手机创建工作日程');
+  await detail.getByRole('button', { name: '标记日程已执行' }).click();
+  await detail.getByText('已执行', { exact: true }).waitFor();
+  assert.equal(stored().tasks[0].status, 'todo');
+  await detail.getByRole('button', { name: '编辑日程' }).click();
+  editor = agendaDialog('编辑日程');
+  await editor.getByLabel('时段').selectOption('morning');
+  await saveAgenda(editor);
+  assert.equal(stored().schedules[0].start_time, null);
+  assert.equal(stored().schedules[0].period, 'morning');
+  editor = await createAgenda('新建特殊日期');
+  await editor.getByLabel('名称', { exact: true }).fill('手机新增休息日');
+  await editor.getByLabel('类型').selectOption('rest');
+  await saveAgenda(editor);
+  assert.equal(stored().events[0].kind, 'rest');
+  await deadlineCard.click();
+  detail = agendaDialog('移动端截止任务');
+  await detail.getByRole('button', { name: '完成任务' }).click();
+  await detail.getByText('已完成', { exact: true }).waitFor();
+  await detail.getByRole('button', { name: '删除', exact: true }).click();
+  await detail.getByRole('button', { name: '确认删除任务和关联日程' }).click();
+  await detail.waitFor({ state: 'detached' });
+  assert.equal(stored().tasks.length, 0);
+  assert.equal(stored().schedules.length, 0);
+  assert.equal(stored().events.length, 1);
+  const axis = page.locator('.agenda-axis');
+  await axis.evaluate((element) => {
+    const top = element.getBoundingClientRect().top;
+    element.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        isPrimary: true,
+        clientX: 112,
+        clientY: top + 648,
+        button: 0,
+      }),
+    );
+  });
+  editor = agendaDialog('新建日程');
+  await editor.getByLabel('开始时间').waitFor();
+  assert.equal(await editor.getByLabel('开始时间').inputValue(), '09:00');
+  await editor.getByRole('button', { name: '关闭详情' }).click();
+  await editor.waitFor({ state: 'detached' });
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
   assert.equal(await page.getByText('测试账户甲的会话', { exact: true }).count(), 0);
@@ -1633,7 +1759,7 @@ try {
   }
 
   console.log(
-    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile email authentication, OTP and Turnstile, link compatibility, account deletion, session revocation, and read-only sync`,
+    `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile authentication, account isolation and revision-checked schedule CRUD`,
   );
 } finally {
   await browser?.close();

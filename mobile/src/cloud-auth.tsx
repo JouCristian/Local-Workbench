@@ -510,11 +510,49 @@ export async function readSyncedWorkspace(
     if (cursor.data.revision === revision) return undefined;
   }
   const result = await table
-    .select('revision,synced_at,workspace')
+    .select('revision,write_id,synced_at,workspace')
     .eq('owner_id', uid)
     .abortSignal(signal)
     .maybeSingle();
   if (result.error) throw new Error('无法刷新云端工作台。');
+  return result.data;
+}
+
+export async function publishWorkspace(
+  uid: string,
+  revision: number,
+  submission: string,
+  document: import('../../src/domain/model').Data,
+) {
+  const client = requireClient();
+  const identity = await client.rpc('workbench_workspace_identity').single<{
+    cloud_user_id: string;
+    local_user_id: string;
+  }>();
+  if (identity.error || identity.data?.cloud_user_id !== uid || !identity.data?.local_user_id)
+    throw new Error('当前会话无权写入工作空间，请重新登录。');
+  const result = await client
+    .rpc('workbench_publish_workspace', {
+      source_id: identity.data.local_user_id,
+      base_revision: revision,
+      submission_id: submission,
+      document,
+    })
+    .single<{ revision: number; write_id: string; synced_at: string }>();
+  if (result.error) {
+    if (result.error.code === '40001') throw new Error('云端已有新改动，请刷新后重试。');
+    if (result.error.code === '42501') throw new Error('当前会话无权同步，请重新登录。');
+    if (result.error.code === '23514') throw new Error('工作空间数据超过云端限制或格式有误。');
+    const receipt = await readSyncedWorkspace(uid, new AbortController().signal).catch(() => null);
+    if (
+      receipt &&
+      typeof receipt === 'object' &&
+      'write_id' in receipt &&
+      receipt.write_id === submission
+    )
+      return receipt;
+    throw new Error('暂未确认保存结果，已保留表单。请联网后重试。');
+  }
   return result.data;
 }
 

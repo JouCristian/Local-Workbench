@@ -2007,10 +2007,10 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
           <strong>{demo ? '演示数据空间' : '云端工作台'}</strong>
           <p>
             {demo
-              ? '登录后可查看已同步的 Windows 数据'
+              ? '登录后可使用云端工作空间'
               : workspace.syncedAt
-                ? `最近上传 ${new Date(workspace.syncedAt).toLocaleString('zh-CN')}`
-                : '在 Windows 登录并同步后，切换页面即可刷新。'}
+                ? `最近同步 ${new Date(workspace.syncedAt).toLocaleString('zh-CN')}`
+                : '可在手机日程中创建，或开启 Windows 自动同步。'}
           </p>
         </div>
         <span className="me-pill" role="status">
@@ -2022,7 +2022,7 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
         <SettingsRow
           icon={<Database />}
           label="数据来源"
-          value={demo ? '演示数据' : 'Windows 工作台'}
+          value={demo ? '演示数据' : '同一账户的云端工作空间'}
         />
         <SettingsRow
           icon={<Cloud />}
@@ -2059,7 +2059,7 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
         </div>
         <div className="me-info-copy">
           <strong>工作台同步</strong>
-          <p>Windows 开启同步后自动收发工作台数据，手机会定期刷新同步结果。</p>
+          <p>手机日程的联网改动会保存到云端。Windows 开启自动同步后收发数据，手机也会定期刷新。</p>
         </div>
       </div>
     </div>

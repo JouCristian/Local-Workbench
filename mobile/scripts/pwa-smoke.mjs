@@ -250,21 +250,45 @@ try {
   await heading('日程').waitFor();
   assert(await currentScreen.getByText('3 项日程 · 1 项截止', { exact: true }).isVisible());
   const currentTime = currentScreen.locator('.schedule-now time');
-  assert.equal(await currentTime.textContent(), '现在 15:46');
+  assert.equal(await currentTime.textContent(), '15:46');
   const running = currentScreen.getByRole('button', { name: /撰写活动宣传报道/ });
-  assert.match(await running.textContent(), /进行中/);
-  assert(await running.locator('..').locator('.schedule-now').count());
+  assert.match(await running.getAttribute('aria-label'), /进行中/);
+  const businessColor = await running.evaluate((element) =>
+    getComputedStyle(element).getPropertyValue('--agenda-tone').trim()
+  );
+  const originalAccent = await page.evaluate(() => {
+    const style = document.documentElement.style;
+    const current = style.getPropertyValue('--accent');
+    style.setProperty('--accent', '#ff00aa');
+    return current;
+  });
+  assert.equal(await running.evaluate((element) =>
+    getComputedStyle(element).getPropertyValue('--agenda-tone').trim()
+  ), businessColor);
+  await page.evaluate((accent) => document.documentElement.style.setProperty('--accent', accent), originalAccent);
+  assert.equal(await currentScreen.locator('.agenda-hour').count(), 25);
+  const timelineScroll = currentScreen.locator('.agenda-scroll');
+  assert(await timelineScroll.evaluate((element) => element.scrollTop > 800));
+  const fixedHeader = await currentScreen.locator('.agenda-fixed').boundingBox();
+  const fixedTabBar = await page.locator('.tab-bar').boundingBox();
+  await timelineScroll.evaluate((element) => {
+    element.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    element.scrollTop = 530;
+  });
+  assert.equal((await currentScreen.locator('.agenda-fixed').boundingBox()).y, fixedHeader.y);
+  assert.equal((await page.locator('.tab-bar').boundingBox()).y, fixedTabBar.y);
   const earlier = await currentTime.boundingBox();
   await page.clock.setFixedTime(new Date('2026-11-30T07:56:00Z'));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await currentScreen.getByText('现在 15:56', { exact: true }).waitFor();
+  await currentScreen.getByText('15:56', { exact: true }).waitFor();
   assert((await currentTime.boundingBox()).y > earlier.y);
+  assert.equal(await timelineScroll.evaluate((element) => element.scrollTop), 530);
   await page.clock.setFixedTime(sampleTime);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
-  await currentScreen.getByRole('button', { name: /今日截止.*活动新闻稿/ }).tap();
+  await currentScreen.getByRole('button', { name: /活动新闻稿.*23:59/ }).tap();
   await sheet.getByRole('heading', { name: '活动新闻稿', exact: true }).waitFor();
-  assert.match(await sheet.textContent(), /截止任务.*23:59/);
+  assert.match(await sheet.textContent(), /截止.*23:59/);
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
   await sheet.waitFor({ state: 'hidden' });
 
@@ -288,11 +312,12 @@ try {
   await sheet.waitFor({ state: 'hidden' });
   await page.reload();
   await heading('日程').waitFor();
-  assert.match(await running.textContent(), /已执行/);
+  assert.match(await running.getAttribute('aria-label'), /已执行/);
 
   await page.getByRole('link', { name: '下一周', exact: true }).tap();
   assert.notEqual(new URL(page.url()).hash, today);
-  await currentScreen.getByText('当天没有安排', { exact: true }).waitFor();
+  await currentScreen.getByText('当天暂无安排', { exact: true }).waitFor();
+  assert.equal(await currentScreen.locator('.content-fade-layer:not([inert]) .agenda-hour').count(), 25);
   assert.equal(
     await currentScreen.locator('.content-fade-layer:not([inert]) .schedule-now').count(),
     0,
@@ -325,7 +350,7 @@ try {
   await currentScreen.getByRole('link', { name: /12月5日/ }).tap();
   await heading('日程').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'pop');
-  await currentScreen.getByRole('button', { name: /休息日.*全天/ }).waitFor();
+  await currentScreen.getByRole('button', { name: /休息日/ }).waitFor();
   await page.getByRole('link', { name: '今天', exact: true }).tap();
   assert.equal(new URL(page.url()).hash, today);
   await page.locator('main:not([data-transition])').waitFor();

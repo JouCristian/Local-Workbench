@@ -35,7 +35,8 @@ import { useMobilePreferences, type MobilePreferences, type ResolvedTheme } from
 import { AuthEntry } from './AuthWelcome';
 import { Workbench, WorkbenchHeader } from './Workbench';
 import { useScreenMotion } from './screen-motion';
-import { SchedulePage, ScheduleHeader, ScheduleMonth } from './SchedulePage';
+import { ScheduleHeader, ScheduleMonth } from './SchedulePage';
+import { SchedulePage } from './DaySchedule';
 import { AssistantPage } from './AssistantPage';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
@@ -215,7 +216,12 @@ function WorkspaceShell({
     setRouteTransition((state) => ({ ...state, previous: null }));
   }, []);
   const { incoming: currentScreenRef, outgoing: previousScreenRef } =
-    useScreenMotion<HTMLDivElement>(previous, kind, settleRoute);
+    useScreenMotion<HTMLDivElement>(
+      previous,
+      kind,
+      settleRoute,
+      current.screen === 'month' || previous?.screen === 'month',
+    );
   const tab: Tab = activeTabForScreen(screen, installFrom);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);

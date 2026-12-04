@@ -27,6 +27,7 @@ function animateScreens(
   outgoing: HTMLElement,
   kind: ScreenTransition,
   running: Animation[],
+  calendar: boolean,
 ) {
   const from = kind === 'push' ? right : kind === 'pop' ? covered : faded;
   const wasAnimating = incoming.getAnimations().some(({ id }) => id.startsWith('screen-'));
@@ -36,6 +37,25 @@ function animateScreens(
   running.forEach((animation) => animation.cancel());
 
   const timing = screenTiming(kind);
+  if (calendar && (kind === 'push' || kind === 'pop')) {
+    const sign = kind === 'push' ? 1 : -1;
+    const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    return [
+      incoming.animate(
+        [
+          wasAnimating
+            ? incomingStart
+            : { opacity: 0, transform: `translateX(${sign * 150}px) scale(1.008)` },
+          resting,
+        ],
+        { ...timing, duration: 760, easing, id: 'screen-enter' },
+      ),
+      outgoing.animate(
+        [outgoingStart, { opacity: 0, transform: `translateX(${-sign * 90}px) scale(.985)` }],
+        { ...timing, duration: 540, easing, id: 'screen-leave' },
+      ),
+    ];
+  }
   return [
     incoming.animate([incomingStart, resting], { ...timing, id: 'screen-enter' }),
     outgoing.animate([outgoingStart, to], { ...timing, id: 'screen-leave' }),
@@ -46,6 +66,7 @@ export function useScreenMotion<T extends HTMLElement>(
   previous: object | null,
   kind: ScreenTransition,
   onSettled: () => void,
+  calendar = false,
 ) {
   const incoming = useRef<T>(null);
   const outgoing = useRef<T>(null);
@@ -66,7 +87,7 @@ export function useScreenMotion<T extends HTMLElement>(
     }
 
     let latest = true;
-    const animations = animateScreens(next, last, kind, running.current);
+    const animations = animateScreens(next, last, kind, running.current, calendar);
     running.current = animations;
     const complete = () => {
       if (latest) onSettled();
@@ -80,7 +101,7 @@ export function useScreenMotion<T extends HTMLElement>(
       latest = false;
       preference.removeEventListener('change', onMotionPreference);
     };
-  }, [previous, kind, onSettled]);
+  }, [previous, kind, onSettled, calendar]);
 
   return { incoming, outgoing };
 }
