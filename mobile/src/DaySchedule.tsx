@@ -24,9 +24,8 @@ import {
   type Project,
 } from '../../src/domain/model';
 import { AgendaWeek } from './AgendaWeek';
-import { scheduleEase } from './schedule-motion';
+import { calendarMotionReduced } from './use-calendar-pager';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
-import { prefersReducedMotion } from './preferences';
 import { MobileSheet } from './MobileSheet';
 import { dateLabel, dateMarks, scheduleTone } from './SchedulePage';
 import type { EditorTarget } from './ScheduleEditor';
@@ -91,6 +90,12 @@ function useMinute(active: boolean) {
   return now;
 }
 
+const resting = { opacity: 1, transform: 'none' };
+function renderedFrame(panel: HTMLElement) {
+  const { opacity, transform } = getComputedStyle(panel);
+  return { opacity, transform };
+}
+
 function deadlineTone(item: Task, today: string, time: string) {
   if (item.status === 'done') return 'rest';
   if (
@@ -130,7 +135,7 @@ export function SchedulePage({
   const nowLabel = clockLabel(minute);
   const [displayedDate, setDisplayedDate] = useState(date);
   const todaySelected = date === localDate(now);
-  const timelineToday = displayedDate === localDate(now);
+
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
@@ -141,68 +146,62 @@ export function SchedulePage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
-  const axis = useRef<HTMLDivElement>(null);
-  const positioned = useRef<string | null>(null);
-  const userScrolling = useRef(false);
-  const scrollAnchor = useRef<number | null>(null);
-  const interruptScroll = useRef<(() => void) | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const positioned = useRef(new WeakMap<HTMLElement, number>());
+  const restoration = useRef(restoredScroll);
+  const transitions = useRef<Animation[]>([]);
+  const lastRequestedDate = useRef(date);
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
-  const schedules = data.schedules
-    .filter((item) => item.date === displayedDate)
-    .map((item) =>
-      demo && Object.hasOwn(demoCompletions, item.id)
-        ? { ...item, completed_at: demoCompletions[item.id] }
-        : item,
-    )
-    .sort(compareSchedules);
-  const deadlines = data.tasks.filter((item) => item.due_date === displayedDate);
-  const events = data.events.filter((item) => item.date === displayedDate);
-  const timed = layoutDay(schedules, deadlines);
-  const scheduleCount =
-    displayedDate === date
-      ? schedules.length
-      : data.schedules.filter((item) => item.date === date).length;
-  const deadlineCount =
-    displayedDate === date
-      ? deadlines.length
-      : data.tasks.filter((item) => item.due_date === date).length;
-  const targetMinute = todaySelected ? minute : dayPosition(date);
-  const destination = useRef(targetMinute);
-
-  function dayPosition(day: string) {
-    const daySchedules = data.schedules.filter((item) => item.date === day).sort(compareSchedules);
-    const due = data.tasks.filter((item) => item.due_date === day);
-    const entries = day === displayedDate ? timed : layoutDay(daySchedules, due);
-    const first = entries.find((item) => item.kind === 'schedule') ?? entries[0];
-    const allDay =
-      data.events.some((item) => item.date === day) ||
-      daySchedules.some((item) => item.period !== 'exact') ||
-      due.some((item) => !item.due_time);
-    return first?.start ?? (allDay ? null : 480);
+  function readDay(day: string) {
+    const schedules = data.schedules
+      .filter((item) => item.date === day)
+      .map((item) =>
+        demo && Object.hasOwn(demoCompletions, item.id)
+          ? { ...item, completed_at: demoCompletions[item.id] }
+          : item,
+      )
+      .sort(compareSchedules);
+    const deadlines = data.tasks.filter((item) => item.due_date === day);
+    const events = data.events.filter((item) => item.date === day);
+    return { schedules, deadlines, events, timed: layoutDay(schedules, deadlines) };
   }
+
+  const visible = readDay(displayedDate);
+  const next = displayedDate !== date ? readDay(date) : null;
+  const { schedules, events } = visible;
+  const scheduleCount = (next ?? visible).schedules.length;
+  const deadlineCount = (next ?? visible).deadlines.length;
   const taskById = useMemo(() => new Map(data.tasks.map((task) => [task.id, task])), [data]);
 
-  function timelineOffset(viewport: HTMLDivElement, timeline: HTMLDivElement) {
-    return (
-      timeline.getBoundingClientRect().top -
-      viewport.getBoundingClientRect().top +
-      viewport.scrollTop
-    );
-  }
-
-  function positionFor(time: number | null, viewport: HTMLDivElement, timeline: HTMLDivElement) {
-    if (time === null) return 0;
-    const target =
-      timelineOffset(viewport, timeline) +
-      clockPixels(time) -
-      Math.min(viewport.clientHeight * 0.27, 116);
-    return Math.max(0, Math.min(target, viewport.scrollHeight - viewport.clientHeight));
+  function positionDay(panel: HTMLElement, day: string, content: ReturnType<typeof readDay>) {
+    const axis = panel.querySelector<HTMLElement>('.agenda-axis');
+    if (!axis) return;
+    const top = axis.offsetTop;
+    const earlierTop = positioned.current.get(panel);
+    if (earlierTop !== undefined) {
+      // Preserve the visible time when sync changes the height of the all-day section.
+      if (panel.scrollTop >= earlierTop && top !== earlierTop) panel.scrollTop += top - earlierTop;
+    } else if (workspace.phase !== 'loading' || day === localDate(now)) {
+      const first = content.timed.find((item) => item.kind === 'schedule') ?? content.timed[0];
+      const hasAllDay =
+        content.events.length ||
+        content.schedules.some((item) => item.period !== 'exact') ||
+        content.deadlines.some((item) => !item.due_time);
+      const target = day === localDate(now) ? minute : (first?.start ?? (hasAllDay ? null : 480));
+      if (!panel.scrollTop)
+        panel.scrollTop =
+          restoration.current ??
+          (target === null
+            ? 0
+            : top + clockPixels(target) - Math.min(panel.clientHeight * 0.27, 116));
+      restoration.current = undefined;
+    } else return;
+    positioned.current.set(panel, top);
   }
 
   useLayoutEffect(() => {
-    userScrolling.current = false;
     clearPress();
     setOpen(null);
     setMenu(null);
@@ -210,102 +209,80 @@ export function SchedulePage({
   }, [date, active]);
 
   useLayoutEffect(() => {
-    const viewport = scroll.current;
-    const timeline = axis.current;
-    if (!active || !viewport || !timeline) return;
-    const top = timelineOffset(viewport, timeline);
-    const previous = scrollAnchor.current;
-    // Preserve the visible hours if the stack of all-day items changes above them.
-    if (previous !== null && viewport.scrollTop >= previous) {
-      const delta = top - previous;
-      if (Math.abs(delta) >= 1) viewport.scrollTop += delta;
+    if (!active || !viewport.current) return;
+    for (const panel of viewport.current.querySelectorAll<HTMLElement>('[data-agenda-date]')) {
+      if (panel.dataset.agendaDate === displayedDate) positionDay(panel, displayedDate, visible);
+      else if (next) positionDay(panel, date, next);
     }
-    scrollAnchor.current = top;
   });
 
   useLayoutEffect(() => {
-    destination.current = targetMinute;
-  }, [targetMinute]);
+    const previousRequest = lastRequestedDate.current;
+    lastRequestedDate.current = date;
+    const stage = viewport.current;
+    const base = stage?.querySelector<HTMLElement>('[data-agenda-committed]');
+    const incoming = stage?.querySelector<HTMLElement>('[data-agenda-pending]');
+    const interrupted = transitions.current.some(
+      (animation) => animation.playState === 'running' || animation.pending,
+    );
+    const from = base ? renderedFrame(base) : resting;
+    transitions.current.forEach((animation) => animation.cancel());
+    transitions.current = [];
+    if (!active || !base || (!incoming && !interrupted)) return;
 
-  const waitingForData =
-    workspace.phase === 'loading' && !todaySelected && positioned.current === null;
-
-  function animatePosition(time: number | null, done: () => void) {
-    const viewport = scroll.current;
-    const timeline = axis.current;
-    if (!viewport || !timeline) {
-      done();
-      return () => {};
-    }
-    const reduced =
-      prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
-    let origin = viewport.scrollTop;
-    let target = positionFor(time, viewport, timeline);
-    let anchor = scrollAnchor.current;
-    if (reduced || Math.abs(origin - target) < 2) {
-      viewport.scrollTop = target;
-      done();
-      return () => {};
-    }
-    const duration = Math.min(1120, 680 + Math.abs(origin - target) * 0.46);
-    const started = performance.now();
-    let frame: number;
-    function tick(now: number) {
-      const top = scrollAnchor.current;
-      if (top !== anchor) {
-        origin += (top ?? 0) - (anchor ?? 0);
-        target = positionFor(time, viewport!, timeline!);
-        anchor = top;
-      }
-      const progress = Math.min(1, (now - started) / duration);
-      viewport!.scrollTop = origin + (target - origin) * scheduleEase(progress);
-      if (progress === 1) {
-        interruptScroll.current = null;
-        done();
-      } else {
-        frame = requestAnimationFrame(tick);
-      }
-    }
-    frame = requestAnimationFrame(tick);
-    interruptScroll.current = () => {
-      cancelAnimationFrame(frame);
-      interruptScroll.current = null;
-      done();
+    const reduced = calendarMotionReduced();
+    const direction = date > (date === previousRequest ? displayedDate : previousRequest) ? 1 : -1;
+    const shifted = (offset: number, opacity: number) => ({
+      opacity,
+      transform: reduced ? 'none' : `translate3d(${offset * direction}px,0,0) scale(.985)`,
+    });
+    const timing = {
+      duration: reduced ? 100 : incoming ? 520 : 280,
+      easing: 'cubic-bezier(.22,1,.36,1)',
+      fill: 'both' as const,
     };
-    return () => {
-      cancelAnimationFrame(frame);
-      interruptScroll.current = null;
-    };
-  }
+    const animations = incoming
+      ? [
+          base.animate([from, shifted(24, 0.26)], timing),
+          incoming.animate([shifted(-38, 0), resting], timing),
+        ]
+      : [base.animate([from, resting], timing)];
+    transitions.current = animations;
+    void Promise.all(animations.map((animation) => animation.finished)).then(
+      () => {
+        if (transitions.current !== animations) return;
+        if (incoming) {
+          // Keep the finished frame until React promotes this panel and reveals its cards.
+          setDisplayedDate(date);
+        } else {
+          transitions.current = [];
+          animations.forEach((animation) => animation.cancel());
+        }
+      },
+      () => {},
+    );
+  }, [active, date, displayedDate]);
 
-  useLayoutEffect(() => {
-    if (!active || waitingForData || !scroll.current || !axis.current) return;
-    if (positioned.current === null) {
-      if (!userScrolling.current)
-        scroll.current.scrollTop =
-          restoredScroll ?? positionFor(destination.current, scroll.current, axis.current);
-      positioned.current = date;
-      return;
-    }
-    if (positioned.current === date && displayedDate === date) return;
-    positioned.current = date;
-    // The current day's cards stay in place until the new destination has settled.
-    return animatePosition(destination.current, () => setDisplayedDate(date));
-  }, [active, date, waitingForData]);
+  useLayoutEffect(
+    () => () => {
+      transitions.current.forEach((animation) => animation.cancel());
+      transitions.current = [];
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!active || !todaySelected) return;
-    let cancel: (() => void) | undefined;
+    if (!active || !todaySelected || displayedDate !== date) return;
     const positionNow = () => {
-      interruptScroll.current?.();
-      cancel = animatePosition(minute, () => {});
+      const panel = scroll.current;
+      const axis = panel?.querySelector<HTMLElement>('.agenda-axis');
+      if (panel && axis)
+        panel.scrollTop =
+          axis.offsetTop + clockPixels(minute) - Math.min(panel.clientHeight * 0.27, 116);
     };
     window.addEventListener('workbench:schedule-today', positionNow);
-    return () => {
-      cancel?.();
-      window.removeEventListener('workbench:schedule-today', positionNow);
-    };
-  }, [active, todaySelected, minute]);
+    return () => window.removeEventListener('workbench:schedule-today', positionNow);
+  }, [active, todaySelected, minute, displayedDate, date]);
 
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);
 
@@ -418,69 +395,23 @@ export function SchedulePage({
     );
   }
 
-  return (
-    <section className="agenda-page" aria-label="日程">
-      <div className="agenda-fixed">
-        <AgendaWeek date={date} today={today} marks={marks} />
-        <div className="agenda-summary">
-          <div>
-            <h2>{todaySelected ? '今天' : formatDate(date)}</h2>
-            <p>
-              {todaySelected
-                ? dateLabel(date)
-                : calendarDate(date).toLocaleDateString('zh-CN', { weekday: 'long' })}
-            </p>
-          </div>
-          <div className="agenda-summary-meta">
-            <strong>
-              {scheduleCount} 项日程 · {deadlineCount} 项截止
-            </strong>
-            <span role="status">
-              {(workspace.phase === 'ready' && notice) ||
-                (workspace.phase === 'empty' ? '云端空间为空' : workspaceLabel(workspace))}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="agenda-library"
-            aria-label="管理任务与项目"
-            onClick={() => setMenu('library')}
-          >
-            <List aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
+  function renderTimeline(day: string, content: ReturnType<typeof readDay>, pending = false) {
+    const { schedules, deadlines, events, timed } = content;
+    const timelineToday = day === localDate(now);
+    return (
       <div
-        ref={scroll}
+        key={day}
+        ref={pending ? undefined : scroll}
         className="agenda-scroll"
-        onPointerDown={() => {
-          if (interruptScroll.current) {
-            userScrolling.current = true;
-            interruptScroll.current();
-          }
-        }}
-        onWheel={() => {
-          userScrolling.current = true;
-          interruptScroll.current?.();
-        }}
-        onTouchMove={() => {
-          userScrolling.current = true;
-          interruptScroll.current?.();
-        }}
-        onKeyDown={(event) => {
-          if (
-            ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
-          ) {
-            userScrolling.current = true;
-            interruptScroll.current?.();
-          }
-        }}
+        data-agenda-date={day}
+        data-agenda-committed={!pending || undefined}
+        data-agenda-pending={pending || undefined}
+        inert={pending || day !== date}
         tabIndex={-1}
         aria-label="全天时间轴"
       >
         <div className="agenda-day-content">
-          <div className="agenda-item-layer" inert={displayedDate !== date}>
+          <div className="agenda-item-layer">
             {groups.map((period) => {
               const group = schedules.filter((item) => item.period === period);
               const other =
@@ -508,7 +439,6 @@ export function SchedulePage({
             )}
           </div>
           <div
-            ref={axis}
             className="agenda-axis"
             role="group"
             aria-label="当日时间轴"
@@ -532,7 +462,7 @@ export function SchedulePage({
               </time>
             ))}
             <div className="agenda-lanes" aria-hidden="true" />
-            <div className="agenda-item-layer agenda-timed-layer" inert={displayedDate !== date}>
+            <div className="agenda-item-layer agenda-timed-layer">
               {timed.map((entry) => {
                 const related =
                   entry.kind === 'schedule' && entry.item.task_id
@@ -602,6 +532,46 @@ export function SchedulePage({
             </div>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  return (
+    <section className="agenda-page" aria-label="日程">
+      <div className="agenda-fixed">
+        <AgendaWeek date={date} today={today} marks={marks} />
+        <div className="agenda-summary">
+          <div>
+            <h2>{todaySelected ? '今天' : formatDate(date)}</h2>
+            <p>
+              {todaySelected
+                ? dateLabel(date)
+                : calendarDate(date).toLocaleDateString('zh-CN', { weekday: 'long' })}
+            </p>
+          </div>
+          <div className="agenda-summary-meta">
+            <strong>
+              {scheduleCount} 项日程 · {deadlineCount} 项截止
+            </strong>
+            <span role="status">
+              {(workspace.phase === 'ready' && notice) ||
+                (workspace.phase === 'empty' ? '云端空间为空' : workspaceLabel(workspace))}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="agenda-library"
+            aria-label="管理任务与项目"
+            onClick={() => setMenu('library')}
+          >
+            <List aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      <div ref={viewport} className="agenda-timeline">
+        {renderTimeline(displayedDate, visible)}
+        {next && renderTimeline(date, next, true)}
       </div>
 
       <button

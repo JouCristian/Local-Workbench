@@ -255,20 +255,20 @@
   position: relative;
   isolation: isolate;
 }
-.agenda-week-viewport {
+.calendar-pager-viewport {
   overflow: hidden;
   touch-action: pan-y;
   -webkit-touch-callout: none;
 }
-.agenda-week-track {
+.calendar-pager-track {
   display: flex;
   transform: translate3d(-100%, 0, 0);
 }
-.agenda-week-track > .schedule-week-grid {
+.calendar-pager-track > div {
   flex: 0 0 100%;
   min-width: 0;
 }
-.agenda-week-viewport .schedule-day {
+.calendar-pager-viewport .schedule-day {
   -webkit-user-drag: none;
   user-select: none;
 }
@@ -391,14 +391,29 @@
 .agenda-library:active {
   background: var(--fill-press);
 }
-.agenda-scroll {
+.agenda-timeline {
+  position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.agenda-scroll {
+  position: absolute;
+  inset: 0;
+  background: var(--mobile-background);
   overflow: hidden auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
   padding: 5px var(--inset-right) 82px var(--inset-left);
   -webkit-tap-highlight-color: transparent;
+}
+.agenda-scroll[data-agenda-pending] {
+  z-index: 1;
+  opacity: 0;
+}
+.agenda-scroll[data-agenda-pending] :is(.agenda-entry, .agenda-untimed, .agenda-now) {
+  visibility: hidden;
 }
 .agenda-scroll:focus {
   border-radius: 0;
@@ -654,12 +669,10 @@
   height: 2px;
   background: var(--agenda-now);
 }
-.agenda-entry,
-.agenda-untimed,
-.agenda-now time {
+.agenda-scroll:not([data-agenda-pending]) :is(.agenda-entry, .agenda-untimed, .agenda-now time) {
   animation: agenda-appear 460ms var(--ease-ios-in-out) backwards;
 }
-.agenda-now span {
+.agenda-scroll:not([data-agenda-pending]) .agenda-now span {
   transform-origin: left center;
   animation: agenda-now-reveal 460ms var(--ease-ios-in-out) backwards;
 }
@@ -692,11 +705,13 @@
   }
 }
 :root:is([data-reduced-motion], [data-page-transition='off'])
+  .agenda-scroll:not([data-agenda-pending])
   :is(.agenda-entry, .agenda-untimed, .agenda-now time, .agenda-now span) {
   animation: agenda-appear-reduced 100ms var(--ease-ios-in-out) backwards;
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.agenda-entry, .agenda-untimed, .agenda-now time, .agenda-now span) {
+  .agenda-scroll:not([data-agenda-pending])
+    :is(.agenda-entry, .agenda-untimed, .agenda-now time, .agenda-now span) {
     animation: agenda-appear-reduced 100ms var(--ease-ios-in-out) backwards;
   }
 }

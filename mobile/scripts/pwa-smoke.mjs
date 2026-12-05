@@ -270,7 +270,7 @@ try {
     originalAccent,
   );
   assert.equal(await currentScreen.locator('.agenda-hour').count(), 25);
-  const timelineScroll = currentScreen.locator('.agenda-scroll');
+  const timelineScroll = currentScreen.locator('.agenda-scroll[data-agenda-committed]');
   assert(await timelineScroll.evaluate((element) => element.scrollTop > 800));
   await timelineScroll.evaluate((element) => element.focus({ preventScroll: true }));
   assert.deepEqual(
@@ -367,7 +367,10 @@ try {
   await currentScreen.getByRole('link', { name: /12月7日/ }).waitFor();
   await settleWeek();
   assert.equal(new URL(page.url()).hash, today);
-  assert.equal(await currentScreen.locator('.agenda-capsule').count(), 0);
+  assert.equal(
+    await currentScreen.locator('.schedule-week-grid:not([inert]) .agenda-capsule').count(),
+    0,
+  );
   assert.equal(await currentScreen.locator('.agenda-hour').count(), 25);
   assert.equal(await currentScreen.locator('.schedule-now').count(), 1);
   assert(
@@ -383,14 +386,14 @@ try {
   const touchY = weekViewport.y + 32;
   const touchDevice = useWebKit ? null : await context.newCDPSession(page);
   const weekday = currentScreen.locator('.schedule-week-grid:not([inert]) .schedule-day').nth(1);
-  async function weekTouch(type, x) {
+  async function calendarTouch(type, x, y = touchY, target = weekday) {
     if (touchDevice) {
       await touchDevice.send('Input.dispatchTouchEvent', {
         type,
-        touchPoints: type === 'touchEnd' ? [] : [{ x, y: touchY, id: 1 }],
+        touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }],
       });
     } else {
-      await weekday.evaluate(
+      await target.evaluate(
         (element, { type, x, y }) => {
           const finger = { identifier: 1, clientX: x, clientY: y };
           const event = new Event(type.toLowerCase(), { bubbles: true, cancelable: true });
@@ -400,36 +403,42 @@ try {
           });
           element.dispatchEvent(event);
         },
-        { type, x, y: touchY },
+        { type, x, y },
       );
     }
   }
-  await weekTouch('touchStart', touchX);
-  await weekTouch('touchMove', touchX + 35);
+  await calendarTouch('touchStart', touchX);
+  await calendarTouch('touchMove', touchX + 35);
   assert(Math.abs((await trackX()) - baseX - 35) < 3);
   assert.equal(new URL(page.url()).hash, weekHash);
-  await weekTouch('touchMove', touchX + 150);
-  await weekTouch('touchEnd', touchX + 150);
+  await calendarTouch('touchMove', touchX + 150);
+  await calendarTouch('touchEnd', touchX + 150);
   await currentScreen.getByRole('link', { name: /12月1日/ }).waitFor();
   await settleWeek();
   assert.equal(new URL(page.url()).hash, today);
-  assert.equal(await currentScreen.locator('.agenda-capsule').count(), 0);
-  assert.equal(await currentScreen.locator('.schedule-day[aria-current="date"]').count(), 0);
+  assert.equal(
+    await currentScreen.locator('.schedule-week-grid:not([inert]) .agenda-capsule').count(),
+    1,
+  );
+  assert.match(
+    await currentScreen.locator('.schedule-day[aria-current="date"]').getAttribute('aria-label'),
+    /11月30日/,
+  );
 
   const taskHandle = await running.elementHandle();
   const oldScroll = await timelineScroll.evaluate((element) => element.scrollTop);
   await currentScreen.getByRole('link', { name: /12月2日/ }).tap();
   await page.waitForURL('**date=2026-12-02');
-  assert.equal(
-    await currentScreen
-      .locator('.agenda-capsule')
-      .evaluate((mark) => mark.getAnimations()[0]?.effect.getKeyframes()[0].transform),
-    'translateX(-100%)',
+  const pendingTimeline = currentScreen.locator('.agenda-scroll[data-agenda-pending]');
+  const entrance = await pendingTimeline.evaluate(
+    (element) => element.getAnimations()[0].effect.getKeyframes()[0].transform,
   );
-  await page.waitForFunction(
-    (top) => Math.abs(document.querySelector('.agenda-scroll').scrollTop - top) > 10,
-    oldScroll,
+  assert.match(entrance, /translate3d\(-38px/);
+  const dayExit = await timelineScroll.evaluate(
+    (element) => element.getAnimations()[0].effect.getKeyframes().at(-1).transform,
   );
+  assert.match(dayExit, /translate3d\(24px/);
+  assert.equal(await timelineScroll.evaluate((element) => element.scrollTop), oldScroll);
   const cardUntouched = () =>
     taskHandle.evaluate((node) => {
       const items = node.closest('.agenda-item-layer');
@@ -444,7 +453,8 @@ try {
   assert(await cardUntouched());
   await currentScreen.getByRole('link', { name: /11月30日/ }).tap();
   await page.waitForURL(`**${today}`);
-  await currentScreen.locator('.agenda-timed-layer:not([inert]) .schedule-now').waitFor();
+  await pendingTimeline.waitFor({ state: 'detached' });
+  await timelineScroll.locator('.schedule-now').waitFor();
   assert(await cardUntouched());
   assert(
     await axisHandle.evaluate((element) => element === document.querySelector('.agenda-axis')),
@@ -465,7 +475,21 @@ try {
   await page.waitForURL(`**${today}`);
 
   await currentScreen.getByRole('link', { name: /12月1日/ }).tap();
-  await currentScreen.getByRole('button', { name: /宣讲会复盘.*固定事件/ }).waitFor();
+  const incomingEvent = pendingTimeline.getByText('宣讲会复盘', { exact: true }).first();
+  assert.deepEqual(
+    await incomingEvent.evaluate((element) => [
+      getComputedStyle(element).visibility,
+      element.closest('button').getAnimations().length,
+    ]),
+    ['hidden', 0],
+  );
+  const revealedEvent = currentScreen.getByRole('button', { name: /宣讲会复盘.*固定事件/ });
+  await revealedEvent.waitFor();
+  assert.equal(
+    await revealedEvent.evaluate((element) => getComputedStyle(element).animationName),
+    'agenda-appear',
+  );
+  assert(await axisHandle.evaluate((element) => !element.isConnected));
 
   const monthTrigger = page.getByRole('button', { name: /展开月历/ });
   const month = page.getByRole('dialog', { name: '月历' });
@@ -520,18 +544,51 @@ try {
   );
 
   await monthTrigger.tap();
-  await month.getByRole('button', { name: '下个月' }).tap();
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.agenda-month-glass')).opacity === '1',
+  );
+  const monthTrack = month.locator('.schedule-month-track');
+  const monthCell = month.locator('.schedule-month-grid:not([inert]) .schedule-day').nth(10);
+  const monthGrid = await monthTrack.boundingBox();
+  const mX = monthGrid.x + monthGrid.width + 170;
+  const mY = monthGrid.y + 70;
+  const monthXOffset = () =>
+    monthTrack.evaluate(
+      (element) => new DOMMatrixReadOnly(getComputedStyle(element).transform).m41,
+    );
+  const monthBase = await monthXOffset();
+  await calendarTouch('touchStart', mX, mY, monthCell);
+  await calendarTouch('touchMove', mX - 35, mY, monthCell);
+  assert(Math.abs((await monthXOffset()) - monthBase + 35) < 3);
+  assert(await month.getByRole('heading', { name: '2026年12月' }).isVisible());
+  await calendarTouch('touchMove', mX - 150, mY, monthCell);
+  await calendarTouch('touchEnd', mX - 150, mY, monthCell);
   await month.getByRole('heading', { name: '2027年1月' }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/schedule?date=2026-12-01');
   await month.getByRole('button', { name: '上个月' }).tap();
   await month.getByRole('link', { name: /12月5日/ }).tap();
   await month.waitFor({ state: 'detached' });
   assert.equal(await screenStack.getAttribute('data-transition'), null);
   await currentScreen.getByRole('button', { name: /休息日/ }).waitFor();
-  assert(
-    await axisHandle.evaluate((element) => element === document.querySelector('.agenda-axis')),
+  await page.getByRole('button', { name: '下一周', exact: true }).tap();
+  await currentScreen.getByRole('link', { name: /12月7日/ }).waitFor();
+  await settleWeek();
+  await page.getByRole('button', { name: '上一周', exact: true }).tap();
+  await currentScreen.getByRole('link', { name: /12月5日/ }).waitFor();
+  await settleWeek();
+  assert.match(
+    await currentScreen.locator('.schedule-day[aria-current="date"]').getAttribute('aria-label'),
+    /12月5日/,
   );
   await page.getByRole('link', { name: '今天', exact: true }).tap();
-  assert.equal(new URL(page.url()).hash, today);
+  await page.waitForURL(`**${today}`);
+  await timelineScroll.locator('.agenda-now span').waitFor();
+  assert.equal(
+    await timelineScroll
+      .locator('.agenda-now span')
+      .evaluate((element) => getComputedStyle(element).animationName),
+    'agenda-now-reveal',
+  );
   await page.locator('main:not([data-transition])').waitFor();
   await tab('AI 助手').tap();
   await heading('AI 助手').waitFor();

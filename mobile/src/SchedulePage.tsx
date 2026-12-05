@@ -3,7 +3,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, CloudOff } from 'lucide-react';
 import { addDays, calendarDate, formatDate, localDate } from '../../src/domain/dates';
 import type { Data } from '../../src/domain/model';
 import { emptyWorkspace, type WorkspaceView } from './cloud-workspace';
-import { Crossfade } from './Crossfade';
+import { useCalendarPager } from './use-calendar-pager';
 import { scheduleLink } from './navigation';
 import { demoDate, scheduleDemo } from './schedule-demo';
 import './schedule.css';
@@ -151,6 +151,12 @@ export function DateCell({
   );
 }
 
+function shiftMonth(month: string, direction: number) {
+  const next = calendarDate(month);
+  next.setMonth(next.getMonth() + direction);
+  return next.getFullYear() >= 1900 && next.getFullYear() <= 9999 ? localDate(next) : null;
+}
+
 export function ScheduleMonth({
   date,
   today,
@@ -167,12 +173,7 @@ export function ScheduleMonth({
   const data = workspace.phase === 'demo' ? sample : (workspace.data ?? emptyWorkspace);
   const marks = useMemo(() => dateMarks(data), [data]);
   const [month, setMonth] = useState(() => `${date.slice(0, 7)}-01`);
-  const first = startOfWeek(month);
-  function offsetMonth(amount: number) {
-    const next = calendarDate(month);
-    next.setMonth(next.getMonth() + amount);
-    if (next.getFullYear() >= 1900 && next.getFullYear() <= 9999) setMonth(localDate(next));
-  }
+  const pager = useCalendarPager(month, shiftMonth, setMonth);
   return (
     <div className="schedule-page schedule-month-page">
       {!onSelect && (
@@ -188,7 +189,7 @@ export function ScheduleMonth({
           className="icon-link"
           type="button"
           aria-label="上个月"
-          onClick={() => offsetMonth(-1)}
+          onClick={() => pager.browse(-1)}
         >
           <ChevronLeft />
         </button>
@@ -197,7 +198,7 @@ export function ScheduleMonth({
           className="icon-link"
           type="button"
           aria-label="下个月"
-          onClick={() => offsetMonth(1)}
+          onClick={() => pager.browse(1)}
         >
           <ChevronRight />
         </button>
@@ -207,21 +208,39 @@ export function ScheduleMonth({
           <span key={label}>{label}</span>
         ))}
       </div>
-      <Crossfade view={month}>
-        <div className="schedule-month-grid" role="group" aria-label="选择日期">
-          {Array.from({ length: 42 }, (_, index) => addDays(first, index)).map((day) => (
-            <DateCell
-              key={day}
-              day={day}
-              date={date}
-              today={today}
-              marks={marks}
-              shownMonth={month}
-              onSelect={onSelect}
-            />
-          ))}
+      <div className="calendar-pager-viewport" {...pager.gestureProps}>
+        <div className="calendar-pager-track schedule-month-track" ref={pager.track}>
+          {[-1, 0, 1].map((offset) => {
+            const shown = shiftMonth(month, offset);
+            return (
+              <div
+                key={shown ?? offset}
+                className="schedule-month-grid"
+                role="group"
+                aria-label="选择日期"
+                aria-hidden={offset !== 0 || undefined}
+                inert={offset !== 0}
+              >
+                {shown &&
+                  Array.from({ length: 42 }, (_, index) => addDays(startOfWeek(shown), index)).map(
+                    (day) => (
+                      <DateCell
+                        key={day}
+                        day={day}
+                        date={date}
+                        today={today}
+                        marks={marks}
+                        shownMonth={shown}
+                        preview={offset !== 0}
+                        onSelect={onSelect}
+                      />
+                    ),
+                  )}
+              </div>
+            );
+          })}
         </div>
-      </Crossfade>
+      </div>
     </div>
   );
 }
