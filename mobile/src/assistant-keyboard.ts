@@ -22,7 +22,7 @@ export type KeyboardState =
 
 const pageOffset = (sample: ViewportSample) => Math.max(0, sample.pageTop - sample.scrollY);
 
-export function focusAssistantComposer(field: HTMLTextAreaElement) {
+export function focusAssistantComposer(field: HTMLInputElement | HTMLTextAreaElement) {
   const viewport = window.visualViewport;
   const anchor = (viewport?.offsetTop ?? 0) + Math.min(80, (viewport?.height ?? innerHeight) / 4);
   const lift = Math.max(0, field.getBoundingClientRect().top - anchor);

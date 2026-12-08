@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 
-const storeKey = 'workbench:mobile-assistant-demo:v1';
+const storeKey = 'workbench:mobile-assistant-deepseek:v1';
 const keyboardGap = 8;
 const near = (actual, expected, label) =>
   assert(Math.abs(actual - expected) < 1.5, `${label}: ${actual} instead of ${expected}`);
 
 export async function checkAssistantKeyboard(browser, origin, options, standalone) {
-  const context = await browser.newContext(options);
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
     const errors = [];
@@ -73,7 +73,73 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       },
       { storeKey, standalone },
     );
-    await page.goto(`${origin}/#/assistant`);
+    await page.route('https://api.deepseek.com/chat/completions', (route) =>
+      route.fulfill({
+        contentType: 'text/event-stream',
+        body: 'data: {"choices":[{"delta":{"content":"测试回复"}}]}\n\ndata: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+      }),
+    );
+    await page.goto(`${origin}/#/me/ai?from=assistant`);
+    const keyField = page.getByLabel('API Key', { exact: true });
+    await keyField.waitFor();
+    const settingsFrame = (changes) =>
+      page.evaluate(async (changes) => {
+        const metrics = Object.assign(window.assistantKeyboardTest, changes);
+        visualViewport.dispatchEvent(new Event('resize'));
+        const readHeader = () =>
+          document.querySelector('.top-nav').getBoundingClientRect().top - metrics.offsetTop;
+        const headerAtEvent = readHeader();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const field = document.querySelector('.me-key-field input');
+        return {
+          headerAtEvent,
+          header: readHeader(),
+          available: visualViewport.height,
+          fieldBottom: field.getBoundingClientRect().bottom - metrics.offsetTop,
+          cut: parseFloat(
+            document.querySelector('.app-frame').style.getPropertyValue('--ai-settings-cut'),
+          ),
+          scrollCalls: metrics.scrollCalls,
+        };
+      }, changes);
+    const settingsRest = await settingsFrame({});
+    await keyField.tap();
+    const settingsOpen = await settingsFrame({
+      height: settingsRest.available - 270,
+      offsetTop: 13,
+    });
+    near(
+      settingsOpen.headerAtEvent,
+      settingsRest.header,
+      'settings header counters native pan immediately',
+    );
+    near(settingsOpen.header, settingsRest.header, 'settings header stays pinned while typing');
+    assert(
+      settingsOpen.fieldBottom <= settingsOpen.available - 12,
+      'API key remains above the keyboard',
+    );
+    await keyField.blur();
+    const settingsClosing = await settingsFrame({
+      height: settingsRest.available - 110,
+      offsetTop: 7,
+    });
+    near(
+      settingsClosing.header,
+      settingsRest.header,
+      'settings header stays pinned on keyboard dismissal',
+    );
+    assert(
+      settingsClosing.cut > 0,
+      'settings retains its keyboard inset while the keyboard retracts',
+    );
+    const settingsClosed = await settingsFrame({ height: settingsRest.available, offsetTop: 0 });
+    near(settingsClosed.header, settingsRest.header, 'settings header returns without pan');
+    assert.equal(settingsClosed.cut, 0);
+    assert.equal(settingsClosed.scrollCalls, 0);
+    await keyField.fill('sk-local-workbench-keyboard-fixture');
+    await page.getByRole('button', { name: '测试并启用' }).tap();
+    await page.getByText('DeepSeek 已启用').waitFor();
+    await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
     const field = page.getByRole('textbox', { name: '输入消息' });
     const area = page.locator('.assistant-reading');
     const dock = page.locator('.tab-bar');
@@ -120,35 +186,20 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       );
     }
 
-    async function growReply(index, card = false) {
+    async function growReply(index) {
+      const marker = `模拟第${index}条已有回复逐步增长。`;
       await page.evaluate(
-        ({ storeKey, index, card }) => {
+        ({ storeKey, index, marker }) => {
           const state = JSON.parse(localStorage.getItem(storeKey));
           const reply = state.threads[0].messages[index];
-          if (card)
-            reply.action = {
-              status: 'pending',
-              changes: ['第一项', '第二项'].map((title, index) => ({
-                taskId: `keyboard-example-${index}`,
-                title,
-                before: '2026-12-01',
-                after: '2026-12-03',
-                time: '23:59',
-              })),
-            };
-          else reply.text += ' 模拟已有回复逐步增长。'.repeat(30);
+          reply.text += marker.repeat(30);
           const newValue = JSON.stringify(state);
           localStorage.setItem(storeKey, newValue);
           window.dispatchEvent(new StorageEvent('storage', { key: storeKey, newValue }));
         },
-        { storeKey, index, card },
+        { storeKey, index, marker },
       );
-      if (card) await page.getByText('第一项', { exact: true }).waitFor();
-      else
-        await page
-          .getByText(/模拟已有回复逐步增长/)
-          .last()
-          .waitFor();
+      await page.getByText(marker).last().waitFor();
     }
 
     const rest = await frame();
@@ -298,11 +349,11 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     const switched = await frame({ height: open.height + 22, offsetTop: 0, scrollY: 19 });
     checkKeyboard(switched);
     near(switched.anchor, history.anchor, 'keyboard updates preserve historical anchor');
-    await growReply(3, true);
+    await growReply(3);
     near(
       (await frame()).anchor,
       history.anchor,
-      'card expansion above reading position keeps the same message',
+      'reply expansion above reading position keeps the same message',
     );
     await growReply(23);
     near(
@@ -641,7 +692,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     await page.locator('.app-frame[data-screen="schedule"]').waitFor();
     await page.getByRole('link', { name: 'AI 助手' }).tap();
     await welcomeHeading.waitFor();
-    await area.getByRole('button', { name: '看看今天有哪些安排' }).waitFor();
+    await area.getByRole('button', { name: '帮我梳理一个学习计划' }).waitFor();
     assert.equal(await area.getAttribute('data-welcome-locked'), null);
     await page.getByRole('button', { name: '历史对话' }).tap();
     await page.getByRole('dialog').locator('[data-thread-id="keyboard-test-thread"]').tap();
@@ -686,9 +737,9 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       visualViewport.dispatchEvent(new Event('resize'));
     }, startHeight - 240);
     await page.locator('[data-assistant-keyboard]').waitFor();
-    await field.fill('看看今天有哪些安排');
+    await field.fill('帮我梳理一个学习计划');
     await page.getByRole('button', { name: '发送消息' }).tap();
-    await page.getByRole('region', { name: '今天的安排' }).waitFor();
+    await area.getByText('测试回复', { exact: true }).waitFor();
     const firstSend = await page.evaluate(() => ({
       focused: document.activeElement === document.querySelector('.assistant-composer textarea'),
       keyboard: document.querySelector('.app-frame').hasAttribute('data-assistant-keyboard'),

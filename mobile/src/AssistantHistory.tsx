@@ -1,8 +1,12 @@
 import { Ellipsis, Pin, PinOff, Trash2 } from 'lucide-react';
-import { useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { DemoThread } from './assistant-demo';
-
-export type AssistantMode = 'demo' | 'live';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import type { AssistantThread } from './assistant-conversations';
+import {
+  bindCalendarSwipeTouches,
+  calendarMotionReduced,
+  calendarSwipeCommitted,
+  calendarSwipeTiming,
+} from './use-calendar-pager';
 
 const revealWidth = 144;
 
@@ -16,7 +20,7 @@ function HistoryRow({
   onDelete,
   formatTime,
 }: {
-  thread: DemoThread;
+  thread: AssistantThread;
   selected: boolean;
   open: boolean;
   toggle: (open: boolean) => void;
@@ -25,65 +29,133 @@ function HistoryRow({
   onDelete: () => void;
   formatTime: (at: string) => string;
 }) {
-  const gesture = useRef<{ id: number; x: number; y: number; dragging: boolean } | null>(null);
+  const row = useRef<HTMLLIElement>(null);
+  const track = useRef<HTMLDivElement>(null);
+  const motion = useRef<Animation | null>(null);
+  const gesture = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    time: number;
+    offset: number;
+    moving: boolean;
+  } | null>(null);
+  const latest = useRef({ open, toggle });
   const ignoreClick = useRef(false);
-  const [offset, setOffset] = useState<number | null>(null);
   const title = thread.messages[0].text;
   const pinned = Boolean(thread.pinnedAt);
 
-  function move(event: PointerEvent<HTMLLIElement>) {
-    const drag = gesture.current;
-    if (!drag || event.pointerId !== drag.id) return;
-    const dx = event.clientX - drag.x;
-    const dy = event.clientY - drag.y;
-    if (!drag.dragging) {
-      if (Math.abs(dy) > Math.abs(dx) && Math.abs(dy) > 8) {
-        gesture.current = null;
-        return;
-      }
-      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) || (!open && dx > 0)) return;
-      drag.dragging = true;
-      ignoreClick.current = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-    }
-    setOffset(Math.min(0, Math.max(-revealWidth, (open ? -revealWidth : 0) + dx)));
+  const position = (offset: number) => `translate3d(${offset}px, 0, 0)`;
+  function offset() {
+    const value = track.current && getComputedStyle(track.current).transform;
+    return value && value !== 'none' ? new DOMMatrixReadOnly(value).m41 : 0;
   }
 
-  function finish(event: PointerEvent<HTMLLIElement>) {
+  function settle(open: boolean) {
+    const element = track.current;
+    if (!element) return;
+    const from = offset();
+    const to = open ? -revealWidth : 0;
+    motion.current?.cancel();
+    element.style.transform = position(to);
+    motion.current =
+      calendarMotionReduced() || Math.abs(from - to) < 1
+        ? null
+        : element.animate(
+            [{ transform: position(from) }, { transform: position(to) }],
+            calendarSwipeTiming(from - to, revealWidth),
+          );
+  }
+
+  function start(id: number, x: number, y: number, time: number, target: EventTarget | null) {
+    ignoreClick.current = false;
+    if (target instanceof Element && target.closest('.assistant-history-actions')) return;
+    gesture.current = { id, x, y, time, offset: 0, moving: false };
+  }
+
+  function move(id: number, x: number, y: number) {
     const drag = gesture.current;
-    if (!drag || event.pointerId !== drag.id) return;
-    gesture.current = null;
-    setOffset(null);
-    if (drag.dragging && event.type === 'pointerup') {
-      const dx = event.clientX - drag.x;
-      toggle(open ? dx < 40 : dx < -40);
+    if (!drag || id !== drag.id || !track.current) return false;
+    const dx = x - drag.x;
+    const dy = y - drag.y;
+    if (!drag.moving) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 5) return false;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        gesture.current = null;
+        return false;
+      }
+      drag.offset = offset();
+      if (dx > 0 && drag.offset >= 0) return false;
+      motion.current?.cancel();
+      motion.current = null;
+      drag.moving = true;
+      ignoreClick.current = true;
     }
+    if (!calendarMotionReduced()) {
+      track.current.style.transform = position(
+        Math.min(0, Math.max(-revealWidth, drag.offset + dx)),
+      );
+    }
+    return true;
+  }
+
+  function finish(id: number, x: number, time: number, cancelled = false) {
+    const drag = gesture.current;
+    if (!drag || id !== drag.id) return;
+    gesture.current = null;
+    if (!drag.moving) return;
+    const dx = x - drag.x;
+    const { open, toggle } = latest.current;
+    const next =
+      cancelled || !calendarSwipeCommitted(dx, time - drag.time, revealWidth) ? open : dx < 0;
+    if (next === open) settle(open);
+    else toggle(next);
+  }
+
+  useLayoutEffect(() => {
+    latest.current = { open, toggle };
+  });
+  useLayoutEffect(() => settle(open), [open]);
+  useLayoutEffect(() => {
+    if (!row.current) return;
+    const unbind = bindCalendarSwipeTouches(row.current, {
+      start: (finger, event) =>
+        start(finger.identifier, finger.clientX, finger.clientY, event.timeStamp, event.target),
+      current: () => gesture.current,
+      move,
+      finish,
+    });
+    return () => {
+      unbind();
+      motion.current?.cancel();
+    };
+  }, []);
+
+  function desktopFinish(event: PointerEvent<HTMLLIElement>, cancelled = false) {
+    if (event.pointerType !== 'touch')
+      finish(event.pointerId, event.clientX, event.timeStamp, cancelled);
   }
 
   return (
     <li
+      ref={row}
       className="assistant-history-row"
       data-revealed={open || undefined}
-      data-dragging={offset !== null || undefined}
       onPointerDown={(event) => {
-        ignoreClick.current = false;
-        if (
-          !event.isPrimary ||
-          event.button !== 0 ||
-          (event.target instanceof Element && event.target.closest('.assistant-history-actions'))
-        )
-          return;
-        gesture.current = {
-          id: event.pointerId,
-          x: event.clientX,
-          y: event.clientY,
-          dragging: false,
-        };
+        if (event.pointerType !== 'touch' && event.isPrimary && event.button === 0)
+          start(event.pointerId, event.clientX, event.clientY, event.timeStamp, event.target);
       }}
-      onPointerMove={move}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-      onLostPointerCapture={finish}
+      onPointerMove={(event) => {
+        if (
+          event.pointerType !== 'touch' &&
+          move(event.pointerId, event.clientX, event.clientY) &&
+          !event.currentTarget.hasPointerCapture(event.pointerId)
+        )
+          event.currentTarget.setPointerCapture(event.pointerId);
+      }}
+      onPointerUp={(event) => desktopFinish(event)}
+      onPointerCancel={(event) => desktopFinish(event, true)}
+      onLostPointerCapture={(event) => desktopFinish(event, true)}
       onClickCapture={(event) => {
         if (!ignoreClick.current || event.detail === 0) return;
         ignoreClick.current = false;
@@ -101,10 +173,7 @@ function HistoryRow({
           删除
         </button>
       </div>
-      <div
-        className="assistant-history-slide"
-        style={offset === null ? undefined : { transform: `translateX(${offset}px)` }}
-      >
+      <div className="assistant-history-slide" ref={track}>
         <button
           className="assistant-history-open"
           type="button"
@@ -136,21 +205,17 @@ function HistoryRow({
 
 export function AssistantHistory({
   threads,
-  mode,
   activeId,
   formatTime,
   onSelect,
-  onModeChange,
   onPin,
   onDelete,
   notice,
 }: {
-  threads: DemoThread[];
-  mode: AssistantMode;
+  threads: AssistantThread[];
   activeId?: string;
   formatTime: (at: string) => string;
   onSelect: (id: string) => void;
-  onModeChange: (mode: AssistantMode) => void;
   onPin: (id: string, pinned: boolean) => void;
   onDelete: (id: string) => void;
   notice: string;
@@ -185,22 +250,6 @@ export function AssistantHistory({
   }
   return (
     <>
-      <div className="assistant-history-modes" role="group" aria-label="对话来源">
-        <button
-          type="button"
-          aria-pressed={mode === 'live'}
-          onClick={() => mode !== 'live' && onModeChange('live')}
-        >
-          DeepSeek
-        </button>
-        <button
-          type="button"
-          aria-pressed={mode === 'demo'}
-          onClick={() => mode !== 'demo' && onModeChange('demo')}
-        >
-          演示
-        </button>
-      </div>
       {notice && (
         <p className="assistant-sheet-note" role="status">
           {notice}

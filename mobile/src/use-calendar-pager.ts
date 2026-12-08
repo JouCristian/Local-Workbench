@@ -5,6 +5,74 @@ export function calendarMotionReduced() {
   return prefersReducedMotion() || document.documentElement.dataset.pageTransition === 'off';
 }
 
+export function calendarSwipeTiming(distance: number, width: number): KeyframeAnimationOptions {
+  return {
+    duration: 570 + Math.round(190 * Math.min(1, Math.abs(distance) / width)),
+    easing: 'cubic-bezier(.22,1,.36,1)',
+  };
+}
+
+export function calendarSwipeCommitted(distance: number, elapsed: number, width: number) {
+  return (
+    Math.abs(distance) >= width * 0.2 ||
+    (Math.abs(distance) >= 20 && Math.abs(distance) / Math.max(1, elapsed) > 0.32)
+  );
+}
+
+export function bindCalendarSwipeTouches(
+  node: HTMLElement,
+  gesture: {
+    start: (finger: Touch, event: TouchEvent) => void;
+    current: () => { id: number; moving: boolean } | null;
+    move: (id: number, x: number, y: number) => boolean;
+    finish: (id: number, x: number, time: number, cancelled?: boolean) => void;
+  },
+) {
+  function start(event: TouchEvent) {
+    if (event.touches.length === 1) gesture.start(event.touches[0], event);
+    else {
+      const moving = gesture.current();
+      if (moving) gesture.finish(moving.id, 0, event.timeStamp, true);
+    }
+  }
+  function fingerFor(event: TouchEvent) {
+    return Array.from(event.changedTouches).find(
+      (finger) => finger.identifier === gesture.current()?.id,
+    );
+  }
+  function move(event: TouchEvent) {
+    const finger = fingerFor(event);
+    if (
+      finger &&
+      gesture.move(finger.identifier, finger.clientX, finger.clientY) &&
+      event.cancelable
+    )
+      event.preventDefault();
+  }
+  function end(event: TouchEvent) {
+    const finger = fingerFor(event);
+    if (!finger) return;
+    if (gesture.current()?.moving && event.cancelable) event.preventDefault();
+    gesture.finish(
+      finger.identifier,
+      finger.clientX,
+      event.timeStamp,
+      event.type === 'touchcancel',
+    );
+  }
+  // Negotiate horizontal swipes before WebKit cancels pointer events for a scroll.
+  node.addEventListener('touchstart', start, { passive: true });
+  node.addEventListener('touchmove', move, { passive: false });
+  node.addEventListener('touchend', end, { passive: false });
+  node.addEventListener('touchcancel', end);
+  return () => {
+    node.removeEventListener('touchstart', start);
+    node.removeEventListener('touchmove', move);
+    node.removeEventListener('touchend', end);
+    node.removeEventListener('touchcancel', end);
+  };
+}
+
 type Swipe = {
   id: number;
   x: number;
@@ -41,10 +109,10 @@ export function useCalendarPager(
     if (!row) return;
     row.style.removeProperty('transform');
     if (calendarMotionReduced() || Math.abs(from) < 1) return;
-    const run = row.animate([{ transform: position(from) }, { transform: position(0) }], {
-      duration: 570 + Math.round(190 * Math.min(1, Math.abs(from) / width)),
-      easing: 'cubic-bezier(.22,1,.36,1)',
-    });
+    const run = row.animate(
+      [{ transform: position(from) }, { transform: position(0) }],
+      calendarSwipeTiming(from, width),
+    );
     motion.current = run;
     run.onfinish = () => {
       if (motion.current === run) motion.current = null;
@@ -108,10 +176,8 @@ export function useCalendarPager(
     if (!gesture.moving) return;
     const dx = x - gesture.x;
     const actual = currentOffset(row, gesture.width);
-    const distance = Math.abs(dx);
-    const velocity = distance / Math.max(1, time - gesture.start);
     const direction =
-      !cancelled && (distance >= gesture.width * 0.2 || (distance >= 20 && velocity > 0.32))
+      !cancelled && calendarSwipeCommitted(dx, time - gesture.start, gesture.width)
         ? dx < 0
           ? 1
           : -1
@@ -126,39 +192,16 @@ export function useCalendarPager(
     landing.current = null;
     if (completed?.period === period) settle(completed.offset, node.clientWidth);
 
-    // iOS can cancel Pointer Events as it negotiates a scroll on an anchor.
-    // Claim horizontal touches at their original target before that happens.
-    function touchStart(event: TouchEvent) {
-      const finger = event.touches[0];
-      if (event.touches.length === 1)
-        start(finger.identifier, finger.clientX, finger.clientY, event.timeStamp);
-      else if (swipe.current) finish(swipe.current.id, swipe.current.x, event.timeStamp, true);
-    }
-    function touchMove(event: TouchEvent) {
-      const finger = Array.from(event.changedTouches).find(
-        (touch) => touch.identifier === swipe.current?.id,
-      );
-      if (finger && move(finger.identifier, finger.clientX, finger.clientY) && event.cancelable)
-        event.preventDefault();
-    }
-    function touchEnd(event: TouchEvent) {
-      const finger = Array.from(event.changedTouches).find(
-        (touch) => touch.identifier === swipe.current?.id,
-      );
-      if (!finger) return;
-      if (swipe.current?.moving && event.cancelable) event.preventDefault();
-      finish(finger.identifier, finger.clientX, event.timeStamp, event.type === 'touchcancel');
-    }
-    node.addEventListener('touchstart', touchStart, { passive: true });
-    node.addEventListener('touchmove', touchMove, { passive: false });
-    node.addEventListener('touchend', touchEnd, { passive: false });
-    node.addEventListener('touchcancel', touchEnd);
+    const unbind = bindCalendarSwipeTouches(node, {
+      start: (finger, event) =>
+        start(finger.identifier, finger.clientX, finger.clientY, event.timeStamp),
+      current: () => swipe.current,
+      move,
+      finish,
+    });
     const row = track.current;
     return () => {
-      node.removeEventListener('touchstart', touchStart);
-      node.removeEventListener('touchmove', touchMove);
-      node.removeEventListener('touchend', touchEnd);
-      node.removeEventListener('touchcancel', touchEnd);
+      unbind();
       motion.current?.cancel();
       motion.current = null;
       swipe.current = null;

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import {
   Activity,
   AppWindow,
@@ -35,6 +42,8 @@ import {
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
+import { prefersReducedMotionNow } from './AuthFlow';
+import { useAiSettingsKeyboard } from './use-ai-settings-keyboard';
 import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -1812,9 +1821,45 @@ export function AiSettingsPage({
 }) {
   const keyField = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController>(null);
+  const noticeNode = useRef<HTMLParagraphElement>(null);
+  const feedback = useSaveFeedback();
   const [model, setModel] = useState<DeepSeekModel>(session?.model ?? deepSeekModels[0].id);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [removeReady, setRemoveReady] = useState(Boolean(session));
+  const [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null);
+  const busy = Boolean(feedback.phase);
+  useAiSettingsKeyboard(keyField, active);
+
+  useLayoutEffect(() => {
+    const element = noticeNode.current;
+    if (!notice?.success || !element) return;
+    const reduced = prefersReducedMotionNow();
+    const enter = element.animate(
+      [
+        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)' },
+        { opacity: 1, filter: 'none' },
+      ],
+      { duration: reduced ? 100 : 460, easing: 'cubic-bezier(.65,0,.35,1)' },
+    );
+    let exit: Animation | undefined;
+    const timer = window.setTimeout(() => {
+      exit = element.animate(
+        [
+          { opacity: 1, filter: 'none' },
+          { opacity: 0, filter: reduced ? 'none' : 'blur(7px)' },
+        ],
+        { duration: reduced ? 100 : 650, easing: 'cubic-bezier(.65,0,.35,1)', fill: 'forwards' },
+      );
+      void exit.finished.then(
+        () => setNotice(null),
+        () => {},
+      );
+    }, 5000);
+    return () => {
+      window.clearTimeout(timer);
+      enter.cancel();
+      exit?.cancel();
+    };
+  }, [notice]);
 
   useEffect(() => {
     if (!active) return;
@@ -1836,10 +1881,10 @@ export function AiSettingsPage({
 
   async function enable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || !active) return;
+    if (request.current || busy || !active) return;
     const key = keyField.current?.value.trim() || session?.key || '';
     if (!validDeepSeekKey(key)) {
-      setNotice('请输入有效的 DeepSeek API Key。');
+      setNotice({ text: '请输入有效的 DeepSeek API Key。' });
       return;
     }
     if (keyField.current) {
@@ -1849,35 +1894,34 @@ export function AiSettingsPage({
     const next = { key, model };
     const controller = new AbortController();
     request.current = controller;
-    setBusy(true);
-    setNotice('正在测试 DeepSeek 流式连接…');
+    setNotice(null);
     try {
-      await streamDeepSeek(
-        next,
-        [{ role: 'user', content: 'Reply with the single word OK.' }],
-        controller.signal,
-        () => {},
-        24,
-      );
-      if (controller.signal.aborted) return;
-      onChange(next);
-      setNotice('连接通过，可以返回 AI 助手开始对话。');
+      await feedback.run(async () => {
+        await streamDeepSeek(
+          next,
+          [{ role: 'user', content: 'Reply with the single word OK.' }],
+          controller.signal,
+          () => {},
+          24,
+        );
+        controller.signal.throwIfAborted();
+        onChange(next);
+      });
     } catch (error) {
-      setNotice(
-        controller.signal.aborted
+      setNotice({
+        text: controller.signal.aborted
           ? '已取消连接测试。'
           : error instanceof DeepSeekFailure
             ? error.message
             : '暂时无法连接 DeepSeek。',
-      );
+      });
     } finally {
       request.current = null;
-      setBusy(false);
     }
   }
 
   return (
-    <form className="me-page me-subpage" onSubmit={enable} autoComplete="off">
+    <form className="me-page me-subpage me-ai-settings" onSubmit={enable} autoComplete="off">
       <div className="me-status-banner">
         <span className="me-banner-icon me-tone-blue" aria-hidden="true">
           <Sparkles />
@@ -1912,55 +1956,73 @@ export function AiSettingsPage({
 
       <section className="me-section">
         <h2 className="me-section-title">访问密钥</h2>
-        <div className="me-card me-key-card">
-          <div className="me-key-field">
-            <Lock className="me-key-icon" aria-hidden="true" />
-            <input
-              type="password"
-              ref={keyField}
-              disabled={busy}
-              maxLength={260}
-              aria-label="API Key"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder={session ? '输入新密钥以替换' : '粘贴 DeepSeek API Key'}
-            />
-          </div>
+        <div className="me-card me-key-field">
+          <Lock className="me-key-icon" aria-hidden="true" />
+          <input
+            type="password"
+            ref={keyField}
+            disabled={busy}
+            maxLength={260}
+            aria-label="API Key"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder={session ? '输入新密钥以替换' : '粘贴 DeepSeek API Key'}
+          />
         </div>
         <p className="me-section-footer">
           密钥仅保存在本次运行的内存中。重开应用或退出登录后需重新输入。
         </p>
       </section>
 
-      <div className="me-action-pair">
-        {session && (
+      <div className="me-ai-actions">
+        <button
+          type="submit"
+          className="me-btn me-avatar-action me-ai-enable"
+          data-feedback={feedback.phase ?? undefined}
+          aria-busy={busy}
+          disabled={busy}
+        >
+          <SaveFeedbackContent
+            feedback={feedback}
+            progressLabel="正在测试…"
+            onFinished={() => {
+              setRemoveReady(true);
+              setNotice({ text: '连接通过，可以返回 AI 助手开始对话。', success: true });
+            }}
+          >
+            测试并启用
+          </SaveFeedbackContent>
+        </button>
+        {session && removeReady && (
           <button
             type="button"
-            className="me-btn me-btn-secondary"
+            className="me-btn me-btn-secondary me-ai-remove"
             disabled={busy}
             onClick={() => {
               onChange(null);
+              setRemoveReady(false);
               if (keyField.current) keyField.current.value = '';
-              setNotice('已移除当前会话的密钥。');
+              setNotice({ text: '已移除当前会话的密钥。' });
             }}
           >
             移除密钥
           </button>
         )}
-        <button type="submit" className="me-btn me-btn-primary" disabled={busy}>
-          {busy ? '正在测试…' : '测试并启用'}
-        </button>
+        {notice && (
+          <p
+            ref={noticeNode}
+            className="me-inline-notice me-ai-notice"
+            role="status"
+            data-success={notice.success || undefined}
+          >
+            {notice.text}
+          </p>
+        )}
       </div>
-      <p className="me-section-footer">
+      <p className="me-section-footer me-ai-footer">
         测试会发送一条固定的短消息。对话直接发送给 DeepSeek，调用费用由 DeepSeek 收取。
       </p>
-
-      {notice && (
-        <p className="me-inline-notice" role="status">
-          {notice}
-        </p>
-      )}
     </form>
   );
 }

@@ -10,28 +10,22 @@ import {
 import { createPortal } from 'react-dom';
 import {
   AlarmClock,
-  ArrowRight,
   ArrowUp,
   ArrowUpRight,
-  CalendarClock,
   CalendarDays,
   Clock3,
   ListChecks,
-  Plus,
-  ShieldCheck,
   Sparkles,
   Square,
   SquarePen,
 } from 'lucide-react';
-import { formatDate } from '../../src/domain/dates';
-import { Crossfade } from './Crossfade';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
 import { useAssistantScroll } from './assistant-scroll';
 import { AssistantOrb } from './AssistantOrb';
 import { AssistantConversation } from './AssistantConversation';
-import { AssistantHistory, type AssistantMode } from './AssistantHistory';
+import { AssistantHistory } from './AssistantHistory';
 import { assistantSettingsLink } from './navigation';
 import {
   DeepSeekFailure,
@@ -43,22 +37,15 @@ import {
   type DeepSeekSession,
 } from './assistant-deepseek';
 import {
-  assistantKey,
   beginAssistantReply,
-  beginDemoReply,
   deepSeekContext,
   deepSeekHistoryKey,
-  finishDemoReply,
-  newAssistantStore,
+  finishAssistantReply,
   readAssistantStore,
-  resolveDemoAction,
-  sampleRequest,
-  suggestions,
-  type DemoAction,
-  type DemoMessage,
-  type DemoReply,
-  type DemoStore,
-} from './assistant-demo';
+  type AssistantMessage,
+  type AssistantReply,
+  type AssistantStore,
+} from './assistant-conversations';
 import './assistant.css';
 
 const suggestedIcons = [CalendarDays, AlarmClock, ListChecks];
@@ -68,94 +55,17 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-const actionStatuses = {
-  pending: ['待确认', '确认前不会修改任何记录。'],
-  applied: ['已更新', '已保存至本机演示数据。'],
-  cancelled: ['已取消', '演示数据保留原值。'],
-  superseded: ['已替换', '请核对更新后的预览。'],
-  stale: ['已失效', '原截止时间已有变化，请重新生成预览。'],
-} as const;
-
-function ActionCard({
-  action,
-  onDecision,
-}: {
-  action: DemoAction;
-  onDecision: (confirm: boolean) => void;
-}) {
-  const pending = action.status === 'pending';
-  const [label, note] = actionStatuses[action.status];
-  return (
-    <div className="assistant-action">
-      <section className="assistant-card" aria-label="修改任务截止时间">
-        <header className="assistant-card-heading">
-          <CalendarClock aria-hidden="true" />
-          <div>
-            <h3>修改任务截止时间</h3>
-            <p>
-              {action.changes.length} 项演示任务{pending && ' · 尚未保存'}
-            </p>
-          </div>
-          <span className="assistant-action-status" data-status={action.status}>
-            {label}
-          </span>
-        </header>
-        <ul>
-          {action.changes.map((change) => (
-            <li className="assistant-change" key={change.taskId}>
-              <strong>{change.title}</strong>
-              <div>
-                <div>
-                  <span>原截止</span>
-                  <time dateTime={`${change.before}T${change.time}`}>
-                    {formatDate(change.before)} {change.time}
-                  </time>
-                </div>
-                <ArrowRight aria-hidden="true" />
-                <div>
-                  <span>修改后</span>
-                  <time dateTime={`${change.after}T${change.time}`}>
-                    {formatDate(change.after)} {change.time}
-                  </time>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <p className="assistant-action-scope">
-          <ShieldCheck aria-hidden="true" />
-          仅调整演示任务的截止日期
-        </p>
-        {pending && (
-          <div className="assistant-action-buttons">
-            <button type="button" onClick={() => onDecision(false)}>
-              取消
-            </button>
-            <button type="button" onClick={() => onDecision(true)}>
-              确认修改
-            </button>
-          </div>
-        )}
-      </section>
-      <Crossfade view={action.status} className="assistant-action-note">
-        <p role="status">{note}</p>
-      </Crossfade>
-    </div>
-  );
-}
-
-type DemoProgress = { phase: 'waiting' | 'output'; text: string };
-type DemoRun = {
+type AssistantProgress = { phase: 'waiting' | 'output'; text: string };
+type AssistantRun = {
   id: string;
   timer?: number;
-  reply?: DemoReply;
+  reply?: AssistantReply;
   text: string;
   controller?: AbortController;
 };
 
 const incompleteLabels = {
   stopped: '已停止 · 回复未完成',
-  failed: '演示连接失败 · 回复未完成',
   interrupted: '已中断 · 回复未完成',
 } as const;
 
@@ -163,14 +73,10 @@ const ChatMessage = memo(function ChatMessage({
   message,
   animate,
   progress,
-  mode,
-  onDecision,
 }: {
-  message: DemoMessage;
+  message: AssistantMessage;
   animate: boolean;
-  progress?: DemoProgress;
-  mode: AssistantMode;
-  onDecision: (id: string, confirm: boolean) => void;
+  progress?: AssistantProgress;
 }) {
   if (message.role === 'user') {
     return (
@@ -190,22 +96,20 @@ const ChatMessage = memo(function ChatMessage({
       className="assistant-message assistant-reply"
       data-message-id={message.id}
       data-enter={animate || undefined}
-      aria-label={mode === 'live' ? 'DeepSeek 回复' : '演示回复'}
+      aria-label="DeepSeek 回复"
       aria-busy={Boolean(progress)}
     >
       <div className="assistant-reply-text">
         <Sparkles aria-hidden="true" />
         <div>
           {progress?.phase === 'waiting' ? (
-            <p className="assistant-reply-status">
-              {mode === 'live' ? '正在等待 DeepSeek…' : '正在生成演示回复…'}
-            </p>
+            <p className="assistant-reply-status">正在等待 DeepSeek…</p>
           ) : (progress?.text ?? message.text) ? (
             <p>{progress?.text ?? message.text}</p>
           ) : null}
           {!progress && message.incomplete && (
             <p className="assistant-reply-status">
-              {mode === 'live' && message.incomplete === 'failed'
+              {message.incomplete === 'failed'
                 ? Object.hasOwn(deepSeekFailureText, message.failure ?? '')
                   ? deepSeekFailureText[message.failure as DeepSeekFailureCode]
                   : deepSeekFailureText.interrupted
@@ -214,97 +118,30 @@ const ChatMessage = memo(function ChatMessage({
           )}
         </div>
       </div>
-      {mode === 'demo' && message.result && (
-        <section className="assistant-card assistant-result" aria-label={message.result.title}>
-          <header className="assistant-card-heading">
-            <CalendarDays aria-hidden="true" />
-            <div>
-              <h3>{message.result.title}</h3>
-              <p>演示数据</p>
-            </div>
-          </header>
-          {message.result.rows.length ? (
-            <ul>
-              {message.result.rows.map((row, index) => (
-                <li key={`${index}-${row.title}`}>
-                  <strong>{row.title}</strong>
-                  <span>{row.detail}</span>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="assistant-result-empty">此时段暂无演示记录。</p>
-          )}
-          {message.result.note && <p className="assistant-result-note">{message.result.note}</p>}
-        </section>
-      )}
-      {mode === 'demo' && message.action && (
-        <ActionCard
-          action={message.action}
-          onDecision={(confirm) => onDecision(message.id, confirm)}
-        />
-      )}
     </article>
   );
 });
 
-type Panel = 'history' | 'actions';
-
 interface AssistantPageProps {
-  today: string;
   active: boolean;
   header: HTMLElement | null;
-  demoUid?: string;
+  accountId?: string;
   deepSeek: DeepSeekSession | null;
 }
 
-export function AssistantPage(props: AssistantPageProps) {
-  const [selection, setSelection] = useState<{
-    mode: AssistantMode;
-    configured: DeepSeekSession | null;
-  }>(() => ({
-    configured: props.deepSeek,
-    mode:
-      props.deepSeek ||
-      readAssistantStore(scopedDemoKey(deepSeekHistoryKey, props.demoUid))?.threads.length
-        ? 'live'
-        : 'demo',
-  }));
-  if (props.deepSeek !== selection.configured) {
-    setSelection({ configured: props.deepSeek, mode: props.deepSeek ? 'live' : selection.mode });
-  }
-  return (
-    <AssistantChat
-      key={selection.mode}
-      {...props}
-      mode={selection.mode}
-      onModeChange={(mode) => setSelection({ ...selection, mode })}
-    />
-  );
-}
-
-function AssistantChat({
-  today,
-  active,
-  header,
-  demoUid,
-  deepSeek,
-  mode,
-  onModeChange,
-}: AssistantPageProps & { mode: AssistantMode; onModeChange: (mode: AssistantMode) => void }) {
-  const live = mode === 'live';
-  const storageKey = scopedDemoKey(live ? deepSeekHistoryKey : assistantKey, demoUid);
-  const [store, setStore] = useState(
-    () => readAssistantStore(storageKey) ?? newAssistantStore(today),
+export function AssistantPage({ active, header, accountId, deepSeek }: AssistantPageProps) {
+  const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
+  const [store, setStore] = useState<AssistantStore>(
+    () => readAssistantStore(storageKey) ?? { activeId: null, threads: [] },
   );
   const latest = useRef(store);
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [progress, setProgress] = useState<Record<string, DemoProgress>>({});
+  const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
   const [animatedReply, setAnimatedReply] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const runs = useRef(new Map<string, DemoRun>());
+  const runs = useRef(new Map<string, AssistantRun>());
   const starting = useRef<string | null>(null);
   const disposed = useRef(false);
   const compactAnchor = useRef<HTMLDivElement>(null);
@@ -319,12 +156,8 @@ function AssistantChat({
   const activeRun = session && runs.current.get(session.id);
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
-  const hasPending = session?.messages.some(
-    (message) => message.role === 'assistant' && message.action?.status === 'pending',
-  );
-
   useLayoutEffect(() => {
-    if (!active) setPanel(null);
+    if (!active) setHistoryOpen(false);
   }, [active]);
 
   useLayoutEffect(() => {
@@ -397,8 +230,8 @@ function AssistantChat({
 
   const update = useCallback(
     function update(
-      change: (state: DemoStore) => DemoStore,
-      requireSave: 'demo-task' | 'history' | false = false,
+      change: (state: AssistantStore) => AssistantStore,
+      requireSave = false,
       onApplied?: () => void,
       onRejected?: () => void,
     ) {
@@ -419,11 +252,9 @@ function AssistantChat({
           inMemoryOnly.current = true;
           if (!disposed.current)
             setNotice(
-              requireSave === 'demo-task'
-                ? '本机存储不可用，演示任务未更新。'
-                : requireSave === 'history'
-                  ? '本机存储不可用，历史对话未更改。'
-                  : '本机存储不可用，本次对话暂留在页面中。',
+              requireSave
+                ? '本机存储不可用，历史对话未更改。'
+                : '本机存储不可用，本次对话暂留在页面中。',
             );
           if (requireSave) return;
         }
@@ -441,34 +272,22 @@ function AssistantChat({
     [storageKey],
   );
 
-  const activeThreadId = session?.id;
-  const decide = useCallback(
-    (id: string, confirm: boolean) => {
-      if (!activeThreadId) return;
-      update(
-        (current) => resolveDemoAction(current, activeThreadId, id, confirm),
-        confirm ? 'demo-task' : false,
-      );
-    },
-    [activeThreadId, update],
-  );
-
-  function show(next: Panel) {
+  function showHistory() {
     composer.current?.blur();
-    setPanel(next);
+    setHistoryOpen(true);
   }
 
   function select(id: string | null) {
     composer.current?.blur();
     setAnimatedReply(null);
-    setPanel(null);
+    setHistoryOpen(false);
     update((current) => ({ ...current, activeId: id }));
   }
 
   function complete(
     threadId: string,
-    run: DemoRun,
-    incomplete?: DemoReply['incomplete'],
+    run: AssistantRun,
+    incomplete?: AssistantReply['incomplete'],
     failure?: DeepSeekFailureCode,
   ) {
     if (runs.current.get(threadId) !== run) return;
@@ -478,11 +297,11 @@ function AssistantChat({
     run.controller?.abort();
     const reply = run.reply;
     if (reply) {
-      const result: DemoReply = incomplete
+      const result: AssistantReply = incomplete
         ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text, incomplete, failure }
         : reply;
       update(
-        (current) => finishDemoReply(current, threadId, result),
+        (current) => finishAssistantReply(current, threadId, result),
         false,
         clearProgress,
         clearProgress,
@@ -505,7 +324,7 @@ function AssistantChat({
 
   function streamReply(
     threadId: string,
-    run: DemoRun,
+    run: AssistantRun,
     settings: DeepSeekSession,
     context: DeepSeekMessage[],
   ) {
@@ -549,7 +368,7 @@ function AssistantChat({
             : thread,
         ),
       }),
-      'history',
+      true,
     );
   }
 
@@ -562,7 +381,7 @@ function AssistantChat({
         activeId: current.activeId === id ? null : current.activeId,
         threads: current.threads.filter((thread) => thread.id !== id),
       }),
-      'history',
+      true,
       () =>
         setDrafts((current) => {
           const next = { ...current };
@@ -572,31 +391,29 @@ function AssistantChat({
     );
   }
 
-  function send(text: string, simulateFailure = false) {
+  function send(text: string) {
     const value = text.trim();
     if (!active || document.hidden || !value || starting.current) return;
-    if (live && !deepSeek) {
+    if (!deepSeek) {
       setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
       return;
     }
     const threadId = session?.id ?? crypto.randomUUID();
     if (runs.current.has(threadId)) return;
-    const run: DemoRun = { id: crypto.randomUUID(), text: '' };
+    const run: AssistantRun = { id: crypto.randomUUID(), text: '' };
     runs.current.set(threadId, run);
     starting.current = threadId;
     setAnimatedReply(run.id);
     setDrafts((current) => ({ ...current, [draftKey]: '' }));
-    setPanel(null);
+    setHistoryOpen(false);
     let context: DeepSeekMessage[] = [];
     update(
       (current) => {
         if (runs.current.get(threadId) !== run) return current;
         const previous = current.threads.find(({ id }) => id === threadId);
         if (session && !previous) return current;
-        if (live) context = deepSeekContext(previous, value);
-        const started = live
-          ? beginAssistantReply(current, threadId, run.id, value)
-          : beginDemoReply(current, threadId, run.id, value, today);
+        context = deepSeekContext(previous, value);
+        const started = beginAssistantReply(current, threadId, run.id, value);
         run.reply = started.reply;
         return started.store;
       },
@@ -610,29 +427,7 @@ function AssistantChat({
           return;
         }
         setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '' } }));
-        if (live && deepSeek) {
-          streamReply(threadId, run, deepSeek, context);
-          return;
-        }
-        const letters = Array.from(run.reply.text);
-        let shown = 0;
-        const advance = () => {
-          if (runs.current.get(threadId) !== run) return;
-          shown = Math.min(shown + 5, letters.length);
-          run.text = letters.slice(0, shown).join('');
-          if (simulateFailure && shown >= 10) {
-            complete(threadId, run, 'failed');
-          } else if (shown === letters.length) {
-            complete(threadId, run);
-          } else {
-            setProgress((current) => ({
-              ...current,
-              [run.id]: { phase: 'output', text: run.text },
-            }));
-            run.timer = window.setTimeout(advance, 55);
-          }
-        };
-        run.timer = window.setTimeout(advance, 540);
+        streamReply(threadId, run, deepSeek, context);
       },
       () => {
         if (runs.current.get(threadId) !== run) return;
@@ -652,14 +447,14 @@ function AssistantChat({
     <>
       <div className="assistant-toolbar-title">
         <h1>AI 助手</h1>
-        {session && <span>{live ? 'DeepSeek' : '演示对话'}</span>}
+        {session && <span>DeepSeek</span>}
       </div>
       <div className="assistant-toolbar-actions">
         <button
           type="button"
           className="assistant-icon-button"
           aria-label="历史对话"
-          onClick={() => show('history')}
+          onClick={showHistory}
         >
           <Clock3 />
         </button>
@@ -739,8 +534,6 @@ function AssistantChat({
                           session.messages[index + 1]?.id === animatedReply)
                       }
                       progress={progress[message.id]}
-                      mode={mode}
-                      onDecision={decide}
                     />
                   ))}
                 </div>
@@ -750,27 +543,22 @@ function AssistantChat({
                     <div className="assistant-orb-welcome" aria-hidden="true" />
                     <div className="assistant-welcome-labels">
                       <h2>今天想处理什么？</h2>
-                      <p>
-                        {live
-                          ? '与 DeepSeek 对话、写作或梳理思路。'
-                          : '查询任务、规划时间，或者整理待办。'}
-                      </p>
+                      <p>与 DeepSeek 对话、写作或梳理思路。</p>
                     </div>
                   </div>
                   <div className="assistant-suggestions" aria-label="快捷提问">
-                    {(live
-                      ? ['帮我梳理一个学习计划', '询问一个编程问题', '给我几个写作思路']
-                      : suggestions
-                    ).map((text, index) => {
-                      const Icon = suggestedIcons[index];
-                      return (
-                        <button type="button" key={text} onClick={() => send(text)}>
-                          <Icon aria-hidden="true" />
-                          <span>{text}</span>
-                          <ArrowUpRight aria-hidden="true" />
-                        </button>
-                      );
-                    })}
+                    {['帮我梳理一个学习计划', '询问一个编程问题', '给我几个写作思路'].map(
+                      (text, index) => {
+                        const Icon = suggestedIcons[index];
+                        return (
+                          <button type="button" key={text} onClick={() => send(text)}>
+                            <Icon aria-hidden="true" />
+                            <span>{text}</span>
+                            <ArrowUpRight aria-hidden="true" />
+                          </button>
+                        );
+                      },
+                    )}
                   </div>
                 </div>
               )}
@@ -785,7 +573,7 @@ function AssistantChat({
         />
         <AssistantOrb
           active={active}
-          covered={panel !== null}
+          covered={historyOpen}
           threadOpen={Boolean(session)}
           phase={phase || 'idle'}
           compactAnchor={compactAnchor}
@@ -799,9 +587,9 @@ function AssistantChat({
             {notice}
           </p>
         )}
-        {(!session || (live && !deepSeek)) && (
+        {(!session || !deepSeek) && (
           <p className="assistant-model-status">
-            {live && deepSeek ? deepSeekModelLabel(deepSeek.model) : '模型未连接'} ·{' '}
+            {deepSeek ? deepSeekModelLabel(deepSeek.model) : '模型未连接'} ·{' '}
             <a href={assistantSettingsLink}>设置模型</a>
           </p>
         )}
@@ -854,18 +642,6 @@ function AssistantChat({
             composerTap.current = null;
           }}
         >
-          {!session && !live && (
-            <div className="assistant-composer-tools">
-              <button
-                type="button"
-                className="assistant-icon-button"
-                aria-label="打开演示操作"
-                onClick={() => show('actions')}
-              >
-                <Plus />
-              </button>
-            </div>
-          )}
           <div className="assistant-input" data-draft={draft}>
             <textarea
               aria-label="输入消息"
@@ -874,15 +650,7 @@ function AssistantChat({
               ref={composer}
               rows={1}
               maxLength={4000}
-              placeholder={
-                hasPending
-                  ? '继续提问或调整这次修改…'
-                  : session
-                    ? '继续提问…'
-                    : live
-                      ? '发送消息给 DeepSeek…'
-                      : '询问任务、DDL 或日程…'
-              }
+              placeholder={session ? '继续提问…' : '发送消息给 DeepSeek…'}
               value={draft}
               onChange={(event) => {
                 const text = event.target.value;
@@ -923,46 +691,24 @@ function AssistantChat({
         </form>
       </div>
 
-      {active && panel && (
+      {active && historyOpen && (
         <MobileSheet
-          title={panel === 'history' ? '历史对话' : '演示操作'}
-          subtitle={panel === 'actions' ? '演示数据' : null}
+          title="历史对话"
+          subtitle={null}
           swipeToClose
-          onDismiss={() => setPanel(null)}
+          onDismiss={() => setHistoryOpen(false)}
         >
-          {(close) =>
-            panel === 'history' ? (
-              <AssistantHistory
-                threads={store.threads}
-                mode={mode}
-                activeId={session?.id}
-                formatTime={(value) => timestamps.format(new Date(value))}
-                onSelect={(id) => close(() => select(id))}
-                onModeChange={(value) => close(() => onModeChange(value))}
-                onPin={setPinned}
-                onDelete={removeThread}
-                notice={notice}
-              />
-            ) : (
-              <div className="assistant-sheet-copy">
-                <p>查看两项任务的截止日期如何调整。确认后仅更新本机演示数据。</p>
-                <button
-                  type="button"
-                  className="workbench-detail-button"
-                  onClick={() => close(() => send(sampleRequest))}
-                >
-                  演示批量推迟截止日期
-                </button>
-                <button
-                  type="button"
-                  className="assistant-demo-failure"
-                  onClick={() => close(() => send('看看今天有哪些安排', true))}
-                >
-                  体验回复中断
-                </button>
-              </div>
-            )
-          }
+          {(close) => (
+            <AssistantHistory
+              threads={store.threads}
+              activeId={session?.id}
+              formatTime={(value) => timestamps.format(new Date(value))}
+              onSelect={(id) => close(() => select(id))}
+              onPin={setPinned}
+              onDelete={removeThread}
+              notice={notice}
+            />
+          )}
         </MobileSheet>
       )}
     </div>

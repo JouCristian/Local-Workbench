@@ -51,25 +51,68 @@ export async function checkLiveAssistant(browser, origin, options) {
     }
     async function swipe(row) {
       await row.scrollIntoViewIfNeeded();
-      const bounds = await row.boundingBox();
-      const y = bounds.y + bounds.height / 2;
-      await page.mouse.move(bounds.x + bounds.width - 24, y);
-      await page.mouse.down();
-      await page.mouse.move(bounds.x + bounds.width - 168, y, { steps: 8 });
-      await page.mouse.up();
+      const drag = await row.evaluate((element) => {
+        const target = element.querySelector('[data-thread-id]');
+        const bounds = target.getBoundingClientRect();
+        const x = bounds.x + bounds.width / 2;
+        const y = bounds.y + bounds.height / 2;
+        const dispatch = (type, dx) => {
+          const point = { identifier: 12, clientX: x + dx, clientY: y, target };
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperties(event, {
+            touches: { value: type === 'touchend' ? [] : [point] },
+            changedTouches: { value: [point] },
+          });
+          return !target.dispatchEvent(event);
+        };
+        dispatch('touchstart', 0);
+        const claimed = dispatch('touchmove', -40);
+        const track = element.querySelector('.assistant-history-slide');
+        const offset = new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
+        dispatch('touchend', -40);
+        return { claimed, offset };
+      });
+      assert.deepEqual(
+        drag,
+        { claimed: true, offset: -40 },
+        'native touch follows the finger before release',
+      );
       await row.locator('[inert]').waitFor({ state: 'detached' });
+      assert.equal(
+        await row.locator('.assistant-history-slide').evaluate(
+          (track) =>
+            track
+              .getAnimations()
+              .find(({ effect }) => effect.getTiming().duration >= 570)
+              ?.effect.getTiming().easing,
+        ),
+        'cubic-bezier(0.22, 1, 0.36, 1)',
+      );
     }
 
+    await page.addInitScript((key) => {
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, 'legacy-demo-history');
+    }, demoKey);
     await page.goto(`${origin}/#/assistant`);
-    await button('看看今天有哪些安排').tap();
-    await page.getByRole('region', { name: '今天的安排' }).waitFor();
-    assert.equal(requests.length, 0, 'demo queries stay local');
-    await button('新建对话').tap();
+    await send('检查未配置时的提示');
+    await page.getByText('请先在「AI 模型与 API」中启用 DeepSeek。').waitFor();
+    assert.equal(requests.length, 0);
     await page.getByRole('link', { name: '设置模型' }).tap();
     const settings = page.getByRole('heading', { name: 'AI 模型与 API' });
     await settings.waitFor();
     const key = page.getByLabel('API Key', { exact: true });
     const model = page.getByRole('combobox', { name: '模型' });
+    await model.focus();
+    assert.equal(await model.evaluate((control) => getComputedStyle(control).outlineStyle), 'none');
+    await key.focus();
+    assert.equal(await key.evaluate((control) => getComputedStyle(control).outlineStyle), 'none');
+    const actionWidth = await page
+      .locator('.me-ai-enable')
+      .evaluate(
+        (action) =>
+          action.getBoundingClientRect().width / action.parentElement.getBoundingClientRect().width,
+      );
+    assert(actionWidth > 0.98, 'primary action spans the whole column');
     await key.fill('sk-workbench-invalid-fixture');
     await button('测试并启用').tap();
     await page
@@ -81,6 +124,13 @@ export async function checkLiveAssistant(browser, origin, options) {
     await key.fill(fixtureKey);
     await button('测试并启用').tap();
     await page.getByText('DeepSeek 已启用').waitFor();
+    await page.locator('.me-ai-enable[data-feedback="drawing"]').waitFor();
+    assert.equal(await button('移除密钥').count(), 0);
+    await button('移除密钥').waitFor();
+    const success = page.getByText('连接通过，可以返回 AI 助手开始对话。', { exact: true });
+    await success.waitFor();
+    assert(await success.evaluate((element) => element.getAnimations().length > 0));
+    await success.waitFor({ state: 'detached', timeout: 8000 });
     assert.equal(await key.inputValue(), '');
     await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
     await page
@@ -155,7 +205,10 @@ export async function checkLiveAssistant(browser, origin, options) {
     await dialog.getByRole('button', { name: '确认删除', exact: true }).tap();
     await row(secondId).waitFor({ state: 'detached' });
     assert.equal((await read()).activeId, null);
-    assert.equal((await read(demoKey)).threads.length, 1);
+    assert.equal(
+      await page.evaluate((key) => localStorage.getItem(key), demoKey),
+      'legacy-demo-history',
+    );
     assert.equal(
       await page.evaluate(
         (secret) =>

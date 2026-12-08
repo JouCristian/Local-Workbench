@@ -357,10 +357,9 @@ function WorkspaceShell({
         return (
           <AssistantPage
             key={demoUid ?? 'demo'}
-            today={today}
             active={active}
             header={assistantHeader}
-            demoUid={demoUid}
+            accountId={demoUid}
             deepSeek={deepSeek}
           />
         );
