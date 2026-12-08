@@ -40,6 +40,7 @@ import { SchedulePage } from './DaySchedule';
 import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './ScheduleEditor';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
+import type { DeepSeekSession } from './assistant-deepseek';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { emptyWorkspace, useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
@@ -159,6 +160,7 @@ export function App() {
 
   const workspace = (
     <WorkspaceShell
+      key={cloud.status === 'ready' ? cloud.profile.id : 'demo'}
       preferences={preferences}
       resolvedTheme={resolvedTheme}
       updatePreferences={updatePreferences}
@@ -196,6 +198,12 @@ function WorkspaceShell({
   const workspace: WorkspaceView =
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
+  const [deepSeek, setDeepSeek] = useState<DeepSeekSession | null>(null);
+  useLayoutEffect(() => {
+    const clear = () => setDeepSeek(null);
+    window.addEventListener('pagehide', clear);
+    return () => window.removeEventListener('pagehide', clear);
+  }, []);
   const [scrolled, setScrolled] = useState(false);
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
   const monthDay = useRef<string | undefined>(undefined);
@@ -251,7 +259,11 @@ function WorkspaceShell({
         (routeTransition.animateTab ||
           activeTabForScreen(current.screen, current.installFrom) !== tab),
     });
-  } else if (current.date !== route.date || current.installFrom !== installFrom) {
+  } else if (
+    current.date !== route.date ||
+    current.installFrom !== installFrom ||
+    current.fromAssistant !== route.fromAssistant
+  ) {
     setRouteTransition({ ...routeTransition, current: route });
   }
 
@@ -271,6 +283,7 @@ function WorkspaceShell({
   function backLink(page: Route) {
     if (page.screen === 'month' || page.screen === 'schedule-editor')
       return scheduleLink(page.date);
+    if (page.fromAssistant) return tabLinks.assistant;
     if (isMeSubscreen(page.screen)) return tabLinks.me;
     if (page.screen !== 'install') return undefined;
     if (page.installFrom === 'device') return meLinks['me-device'];
@@ -348,6 +361,7 @@ function WorkspaceShell({
             active={active}
             header={assistantHeader}
             demoUid={demoUid}
+            deepSeek={deepSeek}
           />
         );
       case 'me':
@@ -365,7 +379,7 @@ function WorkspaceShell({
           />
         );
       case 'me-ai':
-        return <AiSettingsPage />;
+        return <AiSettingsPage active={active} session={deepSeek} onChange={setDeepSeek} />;
       case 'me-data':
         return <DataSyncPage workspace={workspace} />;
       case 'me-device':
@@ -386,11 +400,13 @@ function WorkspaceShell({
       : screenTitle['schedule-editor'];
     const backHref = backLink(page);
     const headerScrolled = active ? scrolled : routeTransition.previousScrolled;
-    const backLabel = meSubpage
-      ? '我的'
-      : screen === 'install' && installFrom === 'device'
-        ? '安装与设备'
-        : '返回';
+    const backLabel = page.fromAssistant
+      ? 'AI 助手'
+      : meSubpage
+        ? '我的'
+        : screen === 'install' && installFrom === 'device'
+          ? '安装与设备'
+          : '返回';
     return screen === 'today' ? (
       <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
     ) : screen === 'schedule' ? (

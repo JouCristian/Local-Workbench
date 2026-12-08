@@ -26,6 +26,7 @@ export const meLinks: Record<MeSubscreen, string> = {
   'me-device': '#/me/device',
   'me-about': '#/me/about',
 };
+export const assistantSettingsLink = `${meLinks['me-ai']}?from=assistant`;
 
 export const scheduleLink = (date: string) => `#/schedule?date=${date}`;
 export const monthLink = (date: string) => `#/schedule/month?date=${date}`;
@@ -106,5 +107,6 @@ export function readLocation(hash: string, today: string) {
     screen: Object.hasOwn(screens, path) ? screens[path] : 'today',
     date: valid ? requested : today,
     installFrom,
+    fromAssistant: path === '/me/ai' && fromParam === 'assistant',
   };
 }

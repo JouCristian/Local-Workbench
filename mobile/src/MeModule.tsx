@@ -3,7 +3,6 @@ import {
   Activity,
   AppWindow,
   AtSign,
-  Box,
   Camera,
   Check,
   ChevronRight,
@@ -12,7 +11,6 @@ import {
   CloudOff,
   CreditCard,
   Database,
-  EyeOff,
   FileCode2,
   FileInput,
   FileOutput,
@@ -41,6 +39,15 @@ import { MobileSheet } from './MobileSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { meLinks } from './navigation';
+import {
+  DeepSeekFailure,
+  deepSeekModelLabel,
+  deepSeekModels,
+  streamDeepSeek,
+  validDeepSeekKey,
+  type DeepSeekModel,
+  type DeepSeekSession,
+} from './assistant-deepseek';
 import { openInstallPrompt, useInstallPrompt, useOfflineReady } from './platform';
 import {
   accentOptions,
@@ -1794,122 +1801,167 @@ export function AppearancePage({
 /* -------------------------------------------------------------------------- */
 /* 图 4：AI 模型与 API                                                         */
 /* -------------------------------------------------------------------------- */
-export function AiSettingsPage() {
-  const [infoSheet, setInfoSheet] = useState<'provider' | 'model' | 'endpoint' | null>(null);
-  const [actionNotice, setActionNotice] = useState('');
+export function AiSettingsPage({
+  active,
+  session,
+  onChange,
+}: {
+  active: boolean;
+  session: DeepSeekSession | null;
+  onChange: (session: DeepSeekSession | null) => void;
+}) {
+  const keyField = useRef<HTMLInputElement>(null);
+  const request = useRef<AbortController>(null);
+  const [model, setModel] = useState<DeepSeekModel>(session?.model ?? deepSeekModels[0].id);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
-  const sheetCopy = {
-    provider: {
-      title: '服务提供商',
-      body: '桌面端当前支持 DeepSeek 服务。移动端模型接入将在后续版本中开发，暂不发起外部模型请求。',
-    },
-    model: {
-      title: '模型名称',
-      body: '默认预设为 deepseek-chat（预览占位）。移动端开放 API 接入后可自由选择对话模型。',
-    },
-    endpoint: {
-      title: 'API 地址',
-      body: '默认使用服务商官方接口地址。移动端暂未开放自定义端点与在线连接。',
-    },
-  } as const;
+  useEffect(() => {
+    if (!active) return;
+    const abort = () => {
+      request.current?.abort();
+      if (keyField.current) keyField.current.value = '';
+    };
+    const onVisibility = () => {
+      if (document.hidden) abort();
+    };
+    window.addEventListener('pagehide', abort);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      abort();
+      window.removeEventListener('pagehide', abort);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [active]);
+
+  async function enable(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (request.current || !active) return;
+    const key = keyField.current?.value.trim() || session?.key || '';
+    if (!validDeepSeekKey(key)) {
+      setNotice('请输入有效的 DeepSeek API Key。');
+      return;
+    }
+    if (keyField.current) {
+      keyField.current.value = '';
+      keyField.current.blur();
+    }
+    const next = { key, model };
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    setNotice('正在测试 DeepSeek 流式连接…');
+    try {
+      await streamDeepSeek(
+        next,
+        [{ role: 'user', content: 'Reply with the single word OK.' }],
+        controller.signal,
+        () => {},
+        24,
+      );
+      if (controller.signal.aborted) return;
+      onChange(next);
+      setNotice('连接通过，可以返回 AI 助手开始对话。');
+    } catch (error) {
+      setNotice(
+        controller.signal.aborted
+          ? '已取消连接测试。'
+          : error instanceof DeepSeekFailure
+            ? error.message
+            : '暂时无法连接 DeepSeek。',
+      );
+    } finally {
+      request.current = null;
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="me-page me-subpage">
+    <form className="me-page me-subpage" onSubmit={enable} autoComplete="off">
       <div className="me-status-banner">
         <span className="me-banner-icon me-tone-blue" aria-hidden="true">
           <Sparkles />
         </span>
         <div className="me-banner-copy">
-          <strong>尚未连接 AI 服务</strong>
-          <p>添加自己的 API Key，启用工作台助手</p>
+          <strong>{session ? 'DeepSeek 已启用' : '尚未连接 AI 服务'}</strong>
+          <p>{session ? deepSeekModelLabel(session.model) : '输入 API Key 后可开始真实对话'}</p>
         </div>
-        <span className="me-banner-tag">未开放</span>
       </div>
 
       <SettingsGroup title="模型配置">
-        <SettingsRow
-          icon={<Layers />}
-          label="服务提供商"
-          value="DeepSeek"
-          onClick={() => setInfoSheet('provider')}
-          chevron
-        />
-        <SettingsRow
-          icon={<Box />}
-          label="模型名称"
-          value="deepseek-chat"
-          onClick={() => setInfoSheet('model')}
-          chevron
-        />
-        <SettingsRow
-          icon={<Link2 />}
-          label="API 地址"
-          value="默认地址"
-          onClick={() => setInfoSheet('endpoint')}
-          chevron
-        />
+        <SettingsRow icon={<Layers />} label="服务提供商" value="DeepSeek" />
+        <SettingsRow icon={<Link2 />} label="API 地址" value="api.deepseek.com" />
+        <label className="me-ai-model">
+          <span>模型</span>
+          <select
+            value={model}
+            onChange={(event) => {
+              const selected = deepSeekModels.find(({ id }) => id === event.target.value);
+              if (selected) setModel(selected.id);
+            }}
+            disabled={busy}
+          >
+            {deepSeekModels.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
       </SettingsGroup>
 
       <section className="me-section">
         <h2 className="me-section-title">访问密钥</h2>
         <div className="me-card me-key-card">
-          <div className="me-key-field" aria-disabled="true">
+          <div className="me-key-field">
             <Lock className="me-key-icon" aria-hidden="true" />
             <input
               type="password"
-              value=""
-              disabled
-              readOnly
-              aria-label="API Key（暂未开放）"
-              placeholder="移动端暂未开放 API Key 配置"
+              ref={keyField}
+              disabled={busy}
+              maxLength={260}
+              aria-label="API Key"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder={session ? '输入新密钥以替换' : '粘贴 DeepSeek API Key'}
             />
-            <span className="me-key-eye" aria-hidden="true">
-              <EyeOff />
-            </span>
           </div>
         </div>
-        <p className="me-section-footer">请妥善保管密钥，避免在共享设备上保存。</p>
+        <p className="me-section-footer">
+          密钥仅保存在本次运行的内存中。重开应用或退出登录后需重新输入。
+        </p>
       </section>
 
       <div className="me-action-pair">
-        <button
-          type="button"
-          className="me-btn me-btn-secondary"
-          onClick={() =>
-            setActionNotice('移动端暂未开放真实 AI 服务连接，当前请在「AI 助手」体验本机演示。')
-          }
-        >
-          测试连接
-        </button>
-        <button
-          type="button"
-          className="me-btn me-btn-primary"
-          onClick={() =>
-            setActionNotice('移动端暂未开放保存 API Key，后续接入安全存储后将开启此功能。')
-          }
-        >
-          保存配置
+        {session && (
+          <button
+            type="button"
+            className="me-btn me-btn-secondary"
+            disabled={busy}
+            onClick={() => {
+              onChange(null);
+              if (keyField.current) keyField.current.value = '';
+              setNotice('已移除当前会话的密钥。');
+            }}
+          >
+            移除密钥
+          </button>
+        )}
+        <button type="submit" className="me-btn me-btn-primary" disabled={busy}>
+          {busy ? '正在测试…' : '测试并启用'}
         </button>
       </div>
-      <p className="me-section-footer">模型调用费用由所选服务商收取。</p>
+      <p className="me-section-footer">
+        测试会发送一条固定的短消息。对话直接发送给 DeepSeek，调用费用由 DeepSeek 收取。
+      </p>
 
-      {actionNotice && (
+      {notice && (
         <p className="me-inline-notice" role="status">
-          {actionNotice}
+          {notice}
         </p>
       )}
-
-      {infoSheet && (
-        <MobileSheet
-          title={sheetCopy[infoSheet].title}
-          subtitle="暂未开放"
-          swipeToClose
-          onDismiss={() => setInfoSheet(null)}
-        >
-          <p className="me-sheet-text">{sheetCopy[infoSheet].body}</p>
-        </MobileSheet>
-      )}
-    </div>
+    </form>
   );
 }
 

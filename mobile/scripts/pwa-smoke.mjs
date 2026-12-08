@@ -6,6 +6,7 @@ import { build, preview } from 'vite';
 import { chromium, devices, webkit } from 'playwright';
 import { checkAssistant } from './assistant-smoke.mjs';
 import { checkAssistantKeyboard } from './assistant-keyboard-smoke.mjs';
+import { checkLiveAssistant } from './assistant-live-smoke.mjs';
 import { writeServiceWorker } from './build-sw.mjs';
 
 const useWebKit = process.argv.includes('--webkit');
@@ -723,12 +724,12 @@ try {
   await page.goBack();
   await heading('我的').waitFor();
 
-  // 3) AI 模型与 API 子页：明确未开放，点击诚实反馈不伪造成功
+  // 3) AI 模型与 API 子页：空密钥时在应用内给出校验结果
   await page.getByRole('link', { name: /AI 模型与 API/ }).tap();
   await heading('AI 模型与 API').waitFor();
   assert.equal(await page.getByRole('navigation', { name: '主要导航' }).count(), 0);
-  await page.getByRole('button', { name: '测试连接', exact: true }).tap();
-  await page.getByText(/暂未开放真实 AI 服务连接/).waitFor();
+  await page.getByRole('button', { name: '测试并启用', exact: true }).tap();
+  await page.getByText('请输入有效的 DeepSeek API Key。', { exact: true }).waitFor();
   await page.getByRole('link', { name: '我的', exact: true }).tap();
   await heading('我的').waitFor();
 
@@ -1030,6 +1031,7 @@ try {
   await standaloneSheet.waitFor({ state: 'hidden' });
   assert.deepEqual(errors, []);
   await checkAssistant(browser, origin, contextOptions);
+  await checkLiveAssistant(browser, origin, contextOptions);
   for (const standalone of [false, true]) {
     await checkAssistantKeyboard(browser, origin, contextOptions, standalone);
   }

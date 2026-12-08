@@ -921,8 +921,7 @@
   background: var(--me-field-bg);
 }
 
-.me-key-icon,
-.me-key-eye {
+.me-key-icon {
   display: grid;
   flex: none;
   place-items: center;
@@ -934,12 +933,6 @@
   height: 18px;
 }
 
-.me-key-eye svg {
-  width: 19px;
-  height: 19px;
-  opacity: 0.55;
-}
-
 .me-key-field input {
   flex: 1;
   min-width: 0;
@@ -947,11 +940,34 @@
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 0.9375rem;
+  font-size: 1rem;
 }
 
 .me-key-field input::placeholder {
   color: var(--text-tertiary);
+}
+
+.me-ai-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding-inline: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.me-ai-model select {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.me-key-field:focus-within {
+  border-color: var(--accent);
 }
 
 .me-action-pair {

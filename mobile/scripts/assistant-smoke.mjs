@@ -69,10 +69,10 @@ export async function checkAssistant(browser, origin, options) {
     await button('关闭详情').tap();
     await dialog.waitFor({ state: 'hidden' });
 
-    await button('前往设置').tap();
-    await dialog.getByText('模型未连接', { exact: true }).waitFor();
-    await button('关闭详情').tap();
-    await dialog.waitFor({ state: 'hidden' });
+    await page.getByRole('link', { name: '设置模型', exact: true }).tap();
+    await page.getByRole('heading', { name: 'AI 模型与 API' }).waitFor();
+    await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
+    await welcome.waitFor();
 
     await button('看看今天有哪些安排').tap();
     await button('停止生成').waitFor();

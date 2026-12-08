@@ -416,6 +416,7 @@
   padding-top: 1px;
   font-size: 0.9375rem;
   line-height: 1.5;
+  white-space: pre-wrap;
 }
 
 .assistant-reply-text .assistant-reply-status {
@@ -648,16 +649,19 @@
   text-align: center;
 }
 
-.assistant-model-status button {
+.assistant-model-status a {
+  display: inline-grid;
+  align-items: center;
   min-height: 28px;
   padding: 0 2px;
   border: 0;
   background: transparent;
   color: var(--assistant-accent-text);
+  text-decoration: none;
   cursor: pointer;
 }
 
-.assistant-model-status button:active {
+.assistant-model-status a:active {
   text-decoration: underline;
 }
 
@@ -804,48 +808,159 @@
   background: var(--fill-press);
 }
 
-.assistant-history li + li {
+.assistant-history-modes {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: var(--bg-segment);
+}
+
+.assistant-history-modes button {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.assistant-history-modes button[aria-pressed='true'] {
+  background: var(--bg-segment-thumb);
+  color: var(--text-primary);
+}
+
+.assistant-history-row {
+  position: relative;
+  overflow: clip;
+  touch-action: pan-y;
+}
+
+.assistant-history-row + .assistant-history-row {
   border-top: 1px solid var(--border-strong);
 }
 
-.assistant-history button {
+.assistant-history-slide {
+  position: relative;
   display: flex;
-  width: 100%;
+  align-items: center;
+  background: var(--bg-surface);
+  transition: transform 300ms var(--ease-ios-decel);
+}
+
+.assistant-history-row[data-revealed] .assistant-history-slide {
+  transform: translateX(calc(-1 * var(--assistant-reveal-width)));
+}
+
+.assistant-history-row[data-dragging] .assistant-history-slide {
+  transition: none;
+}
+
+.assistant-history-actions {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--assistant-reveal-width);
+  display: flex;
+}
+
+.assistant-history-actions button {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border: 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.assistant-history-actions button:last-child,
+.assistant-action-buttons .assistant-delete-confirm-button {
+  background: #bf3038;
+  color: white;
+}
+
+.assistant-history-actions svg {
+  width: 16px;
+  height: 16px;
+}
+
+.assistant-delete-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.assistant-history-open,
+.assistant-history-more {
+  display: flex;
   min-height: 50px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 5px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: pan-y;
 }
 
-.assistant-history button:active {
-  background: var(--fill-press);
+.assistant-history-open {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 5px;
 }
 
-.assistant-history button span {
-  display: grid;
-  gap: 3px;
-}
-
-.assistant-history button small,
-.assistant-history button svg {
+.assistant-history-more {
+  width: 44px;
+  flex: none;
+  justify-content: center;
+  padding: 0;
   color: var(--text-secondary);
 }
 
-.assistant-history button svg {
+.assistant-history-open:active,
+.assistant-history-more:active {
+  background: var(--fill-press);
+}
+
+.assistant-history-open > span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.assistant-history-open strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-history-open small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.assistant-history-open svg,
+.assistant-history-more svg {
   width: 16px;
   height: 16px;
   flex: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .assistant-history-slide {
+    transition: none;
+  }
   .assistant-orb,
   .assistant-orb-fallback,
   .assistant-orb .assistant-orb-shader {
@@ -872,6 +987,10 @@
 }
 
 :root:is([data-reduced-motion], [data-page-transition='off']) .assistant-orb {
+  transition: none;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off']) .assistant-history-slide {
   transition: none;
 }
 

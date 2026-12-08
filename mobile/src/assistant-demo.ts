@@ -2,8 +2,10 @@ import { z } from 'zod/mini';
 import { addDays, dayDistance, formatDate, scheduleTime } from '../../src/domain/dates';
 import type { Task } from '../../src/domain/model';
 import { demoDate, scheduleDemo } from './schedule-demo';
+import type { DeepSeekMessage } from './assistant-deepseek';
 
 export const assistantKey = 'workbench:mobile-assistant-demo:v1';
+export const deepSeekHistoryKey = 'workbench:mobile-assistant-deepseek:v1';
 export const sampleRequest = '把宣讲会 PPT 和数据库实验报告的截止时间都推迟两天。';
 export const suggestions = [
   '看看今天有哪些安排',
@@ -36,12 +38,14 @@ const messageSchema = z.discriminatedUnion('role', [
     role: z.literal('assistant'),
     text: z.string(),
     incomplete: z.optional(z.enum(['stopped', 'failed', 'interrupted'])),
+    failure: z.optional(z.string()),
     action: z.optional(actionSchema),
     result: z.optional(resultSchema),
   }),
 ]);
 const threadSchema = z.object({
   id: z.string(),
+  pinnedAt: z.optional(z.iso.datetime()),
   messages: z.array(messageSchema).check(z.minLength(1)),
 });
 const storeSchema = z.object({
@@ -225,20 +229,55 @@ export function beginDemoReply(
 ): { store: DemoStore; reply: DemoReply } {
   const thread = store.threads.find(({ id }) => id === threadId);
   const reply = replyTo(text, store, thread, today);
+  const started = beginAssistantReply(store, threadId, requestId, text);
+  return { store: started.store, reply: { ...started.reply, ...reply } };
+}
+
+export function beginAssistantReply(
+  store: DemoStore,
+  threadId: string,
+  requestId: string,
+  text: string,
+): { store: DemoStore; reply: DemoReply } {
+  const thread = store.threads.find(({ id }) => id === threadId);
   const at = new Date().toISOString();
+  const reply = { id: requestId, at, role: 'assistant', text: '' } as const;
   const messages: DemoMessage[] = [
     ...(thread?.messages ?? []),
     { id: crypto.randomUUID(), at, role: 'user', text },
-    { id: requestId, at, role: 'assistant', text: '', incomplete: 'interrupted' },
+    { ...reply, incomplete: 'interrupted' },
   ];
   return {
     store: {
       ...store,
       activeId: threadId,
-      threads: [{ id: threadId, messages }, ...store.threads.filter(({ id }) => id !== threadId)],
+      threads: [
+        { ...thread, id: threadId, messages },
+        ...store.threads.filter(({ id }) => id !== threadId),
+      ],
     },
-    reply: { id: requestId, at, role: 'assistant', ...reply },
+    reply,
   };
+}
+
+export function deepSeekContext(thread: DemoThread | undefined, prompt: string): DeepSeekMessage[] {
+  const messages = thread?.messages ?? [];
+  const context: DeepSeekMessage[] = [{ role: 'user', content: prompt }];
+  let remaining = 24_000 - prompt.length;
+  for (let i = messages.length - 1; i > 0 && context.length < 25; i--) {
+    const reply = messages[i];
+    const user = messages[i - 1];
+    if (reply.role !== 'assistant' || reply.incomplete || !reply.text || user.role !== 'user')
+      continue;
+    remaining -= reply.text.length + user.text.length;
+    if (remaining < 0) break;
+    context.unshift(
+      { role: 'user', content: user.text },
+      { role: 'assistant', content: reply.text },
+    );
+    i--;
+  }
+  return context;
 }
 
 export function finishDemoReply(store: DemoStore, threadId: string, reply: DemoReply): DemoStore {
