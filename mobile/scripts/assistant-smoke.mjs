@@ -18,6 +18,7 @@ export async function checkAssistant(browser, origin, options) {
     const dialog = page.getByRole('dialog');
     const store = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), key);
     const cards = page.getByRole('region', { name: '修改任务截止时间' });
+    const orb = page.locator('.assistant-orb');
 
     async function createConversation() {
       await button('新建对话').tap();
@@ -38,6 +39,15 @@ export async function checkAssistant(browser, origin, options) {
     }
 
     await welcome.waitFor();
+    const originalOrb = await orb.elementHandle();
+    await orb.evaluate((element) => {
+      if (element.style.visibility !== 'visible') throw new Error('Welcome orb is not positioned');
+      const animate = element.animate.bind(element);
+      element.animate = (frames, options) => {
+        element.dataset.testTravel ??= String(options.duration);
+        return animate(frames, options);
+      };
+    });
     assert(await button('发送消息').isDisabled());
     await button('历史对话').tap();
     await dialog.getByText('发送第一条消息后，对话会显示在这里。').waitFor();
@@ -50,6 +60,13 @@ export async function checkAssistant(browser, origin, options) {
     await dialog.waitFor({ state: 'hidden' });
 
     await button('看看今天有哪些安排').tap();
+    await button('停止生成').waitFor();
+    assert.equal(
+      await orb.getAttribute('data-test-travel'),
+      '760',
+      'the orb uses the desktop timing',
+    );
+    assert(await orb.evaluate((element, original) => element === original, originalOrb));
     const query = page.getByRole('region', { name: '今天的安排' });
     await query.getByText('整理宣讲会资料', { exact: true }).waitFor();
     assert.equal(await query.getByRole('listitem').count(), 3);
@@ -73,6 +90,15 @@ export async function checkAssistant(browser, origin, options) {
     await send(request, true);
     await cards.getByText('待确认', { exact: true }).waitFor();
     const newerId = (await store()).activeId;
+    await field.fill('对话草稿');
+    await button('历史对话').tap();
+    await dialog.locator(`button[data-thread-id="${olderId}"]`).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await field.inputValue(), '');
+    await button('历史对话').tap();
+    await dialog.locator(`button[data-thread-id="${newerId}"]`).tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await field.inputValue(), '对话草稿');
     await send('改成推迟三天');
     await cards.getByText('已替换', { exact: true }).waitFor();
     const pending = cards.filter({ hasText: '待确认' });
@@ -136,6 +162,59 @@ export async function checkAssistant(browser, origin, options) {
       'none',
     );
     assert.deepEqual(Object.values((await store()).deadlines), ['2026-12-04', '2026-12-04']);
+
+    await createConversation();
+    await send(request);
+    await button('停止生成').tap();
+    await page.getByText('已停止 · 回复未完成', { exact: true }).waitFor();
+    assert.equal(await cards.count(), 0, 'a stopped reply cannot reveal an operation');
+    assert.equal((await store()).threads[0].messages.at(-1).incomplete, 'stopped');
+    assert((await orb.getAttribute('data-static')) !== null);
+    assert.equal(await orb.evaluate((element) => element.getAnimations().length), 0);
+
+    await createConversation();
+    await button('打开演示操作').tap();
+    await dialog.getByRole('button', { name: '体验回复中断' }).tap();
+    await page.getByText('演示连接失败 · 回复未完成', { exact: true }).waitFor();
+    const failed = (await store()).threads[0].messages.at(-1);
+    assert.equal(failed.incomplete, 'failed');
+    assert(failed.text.length > 0);
+
+    await createConversation();
+    await send('看看今天有哪些安排');
+    await button('停止生成').waitFor();
+    const backgroundThread = (await store()).activeId;
+    await createConversation();
+    await page.waitForFunction(
+      ({ key, backgroundThread }) => {
+        const state = JSON.parse(localStorage.getItem(key));
+        return state.threads.find(({ id }) => id === backgroundThread)?.messages.at(-1).result;
+      },
+      { key, backgroundThread },
+    );
+    assert(await welcome.isVisible(), 'reply in the previous thread cannot activate it');
+    assert.equal(await orb.getAttribute('data-phase'), 'idle');
+
+    await send('看看今天有哪些安排');
+    await page.waitForFunction(
+      () => document.querySelector('.assistant-orb')?.dataset.phase === 'output',
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.getByText('已中断 · 回复未完成', { exact: true }).waitFor();
+    const interrupted = (await store()).threads[0].messages.at(-1);
+    assert(interrupted.text.length > 0 && !interrupted.result);
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    assert.equal(
+      await button('停止生成').count(),
+      0,
+      'returning to foreground cannot replay a request',
+    );
     assert.deepEqual(errors, []);
   } finally {
     await context.close();

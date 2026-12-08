@@ -38,6 +38,7 @@ interface StrandsProps {
   lightMode?: boolean;
   maxDevicePixelRatio?: number;
   maxFps?: number;
+  onRenderReady?: (ready: boolean) => void;
   className?: string;
   style?: React.CSSProperties;
 }
@@ -464,11 +465,14 @@ export default function Strands({
   lightMode = false,
   maxDevicePixelRatio = 2,
   maxFps = 60,
+  onRenderReady,
   className = '',
   style,
 }: StrandsProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const wakeRef = useRef<(() => void) | null>(null);
+  const readyCallback = useRef(onRenderReady);
+  readyCallback.current = onRenderReady;
   const propsRef = useRef<StrandsConfig>({} as StrandsConfig);
   propsRef.current = {
     colors,
@@ -717,6 +721,7 @@ export default function Strands({
       container.dataset.mode = p.mode;
     };
 
+    let rendered = false;
     const draw = () => {
       if (st.lost || !program) return;
       const p = propsRef.current;
@@ -761,6 +766,10 @@ export default function Strands({
       gl.uniform1f(loc.uOpacity, p.opacity);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (!rendered) {
+        rendered = true;
+        readyCallback.current?.(true);
+      }
     };
 
     const frame = (now: number) => {
@@ -890,13 +899,15 @@ export default function Strands({
     const onLost = (e: Event) => {
       e.preventDefault();
       st.lost = true;
+      rendered = false;
+      readyCallback.current?.(false);
       if (st.raf) cancelAnimationFrame(st.raf);
       st.raf = 0;
     };
 
     const onRestored = () => {
-      st.lost = false;
-      if (setup()) wake();
+      st.lost = !setup();
+      if (!st.lost) wake();
     };
 
     canvas.addEventListener('webglcontextlost', onLost);

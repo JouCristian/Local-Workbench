@@ -3,58 +3,66 @@ import { useLayoutEffect, useRef } from 'react';
 const followDistance = 64;
 export const assistantScrollSyncEvent = 'workbench:assistant-scroll-sync';
 
-interface ReadingAnchor {
-  message: Element;
-  offset: number;
+interface ReadingPosition {
+  following: boolean;
+  messageId?: string;
+  offset?: number;
 }
 
-function findAnchor(area: HTMLElement): ReadingAnchor | undefined {
-  const messages = area.querySelector(
-    '.content-fade-layer:not([inert]) > .assistant-chat',
-  )?.children;
-  if (!messages?.length) return;
+function activeMessages(pane: Element) {
+  return pane.querySelector('.content-fade-layer:not([inert]) > .assistant-chat')?.children;
+}
 
-  const viewportTop = area.getBoundingClientRect().top;
+function findAnchor(pane: Element, top: number) {
+  const messages = activeMessages(pane);
+  if (!messages?.length) return;
   let first = 0;
   let end = messages.length;
   while (first < end) {
     const middle = Math.floor((first + end) / 2);
-    if (messages[middle].getBoundingClientRect().bottom <= viewportTop) first = middle + 1;
+    const message = messages[middle] as HTMLElement;
+    if (message.offsetTop + message.offsetHeight <= top) first = middle + 1;
     else end = middle;
   }
-  const message = messages[first];
-  if (message) return { message, offset: message.getBoundingClientRect().top - viewportTop };
+  const message = messages[first] as HTMLElement | undefined;
+  if (message) return { messageId: message.dataset.messageId, offset: message.offsetTop - top };
 }
 
 export function useAssistantScroll(active: boolean, threadId: string | undefined) {
   const reading = useRef<HTMLDivElement>(null);
+  const positions = useRef(new Map<string, ReadingPosition>());
+  const departed = useRef({ top: 0, height: 0 });
 
-  // Every conversation opens at its latest message. Within it, only an actual scroll changes
-  // follow mode. Geometry changes can clamp scrollTop and must not change the reader's intent.
   useLayoutEffect(() => {
     const area = reading.current;
-    const pane = area?.firstElementChild;
+    const pane = area?.querySelector<HTMLElement>('.assistant-pane');
     if (!active || !area || !pane) return;
 
-    let following = true;
-    let anchor: ReadingAnchor | undefined;
+    let position = (threadId && positions.current.get(threadId)) || { following: true };
     let lastTop = 0;
     let viewportHeight = 0;
     let contentHeight = 0;
+    const outgoing = departed.current;
+
+    const syncOutgoing = () => {
+      if (!pane.querySelector('.content-fade-layer[inert]')) return;
+      pane.style.setProperty('--assistant-outgoing-top', `${area.scrollTop - outgoing.top}px`);
+      pane.style.setProperty('--assistant-outgoing-height', `${outgoing.height}px`);
+    };
 
     const onScroll = () => {
       if (area.closest('[data-assistant-keyboard-motion]')) return;
       const top = area.scrollTop;
-      if (
-        Math.abs(top - lastTop) < 1 ||
-        viewportHeight !== area.clientHeight ||
-        contentHeight !== area.scrollHeight
-      )
-        return;
-      following = contentHeight - viewportHeight - top < followDistance;
-      area.toggleAttribute('data-follow-latest', following);
-      anchor = following ? undefined : findAnchor(area);
+      const maxTop = Math.max(0, area.scrollHeight - area.clientHeight);
+      if (Math.abs(top - Math.min(lastTop, maxTop)) < 1) return;
+      if (threadId) {
+        const following = maxTop - top < followDistance;
+        position = { following, ...(following ? {} : findAnchor(pane, top)) };
+        positions.current.set(threadId, position);
+        area.toggleAttribute('data-follow-latest', following);
+      }
       lastTop = top;
+      syncOutgoing();
     };
 
     const restore = () => {
@@ -63,22 +71,24 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
       area.toggleAttribute('data-can-scroll', contentHeight - viewportHeight > 1);
       const currentTop = area.scrollTop;
       let nextTop = currentTop;
-      if (following) {
+      if (!threadId) {
+        nextTop = 0;
+      } else if (position.following) {
         nextTop = contentHeight - viewportHeight;
-      } else if (anchor && area.contains(anchor.message)) {
-        const offset =
-          anchor.message.getBoundingClientRect().top - area.getBoundingClientRect().top;
-        nextTop += offset - anchor.offset;
-      } else {
-        anchor = findAnchor(area);
+      } else if (position.messageId && position.offset !== undefined) {
+        const anchor = pane.querySelector<HTMLElement>(
+          `.content-fade-layer:not([inert]) [data-message-id="${CSS.escape(position.messageId)}"]`,
+        );
+        if (anchor) nextTop = anchor.offsetTop - position.offset;
       }
 
       const target = Math.max(0, Math.min(nextTop, contentHeight - viewportHeight));
       if (Math.abs(target - currentTop) >= 1) area.scrollTop = target;
       lastTop = area.scrollTop;
+      syncOutgoing();
     };
 
-    area.setAttribute('data-follow-latest', '');
+    area.toggleAttribute('data-follow-latest', Boolean(threadId) && position.following);
     restore();
     const observer = new ResizeObserver(restore);
     observer.observe(area);
@@ -86,6 +96,7 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
     area.addEventListener('scroll', onScroll, { passive: true });
     area.addEventListener(assistantScrollSyncEvent, restore);
     return () => {
+      departed.current = { top: lastTop, height: contentHeight };
       area.removeEventListener('scroll', onScroll);
       area.removeEventListener(assistantScrollSyncEvent, restore);
       observer.disconnect();

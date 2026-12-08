@@ -328,6 +328,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     assert.equal(closed.scrollCalls, 0, 'assistant must not reset document scroll');
 
     const moving = page.locator('[data-assistant-keyboard-motion]');
+    await page.getByRole('button', { name: '发送消息' }).waitFor();
     async function sampleMotion(progress) {
       await moving.evaluate((stage, progress) => {
         const layers = stage.querySelectorAll('.assistant-composer-area, .assistant-reading');
@@ -529,6 +530,44 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     await frame({ height: startHeight - (standalone ? 12 : 45), innerHeight: startLayoutHeight });
     await dock.waitFor({ state: 'visible' });
     assert(!(await frame()).keyboard, 'recover from a slightly different resting viewport');
+
+    await area.evaluate((reading) => {
+      const message = reading.querySelector('[data-message-id="message-12"]');
+      reading.scrollTop +=
+        message.getBoundingClientRect().top - reading.getBoundingClientRect().top + 9;
+    });
+    near((await frame()).anchor, -9, 'record the reading position before switching threads');
+    await page.getByRole('button', { name: '新建对话' }).tap();
+    await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
+    await field.tap();
+    await page.evaluate((height) => {
+      window.assistantKeyboardTest.height = height;
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, startHeight - 240);
+    await page.locator('[data-assistant-keyboard]').waitFor();
+    await field.fill('看看今天有哪些安排');
+    await page.getByRole('button', { name: '发送消息' }).tap();
+    await page.getByRole('region', { name: '今天的安排' }).waitFor();
+    const firstSend = await page.evaluate(() => ({
+      focused: document.activeElement === document.querySelector('.assistant-composer textarea'),
+      keyboard: document.querySelector('.app-frame').hasAttribute('data-assistant-keyboard'),
+      bottom: document.querySelector('.assistant-composer').getBoundingClientRect().bottom,
+      viewportBottom: visualViewport.height + visualViewport.offsetTop,
+    }));
+    assert(firstSend.focused && firstSend.keyboard, 'first send keeps the keyboard open');
+    near(firstSend.viewportBottom - firstSend.bottom, keyboardGap, 'composer follows first send');
+
+    await field.blur();
+    await page.evaluate((height) => {
+      window.assistantKeyboardTest.height = height;
+      visualViewport.dispatchEvent(new Event('resize'));
+    }, startHeight);
+    await dock.waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: '历史对话' }).tap();
+    await page.getByRole('dialog').locator('[data-thread-id="keyboard-test-thread"]').tap();
+    await page.locator('article[data-message-id="message-12"]').waitFor();
+    near((await frame()).anchor, -9, 'returning to a thread restores its reading position');
+
     await page.getByRole('link', { name: '日程' }).tap();
     await page.locator('.app-frame[data-screen="schedule"]').waitFor();
     assert.equal(await page.locator('[data-assistant-viewport]').count(), 0);

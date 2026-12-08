@@ -1,4 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlarmClock,
@@ -13,6 +21,7 @@ import {
   Plus,
   ShieldCheck,
   Sparkles,
+  Square,
   SquarePen,
 } from 'lucide-react';
 import { formatDate } from '../../src/domain/dates';
@@ -21,9 +30,11 @@ import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
 import { useAssistantScroll } from './assistant-scroll';
+import { AssistantOrb } from './AssistantOrb';
 import {
-  appendDemoMessage,
   assistantKey,
+  beginDemoReply,
+  finishDemoReply,
   newAssistantStore,
   readAssistantStore,
   resolveDemoAction,
@@ -31,6 +42,7 @@ import {
   suggestions,
   type DemoAction,
   type DemoMessage,
+  type DemoReply,
   type DemoStore,
 } from './assistant-demo';
 import './assistant.css';
@@ -118,19 +130,36 @@ function ActionCard({
   );
 }
 
-function ChatMessage({
+type DemoProgress = { phase: 'waiting' | 'output'; text: string };
+type DemoRun = {
+  id: string;
+  timer?: number;
+  reply?: DemoReply;
+  text: string;
+};
+
+const incompleteLabels = {
+  stopped: '已停止 · 回复未完成',
+  failed: '演示连接失败 · 回复未完成',
+  interrupted: '已中断 · 回复未完成',
+} as const;
+
+const ChatMessage = memo(function ChatMessage({
   message,
   animate,
+  progress,
   onDecision,
 }: {
   message: DemoMessage;
   animate: boolean;
+  progress?: DemoProgress;
   onDecision: (id: string, confirm: boolean) => void;
 }) {
   if (message.role === 'user') {
     return (
       <article
         className="assistant-message assistant-user"
+        data-message-id={message.id}
         data-enter={animate || undefined}
         aria-label="你的消息"
       >
@@ -142,12 +171,23 @@ function ChatMessage({
   return (
     <article
       className="assistant-message assistant-reply"
+      data-message-id={message.id}
       data-enter={animate || undefined}
       aria-label="演示回复"
+      aria-busy={Boolean(progress)}
     >
       <div className="assistant-reply-text">
         <Sparkles aria-hidden="true" />
-        <p>{message.text}</p>
+        <div>
+          {progress?.phase === 'waiting' ? (
+            <p className="assistant-reply-status">正在生成演示回复…</p>
+          ) : (progress?.text ?? message.text) ? (
+            <p>{progress?.text ?? message.text}</p>
+          ) : null}
+          {!progress && message.incomplete && (
+            <p className="assistant-reply-status">{incompleteLabels[message.incomplete]}</p>
+          )}
+        </div>
       </div>
       {message.result && (
         <section className="assistant-card assistant-result" aria-label={message.result.title}>
@@ -181,7 +221,7 @@ function ChatMessage({
       )}
     </article>
   );
-}
+});
 
 type Panel = 'history' | 'model' | 'actions';
 
@@ -202,15 +242,24 @@ export function AssistantPage({
   );
   const latest = useRef(store);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [draft, setDraft] = useState('');
-  const [animateThread, setAnimateThread] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [progress, setProgress] = useState<Record<string, DemoProgress>>({});
+  const [animatedReply, setAnimatedReply] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const runs = useRef(new Map<string, DemoRun>());
+  const starting = useRef<string | null>(null);
+  const disposed = useRef(false);
+  const compactAnchor = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const composerTap = useRef<{ x: number; y: number } | null>(null);
   const readingTap = useRef<{ x: number; y: number; at: number } | null>(null);
   const composing = useRef(false);
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
+  const draftKey = session?.id ?? 'welcome';
+  const draft = drafts[draftKey] ?? '';
+  const activeRun = session && runs.current.get(session.id);
+  const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
   const hasPending = session?.messages.some(
     (message) => message.role === 'assistant' && message.action?.status === 'pending',
@@ -219,6 +268,34 @@ export function AssistantPage({
   useLayoutEffect(() => {
     if (!active) setPanel(null);
   }, [active]);
+
+  useLayoutEffect(() => {
+    disposed.current = false;
+    return () => {
+      disposed.current = true;
+      interruptAll();
+    };
+    // Each account owns a keyed AssistantPage and its request registry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!active) {
+      interruptAll();
+      return;
+    }
+    const onVisibility = () => {
+      if (document.hidden) interruptAll();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', interruptAll);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', interruptAll);
+    };
+    // Storage and requests remain scoped to this mounted account.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, storageKey]);
 
   useEffect(() => {
     if (!active) return;
@@ -234,34 +311,58 @@ export function AssistantPage({
     return () => window.removeEventListener('storage', sync);
   }, [active, storageKey]);
 
-  function update(change: (state: DemoStore) => DemoStore, requireSave = false) {
-    const apply = () => {
-      const current = inMemoryOnly.current
-        ? latest.current
-        : (readAssistantStore(storageKey) ?? latest.current);
-      const next = change(current);
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-        inMemoryOnly.current = false;
-        setNotice('');
-      } catch {
-        inMemoryOnly.current = true;
-        setNotice(
-          requireSave
-            ? '本机存储不可用，演示任务未更新。'
-            : '本机存储不可用，本次对话暂留在页面中。',
-        );
-        if (requireSave) return;
-      }
-      latest.current = next;
-      setStore(next);
-    };
-    if (navigator.locks) {
-      void navigator.locks
-        .request(storageKey, apply)
-        .catch(() => setNotice('暂时无法保存，请重试。'));
-    } else apply();
-  }
+  const update = useCallback(
+    function update(
+      change: (state: DemoStore) => DemoStore,
+      requireSave = false,
+      onApplied?: () => void,
+      onRejected?: () => void,
+    ) {
+      const apply = () => {
+        const current = inMemoryOnly.current
+          ? latest.current
+          : (readAssistantStore(storageKey) ?? latest.current);
+        const next = change(current);
+        if (next === current) {
+          onApplied?.();
+          return;
+        }
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(next));
+          inMemoryOnly.current = false;
+          if (!disposed.current) setNotice('');
+        } catch {
+          inMemoryOnly.current = true;
+          if (!disposed.current)
+            setNotice(
+              requireSave
+                ? '本机存储不可用，演示任务未更新。'
+                : '本机存储不可用，本次对话暂留在页面中。',
+            );
+          if (requireSave) return;
+        }
+        latest.current = next;
+        if (!disposed.current) setStore(next);
+        onApplied?.();
+      };
+      if (navigator.locks) {
+        void navigator.locks.request(storageKey, apply).catch(() => {
+          onRejected?.();
+          if (!disposed.current) setNotice('暂时无法保存，请重试。');
+        });
+      } else apply();
+    },
+    [storageKey],
+  );
+
+  const activeThreadId = session?.id;
+  const decide = useCallback(
+    (id: string, confirm: boolean) => {
+      if (!activeThreadId) return;
+      update((current) => resolveDemoAction(current, activeThreadId, id, confirm), confirm);
+    },
+    [activeThreadId, update],
+  );
 
   function show(next: Panel) {
     composer.current?.blur();
@@ -270,25 +371,98 @@ export function AssistantPage({
 
   function select(id: string | null) {
     composer.current?.blur();
-    setDraft('');
-    setAnimateThread(null);
+    setAnimatedReply(null);
     setPanel(null);
     update((current) => ({ ...current, activeId: id }));
   }
 
-  function send(text: string) {
+  function complete(threadId: string, run: DemoRun, incomplete?: DemoReply['incomplete']) {
+    if (runs.current.get(threadId) !== run) return;
+    runs.current.delete(threadId);
+    if (starting.current === threadId) starting.current = null;
+    clearTimeout(run.timer);
+    const reply = run.reply;
+    if (reply) {
+      const result: DemoReply = incomplete
+        ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text, incomplete }
+        : reply;
+      update(
+        (current) => finishDemoReply(current, threadId, result),
+        false,
+        clearProgress,
+        clearProgress,
+      );
+    } else clearProgress();
+
+    function clearProgress() {
+      if (disposed.current) return;
+      setProgress((current) => {
+        const next = { ...current };
+        delete next[run.id];
+        return next;
+      });
+    }
+  }
+
+  function interruptAll() {
+    runs.current.forEach((run, threadId) => complete(threadId, run, 'interrupted'));
+  }
+
+  function send(text: string, simulateFailure = false) {
     const value = text.trim();
-    if (!active || !value) return;
+    if (!active || document.hidden || !value || starting.current) return;
     const threadId = session?.id ?? crypto.randomUUID();
-    setAnimateThread(threadId);
-    setDraft('');
+    if (runs.current.has(threadId)) return;
+    const run: DemoRun = { id: crypto.randomUUID(), text: '' };
+    runs.current.set(threadId, run);
+    starting.current = threadId;
+    setAnimatedReply(run.id);
+    setDrafts((current) => ({ ...current, [draftKey]: '' }));
     setPanel(null);
-    update((current) => appendDemoMessage(current, threadId, value, today));
+    update(
+      (current) => {
+        if (runs.current.get(threadId) !== run) return current;
+        const started = beginDemoReply(current, threadId, run.id, value, today);
+        run.reply = started.reply;
+        return started.store;
+      },
+      false,
+      () => {
+        starting.current = null;
+        if (runs.current.get(threadId) !== run || !run.reply) return;
+        const letters = Array.from(run.reply.text);
+        let shown = 0;
+        setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '' } }));
+        const advance = () => {
+          if (runs.current.get(threadId) !== run) return;
+          shown = Math.min(shown + 5, letters.length);
+          run.text = letters.slice(0, shown).join('');
+          if (simulateFailure && shown >= 10) {
+            complete(threadId, run, 'failed');
+          } else if (shown === letters.length) {
+            complete(threadId, run);
+          } else {
+            setProgress((current) => ({
+              ...current,
+              [run.id]: { phase: 'output', text: run.text },
+            }));
+            run.timer = window.setTimeout(advance, 55);
+          }
+        };
+        run.timer = window.setTimeout(advance, 540);
+      },
+      () => {
+        if (runs.current.get(threadId) !== run) return;
+        complete(threadId, run);
+        setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || value }));
+      },
+    );
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!composing.current) send(draft);
+    if (activeRun && session) complete(session.id, activeRun, 'stopped');
+    else if (!composing.current) send(draft);
   }
 
   const toolbar = (
@@ -321,85 +495,98 @@ export function AssistantPage({
   return (
     <div className="assistant-page">
       {active && header && createPortal(toolbar, header)}
-      <div
-        className="assistant-reading"
-        ref={readingArea}
-        onTouchStart={(event) => {
-          if (
-            event.touches.length !== 1 ||
-            document.activeElement !== composer.current ||
-            !(event.target instanceof Element) ||
-            event.target.closest('button, a, input, textarea, [role="button"]')
-          ) {
+      <div className="assistant-stage">
+        {session && (
+          <div className="assistant-orb-compact" ref={compactAnchor} aria-hidden="true" />
+        )}
+        <div
+          className="assistant-reading"
+          ref={readingArea}
+          onTouchStart={(event) => {
+            if (
+              event.touches.length !== 1 ||
+              document.activeElement !== composer.current ||
+              !(event.target instanceof Element) ||
+              event.target.closest('button, a, input, textarea, [role="button"]')
+            ) {
+              readingTap.current = null;
+              return;
+            }
+            const touch = event.touches[0];
+            readingTap.current = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+          }}
+          onTouchEnd={(event) => {
+            const start = readingTap.current;
             readingTap.current = null;
-            return;
-          }
-          const touch = event.touches[0];
-          readingTap.current = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
-        }}
-        onTouchEnd={(event) => {
-          const start = readingTap.current;
-          readingTap.current = null;
-          if (
-            !start ||
-            event.touches.length ||
-            document.activeElement !== composer.current ||
-            !event.changedTouches.length
-          )
-            return;
-          const touch = event.changedTouches[0];
-          const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
-          if (
-            moved <= 8 &&
-            event.timeStamp - start.at <= 300 &&
-            !window.getSelection()?.toString()
-          ) {
-            composer.current?.blur();
-          }
-        }}
-        onTouchCancel={() => {
-          readingTap.current = null;
-        }}
-      >
-        <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
-          {session ? (
-            <div className="assistant-chat" aria-label="对话消息">
-              {session.messages.map((message, index) => (
-                <ChatMessage
-                  key={message.id}
-                  message={message}
-                  animate={animateThread === session.id && index >= session.messages.length - 2}
-                  onDecision={(id, confirm) =>
-                    update(
-                      (current) => resolveDemoAction(current, session.id, id, confirm),
-                      confirm,
-                    )
-                  }
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="assistant-welcome">
-              <div className="assistant-welcome-copy">
-                <Sparkles aria-hidden="true" />
-                <h2>今天想处理什么？</h2>
-                <p>查询任务、规划时间，或者整理待办。</p>
+            if (
+              !start ||
+              event.touches.length ||
+              document.activeElement !== composer.current ||
+              !event.changedTouches.length
+            )
+              return;
+            const touch = event.changedTouches[0];
+            const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+            if (
+              moved <= 8 &&
+              event.timeStamp - start.at <= 300 &&
+              !window.getSelection()?.toString()
+            ) {
+              composer.current?.blur();
+            }
+          }}
+          onTouchCancel={() => {
+            readingTap.current = null;
+          }}
+        >
+          <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
+            {session ? (
+              <div className="assistant-chat" aria-label="对话消息">
+                {session.messages.map((message, index) => (
+                  <ChatMessage
+                    key={message.id}
+                    message={message}
+                    animate={
+                      animatedReply !== null &&
+                      (message.id === animatedReply ||
+                        session.messages[index + 1]?.id === animatedReply)
+                    }
+                    progress={progress[message.id]}
+                    onDecision={decide}
+                  />
+                ))}
               </div>
-              <div className="assistant-suggestions" aria-label="快捷提问">
-                {suggestions.map((text, index) => {
-                  const Icon = suggestedIcons[index];
-                  return (
-                    <button type="button" key={text} onClick={() => send(text)}>
-                      <Icon aria-hidden="true" />
-                      <span>{text}</span>
-                      <ArrowUpRight aria-hidden="true" />
-                    </button>
-                  );
-                })}
+            ) : (
+              <div className="assistant-welcome">
+                <div className="assistant-welcome-copy">
+                  <div className="assistant-orb-welcome" aria-hidden="true" />
+                  <h2>今天想处理什么？</h2>
+                  <p>查询任务、规划时间，或者整理待办。</p>
+                </div>
+                <div className="assistant-suggestions" aria-label="快捷提问">
+                  {suggestions.map((text, index) => {
+                    const Icon = suggestedIcons[index];
+                    return (
+                      <button type="button" key={text} onClick={() => send(text)}>
+                        <Icon aria-hidden="true" />
+                        <span>{text}</span>
+                        <ArrowUpRight aria-hidden="true" />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          )}
-        </Crossfade>
+            )}
+          </Crossfade>
+        </div>
+        <AssistantOrb
+          active={active}
+          covered={panel !== null}
+          threadOpen={Boolean(session)}
+          phase={phase || 'idle'}
+          compactAnchor={compactAnchor}
+          reading={readingArea}
+        />
       </div>
 
       <div className="assistant-composer-area">
@@ -493,7 +680,10 @@ export function AssistantPage({
                     : '询问任务、DDL 或日程…'
               }
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                const text = event.target.value;
+                setDrafts((current) => ({ ...current, [draftKey]: text }));
+              }}
               onCompositionStart={() => {
                 composing.current = true;
               }}
@@ -517,13 +707,14 @@ export function AssistantPage({
           <button
             className="assistant-send"
             type="submit"
-            aria-label="发送消息"
-            disabled={!draft.trim()}
+            aria-label={activeRun ? '停止生成' : '发送消息'}
+            data-stopping={Boolean(activeRun) || undefined}
+            disabled={!activeRun && !draft.trim()}
             onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}
           >
-            <ArrowUp aria-hidden="true" />
+            {activeRun ? <Square aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
           </button>
         </form>
       </div>
@@ -573,6 +764,13 @@ export function AssistantPage({
                   onClick={() => close(() => send(sampleRequest))}
                 >
                   演示批量推迟截止日期
+                </button>
+                <button
+                  type="button"
+                  className="assistant-demo-failure"
+                  onClick={() => close(() => send('看看今天有哪些安排', true))}
+                >
+                  体验回复中断
                 </button>
               </div>
             )

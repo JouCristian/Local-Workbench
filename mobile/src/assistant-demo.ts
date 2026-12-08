@@ -35,6 +35,7 @@ const messageSchema = z.discriminatedUnion('role', [
     at: z.iso.datetime(),
     role: z.literal('assistant'),
     text: z.string(),
+    incomplete: z.optional(z.enum(['stopped', 'failed', 'interrupted'])),
     action: z.optional(actionSchema),
     result: z.optional(resultSchema),
   }),
@@ -55,6 +56,7 @@ export type DemoMessage = z.infer<typeof messageSchema>;
 export type DemoThread = z.infer<typeof threadSchema>;
 export type DemoStore = z.infer<typeof storeSchema>;
 type Reply = Pick<Extract<DemoMessage, { role: 'assistant' }>, 'text' | 'action' | 'result'>;
+export type DemoReply = Extract<DemoMessage, { role: 'assistant' }>;
 
 export function readAssistantStore(storageKey = assistantKey): DemoStore | undefined {
   try {
@@ -214,31 +216,53 @@ function replyTo(
   return { text: '这是演示日历中今天的安排。', result: { title: '今天的安排', rows } };
 }
 
-export function appendDemoMessage(
+export function beginDemoReply(
   store: DemoStore,
   threadId: string,
+  requestId: string,
   text: string,
   today: string,
-): DemoStore {
+): { store: DemoStore; reply: DemoReply } {
   const thread = store.threads.find(({ id }) => id === threadId);
   const reply = replyTo(text, store, thread, today);
   const at = new Date().toISOString();
-  const previous =
-    thread?.messages.map(
-      (message): DemoMessage =>
-        reply.action && message.role === 'assistant' && message.action?.status === 'pending'
-          ? { ...message, action: { ...message.action, status: 'superseded' } }
-          : message,
-    ) ?? [];
   const messages: DemoMessage[] = [
-    ...previous,
+    ...(thread?.messages ?? []),
     { id: crypto.randomUUID(), at, role: 'user', text },
-    { id: crypto.randomUUID(), at, role: 'assistant', ...reply },
+    { id: requestId, at, role: 'assistant', text: '', incomplete: 'interrupted' },
   ];
   return {
+    store: {
+      ...store,
+      activeId: threadId,
+      threads: [{ id: threadId, messages }, ...store.threads.filter(({ id }) => id !== threadId)],
+    },
+    reply: { id: requestId, at, role: 'assistant', ...reply },
+  };
+}
+
+export function finishDemoReply(store: DemoStore, threadId: string, reply: DemoReply): DemoStore {
+  const thread = store.threads.find(({ id }) => id === threadId);
+  if (!thread?.messages.some(({ id }) => id === reply.id)) return store;
+  return {
     ...store,
-    activeId: threadId,
-    threads: [{ id: threadId, messages }, ...store.threads.filter(({ id }) => id !== threadId)],
+    threads: store.threads.map((candidate) => {
+      if (candidate !== thread) return candidate;
+      return {
+        ...candidate,
+        messages: candidate.messages.map((message): DemoMessage => {
+          if (message.id === reply.id) return reply;
+          if (
+            reply.action &&
+            message.role === 'assistant' &&
+            message.action?.status === 'pending'
+          ) {
+            return { ...message, action: { ...message.action, status: 'superseded' } };
+          }
+          return message;
+        }),
+      };
+    }),
   };
 }
 
