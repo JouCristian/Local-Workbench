@@ -524,7 +524,10 @@ export default function Strands({
       premultipliedAlpha: true,
       antialias: false,
     });
-    if (!gl) return;
+    if (!gl) {
+      readyCallback.current?.(false);
+      return;
+    }
     container.appendChild(canvas);
 
     let program: WebGLProgram | null = null;
@@ -578,6 +581,7 @@ export default function Strands({
     };
     if (!setup()) {
       canvas.remove();
+      readyCallback.current?.(false);
       return;
     }
 

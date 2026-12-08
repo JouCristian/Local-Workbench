@@ -4,14 +4,22 @@ const key = 'workbench:mobile-assistant-demo:v1';
 const request = '把宣讲会 PPT 和数据库实验报告的截止时间都推迟两天。';
 
 export async function checkAssistant(browser, origin, options) {
-  const context = await browser.newContext(options);
+  const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
   try {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
     await page.clock.setFixedTime(new Date('2026-11-30T09:52:00Z'));
     await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
-    await page.goto(`${origin}/#/assistant`);
+    let releaseShader;
+    const shaderGate = new Promise((resolve) => {
+      releaseShader = resolve;
+    });
+    await page.route(/\/assets\/Strands-[^/]+\.js$/, async (route) => {
+      await shaderGate;
+      await route.continue();
+    });
+    await page.goto(`${origin}/#/assistant`, { waitUntil: 'domcontentloaded' });
     const welcome = page.getByRole('heading', { name: '今天想处理什么？' });
     const field = page.getByRole('textbox', { name: '输入消息' });
     const button = (name) => page.getByRole('button', { name, exact: true });
@@ -39,6 +47,13 @@ export async function checkAssistant(browser, origin, options) {
     }
 
     await welcome.waitFor();
+    assert.equal(
+      await orb.getAttribute('data-visible'),
+      null,
+      'no fallback flash before the shader loads',
+    );
+    releaseShader();
+    await page.locator('.assistant-orb[data-visible]').waitFor();
     const originalOrb = await orb.elementHandle();
     await orb.evaluate((element) => {
       if (element.style.visibility !== 'visible') throw new Error('Welcome orb is not positioned');

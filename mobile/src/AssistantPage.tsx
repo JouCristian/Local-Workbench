@@ -31,6 +31,7 @@ import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
 import { useAssistantScroll } from './assistant-scroll';
 import { AssistantOrb } from './AssistantOrb';
+import { AssistantConversation } from './AssistantConversation';
 import {
   assistantKey,
   beginDemoReply,
@@ -270,6 +271,29 @@ export function AssistantPage({
   }, [active]);
 
   useLayoutEffect(() => {
+    const reading = readingArea.current;
+    if (!reading) return;
+    reading.toggleAttribute(
+      'data-welcome-locked',
+      !session && Boolean(reading.closest('.assistant-page[data-assistant-typed]')),
+    );
+  }, [readingArea, session?.id]);
+
+  useLayoutEffect(() => {
+    if (!active) return;
+    const reading = readingArea.current;
+    reading?.closest('.assistant-page')?.removeAttribute('data-assistant-typed');
+    reading?.removeAttribute('data-welcome-locked');
+    const suggestions = reading?.querySelector<HTMLElement>(
+      '.assistant-suggestions[data-disappearing]',
+    );
+    if (suggestions) {
+      suggestions.inert = false;
+      suggestions.removeAttribute('data-disappearing');
+    }
+  }, [active, readingArea]);
+
+  useLayoutEffect(() => {
     disposed.current = false;
     return () => {
       disposed.current = true;
@@ -501,6 +525,7 @@ export function AssistantPage({
         )}
         <div
           className="assistant-reading"
+          data-welcome={!session || undefined}
           ref={readingArea}
           onTouchStart={(event) => {
             if (
@@ -539,7 +564,7 @@ export function AssistantPage({
             readingTap.current = null;
           }}
         >
-          <Crossfade view={session?.id ?? 'welcome'} className="assistant-pane">
+          <AssistantConversation view={session?.id ?? 'welcome'}>
             {session ? (
               <div className="assistant-chat" aria-label="对话消息">
                 {session.messages.map((message, index) => (
@@ -560,8 +585,10 @@ export function AssistantPage({
               <div className="assistant-welcome">
                 <div className="assistant-welcome-copy">
                   <div className="assistant-orb-welcome" aria-hidden="true" />
-                  <h2>今天想处理什么？</h2>
-                  <p>查询任务、规划时间，或者整理待办。</p>
+                  <div className="assistant-welcome-labels">
+                    <h2>今天想处理什么？</h2>
+                    <p>查询任务、规划时间，或者整理待办。</p>
+                  </div>
                 </div>
                 <div className="assistant-suggestions" aria-label="快捷提问">
                   {suggestions.map((text, index) => {
@@ -577,7 +604,7 @@ export function AssistantPage({
                 </div>
               </div>
             )}
-          </Crossfade>
+          </AssistantConversation>
         </div>
         <AssistantOrb
           active={active}

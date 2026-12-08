@@ -506,6 +506,102 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     await page.touchscreen.tap(readingBox.x + 12, readingBox.y + 12);
     assert(!(await frame()).fieldFocused, 'tapping reading area dismisses the keyboard');
 
+    const outgoingMessage = await area.evaluate((reading) => {
+      const viewport = reading.getBoundingClientRect();
+      const visible = [...reading.querySelectorAll('article')].find((message) => {
+        const top = message.getBoundingClientRect().top;
+        return top > viewport.top + 10 && top < viewport.bottom - 20;
+      });
+      return { id: visible.dataset.messageId, top: visible.getBoundingClientRect().top };
+    });
+    const welcomeHeading = page.getByRole('heading', { name: '今天想处理什么？' });
+    await page.getByRole('button', { name: '新建对话' }).tap();
+    const departing = area.locator('.assistant-departing');
+    const oldTop = await departing
+      .locator(`[data-message-id="${outgoingMessage.id}"]`)
+      .evaluate((message) => message.getBoundingClientRect().top);
+    near(oldTop, outgoingMessage.top, 'previous conversation stays in place while it fades');
+    const oldFrames = await departing.evaluate((layer) =>
+      layer
+        .getAnimations()
+        .find(({ id }) => id === 'assistant-fog-exit')
+        .effect.getKeyframes(),
+    );
+    assert(
+      oldFrames.every(({ transform }) => !transform),
+      'conversation exit has no translation',
+    );
+    await welcomeHeading.waitFor();
+    await page.locator('.assistant-orb').evaluate(async (orb) => {
+      await Promise.allSettled(orb.getAnimations().map(({ finished }) => finished));
+    });
+    const welcomePose = () =>
+      page.evaluate(() => {
+        const orb = document.querySelector('.assistant-orb').getBoundingClientRect();
+        const title = document
+          .querySelector('.assistant-welcome-labels h2')
+          .getBoundingClientRect();
+        return { width: orb.width, top: title.top };
+      });
+    const beforeWelcomeKeyboard = await welcomePose();
+    await field.tap();
+    const resizeWelcome = (height) =>
+      page.evaluate((height) => {
+        window.assistantKeyboardTest.height = height;
+        window.assistantKeyboardTest.offsetTop = 0;
+        window.assistantKeyboardTest.pageTop = null;
+        visualViewport.dispatchEvent(new Event('resize'));
+      }, height);
+    await resizeWelcome(startHeight - 260);
+    await area.locator('.assistant-suggestions[data-disappearing]').waitFor();
+    const exitOrder = await area.locator('.assistant-suggestions button').evaluateAll((buttons) =>
+      buttons.map(
+        (button) =>
+          button
+            .getAnimations()
+            .find(({ animationName }) => animationName === 'assistant-suggestion-out')
+            ?.effect.getTiming().delay,
+      ),
+    );
+    assert.deepEqual(exitOrder, [140, 70, 0], 'suggestions evaporate from bottom to top');
+    assert.equal(await area.evaluate((reading) => getComputedStyle(reading).overflowY), 'clip');
+    const middle = await page.evaluate(() => {
+      const orb = document.querySelector('.assistant-orb');
+      const labels = document.querySelector('.assistant-welcome-labels');
+      for (const element of [orb, labels]) {
+        const motion = element
+          .getAnimations()
+          .find(({ effect }) => effect.getKeyframes().some(({ transform }) => Boolean(transform)));
+        if (!motion) throw new Error('Welcome pose has no keyboard animation');
+        motion.pause();
+        motion.currentTime = Number(motion.effect.getTiming().duration) * 0.45;
+      }
+      return { width: orb.getBoundingClientRect().width, top: labels.getBoundingClientRect().top };
+    });
+    assert(
+      middle.width < beforeWelcomeKeyboard.width && middle.top < beforeWelcomeKeyboard.top,
+      'welcome title and orb are already moving during keyboard opening',
+    );
+    await page.evaluate(() => {
+      for (const el of document.querySelectorAll('.assistant-orb, .assistant-welcome-labels'))
+        el.getAnimations().forEach((motion) => motion.finish());
+    });
+    await page.locator('[data-assistant-keyboard-motion]').waitFor({ state: 'detached' });
+    assert((await welcomePose()).width < middle.width, 'orb continues to the compact size');
+    await field.blur();
+    await resizeWelcome(startHeight);
+    await dock.waitFor({ state: 'visible' });
+    await area.locator('.assistant-suggestions button').first().waitFor({ state: 'hidden' });
+    await page.getByRole('link', { name: '日程' }).tap();
+    await page.locator('.app-frame[data-screen="schedule"]').waitFor();
+    await page.getByRole('link', { name: 'AI 助手' }).tap();
+    await welcomeHeading.waitFor();
+    await area.getByRole('button', { name: '看看今天有哪些安排' }).waitFor();
+    assert.equal(await area.getAttribute('data-welcome-locked'), null);
+    await page.getByRole('button', { name: '历史对话' }).tap();
+    await page.getByRole('dialog').locator('[data-thread-id="keyboard-test-thread"]').tap();
+    await page.locator('article[data-message-id="message-12"]').waitFor();
+
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await field.blur();
     await frame({ height: startHeight });

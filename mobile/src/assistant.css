@@ -104,7 +104,13 @@
   z-index: 1;
   inset: 0 auto auto 0;
   visibility: hidden;
+  opacity: 0;
   pointer-events: none;
+  transition: opacity 300ms var(--ease-ios-decel);
+}
+
+.assistant-orb[data-visible] {
+  opacity: 1;
 }
 
 .assistant-orb-compact {
@@ -115,7 +121,7 @@
 }
 
 .assistant-orb-welcome {
-  width: clamp(88px, 32cqh, 176px);
+  width: clamp(64px, calc((100cqh - var(--assistant-welcome-cut, 0px)) * 0.32), 176px);
   aspect-ratio: 1;
   margin-block-end: 6px;
 }
@@ -162,6 +168,11 @@
   -webkit-overflow-scrolling: touch;
 }
 
+.assistant-reading[data-welcome-locked] {
+  overflow: clip;
+  touch-action: pinch-zoom;
+}
+
 /* Prevent drags on non-scrollable chat chrome from reaching the native viewport. */
 .app-frame[data-screen='assistant']
   :is(.assistant-top-nav, .assistant-composer-area, .assistant-reading:not([data-can-scroll])) {
@@ -175,15 +186,32 @@
   padding-inline: var(--inset-left) var(--inset-right);
 }
 
-.assistant-pane > .content-fade-layer[inert] {
+.assistant-departing {
+  grid-area: auto;
   position: absolute;
-  inset: var(--assistant-outgoing-top, 0px) var(--inset-right) auto var(--inset-left);
+  inset: var(--assistant-outgoing-top, 0px) auto auto var(--assistant-outgoing-left, 0px);
+  width: var(--assistant-outgoing-width, 100%);
   height: var(--assistant-outgoing-height, 100%);
+  overflow: clip;
+}
+
+.assistant-departing-content {
+  position: relative;
+  top: var(--assistant-outgoing-scroll, 0px);
+  min-height: var(--assistant-outgoing-content, 100%);
+}
+
+.assistant-departing .assistant-message[data-enter] {
+  animation: none;
 }
 
 .assistant-welcome {
+  position: relative;
   display: flex;
-  min-height: 100%;
+  min-height: var(
+    --assistant-outgoing-welcome,
+    max(0px, calc(100cqh - var(--assistant-welcome-cut, 0px)))
+  );
   flex-direction: column;
   justify-content: center;
   gap: clamp(14px, 4cqh, 28px);
@@ -195,6 +223,11 @@
   justify-items: center;
   gap: 8px;
   text-align: center;
+}
+
+.assistant-welcome-labels {
+  display: grid;
+  gap: 8px;
 }
 
 .assistant-welcome-copy h2 {
@@ -213,6 +246,42 @@
 .assistant-suggestions {
   display: grid;
   gap: 10px;
+}
+
+.assistant-page[data-assistant-typed] .assistant-suggestions:not([data-disappearing]) {
+  display: none;
+}
+
+.assistant-page[data-assistant-typed] .assistant-suggestions[data-disappearing] {
+  position: absolute;
+  inset: var(--assistant-suggestions-top) 5px auto;
+  pointer-events: none;
+}
+
+.assistant-page[data-assistant-typed] .assistant-suggestions[data-disappearing] > button {
+  animation: assistant-suggestion-out 540ms var(--ease-ios-decel) var(--suggestion-delay, 0ms) both;
+}
+
+.assistant-suggestions > button:nth-last-child(2) {
+  --suggestion-delay: 70ms;
+}
+
+.assistant-suggestions > button:nth-last-child(3) {
+  --suggestion-delay: 140ms;
+}
+
+@keyframes assistant-suggestion-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.94) translateY(-6px);
+    visibility: hidden;
+  }
 }
 
 .assistant-suggestions button {
@@ -754,6 +823,15 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .assistant-orb,
+  .assistant-orb-fallback,
+  .assistant-orb .assistant-orb-shader {
+    transition: none;
+  }
+
+  .assistant-page[data-assistant-typed] .assistant-suggestions[data-disappearing] {
+    display: none;
+  }
   .assistant-message[data-enter] {
     animation: none;
   }
@@ -768,4 +846,14 @@
 
 :root:is([data-reduced-motion], [data-page-transition='off']) .assistant-message[data-enter] {
   animation: none;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off']) .assistant-orb {
+  transition: none;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  .assistant-page[data-assistant-typed]
+  .assistant-suggestions[data-disappearing] {
+  display: none;
 }

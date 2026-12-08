@@ -33,7 +33,8 @@ export function AssistantOrb({
   const previousMode = useRef<boolean>(null);
   const destination = useRef('');
   const flight = useRef<Animation>(null);
-  const [ready, setReady] = useState(false);
+  const labelMotion = useRef<{ node: HTMLElement; top: number; animation?: Animation }>(null);
+  const [ready, setReady] = useState<boolean | null>(null);
   const [appearance, setAppearance] = useState(() => readAppearance());
   const [mounted, setMounted] = useState(false);
 
@@ -69,7 +70,21 @@ export function AssistantOrb({
       ? compactAnchor.current
       : area.querySelector<HTMLElement>('.content-fade-layer:not([inert]) .assistant-orb-welcome');
     if (!anchor) return;
-    let frame = 0;
+    const labels = threadOpen
+      ? null
+      : anchor.parentElement?.querySelector<HTMLElement>('.assistant-welcome-labels');
+    const frame = layout.closest<HTMLElement>('.app-frame');
+
+    function layoutPosition(node: HTMLElement) {
+      let left = 0;
+      let top = 0;
+      for (let item: HTMLElement | null = node; item && item !== layout; ) {
+        left += item.offsetLeft;
+        top += item.offsetTop;
+        item = item.offsetParent as HTMLElement | null;
+      }
+      return { left, top };
+    }
 
     function place() {
       if (!element || !layout || !anchor || !area) return;
@@ -77,60 +92,102 @@ export function AssistantOrb({
       const width = anchor.offsetWidth;
       const height = anchor.offsetHeight;
       if (!width || !height) return;
-      let left = (width - size) / 2;
-      let top = (height - size) / 2 - (threadOpen ? 0 : area.scrollTop);
-      for (let node: HTMLElement | null = anchor; node && node !== layout; ) {
-        left += node.offsetLeft;
-        top += node.offsetTop;
-        node = node.offsetParent as HTMLElement | null;
-      }
-      const transform = `translate3d(${left}px, ${top}px, 0) scale(${width / size})`;
+      const position = layoutPosition(anchor);
+      const left = position.left + (width - size) / 2;
+      const top = position.top + (height - size) / 2 - (threadOpen ? 0 : area.scrollTop);
+      const transform = `translate3d(${left}px, ${top}px, 0px) scale(${width / size})`;
       const switched = previousMode.current !== null && previousMode.current !== threadOpen;
+      const placed = previousMode.current !== null;
       previousMode.current = threadOpen;
-      if (destination.current === transform && !appearance.reduced) return;
-      destination.current = transform;
       const moving = flight.current;
       const remaining =
         moving?.playState === 'running'
           ? Number(moving.effect?.getTiming().duration) - Number(moving.currentTime)
           : 0;
-      const duration = !active || appearance.reduced ? 0 : switched ? travelMs : remaining;
-      const from = duration > 0 ? getComputedStyle(element).transform : undefined;
+      const typing =
+        !switched &&
+        !threadOpen &&
+        Boolean(
+          frame?.querySelector('.assistant-page[data-assistant-typed]') ||
+            frame?.hasAttribute('data-assistant-resizing'),
+        );
+      const batchDuration = Number(frame?.style.getPropertyValue('--assistant-welcome-duration'));
+      const duration =
+        !active || appearance.reduced || !placed
+          ? 0
+          : switched
+            ? travelMs
+            : typing
+              ? batchDuration || (remaining ? Math.max(100, remaining) : 220)
+              : remaining;
+      const easing = typing
+        ? 'cubic-bezier(0.32, 0.14, 0.28, 1)'
+        : getComputedStyle(layout).getPropertyValue('--ease-ios-decel').trim();
 
-      moving?.cancel();
-      flight.current = null;
-      element.style.transform = transform;
-      element.style.visibility = 'visible';
-      if (from && duration > 16) {
-        flight.current = element.animate([{ transform: from }, { transform }], {
-          duration,
-          easing: getComputedStyle(layout).getPropertyValue('--ease-ios-decel').trim(),
-        });
+      if (destination.current !== transform || appearance.reduced) {
+        destination.current = transform;
+        const from = duration > 16 ? getComputedStyle(element).transform : null;
+        moving?.cancel();
+        flight.current = null;
+        element.style.transform = transform;
+        element.style.visibility = 'visible';
+        if (from) {
+          flight.current = element.animate([{ transform: from }, { transform }], {
+            duration,
+            easing,
+          });
+        }
+      }
+      const last = labelMotion.current;
+      if (!labels || last?.node !== labels) {
+        last?.animation?.cancel();
+        labelMotion.current = labels ? { node: labels, top: layoutPosition(labels).top } : null;
+      } else {
+        const nextTop = layoutPosition(labels).top;
+        if (nextTop === last.top && !appearance.reduced) return;
+        const offset =
+          typing && duration > 16
+            ? last.top -
+              nextTop +
+              new DOMMatrixReadOnly(
+                getComputedStyle(labels).transform === 'none'
+                  ? undefined
+                  : getComputedStyle(labels).transform,
+              ).m42
+            : 0;
+        last.animation?.cancel();
+        last.top = nextTop;
+        last.animation = offset
+          ? labels.animate([{ transform: `translateY(${offset}px)` }, { transform: 'none' }], {
+              duration,
+              easing,
+            })
+          : undefined;
       }
     }
 
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        place();
-      });
-    };
     place();
-    const observer = new ResizeObserver(schedule);
+    const observer = new ResizeObserver(place);
     observer.observe(layout);
     observer.observe(area);
     observer.observe(anchor);
     if (anchor.parentElement) observer.observe(anchor.parentElement);
-    if (!threadOpen) area.addEventListener('scroll', schedule, { passive: true });
+    const welcome = anchor.closest('.assistant-welcome');
+    if (welcome) observer.observe(welcome);
+    if (!threadOpen) area.addEventListener('scroll', place, { passive: true });
     return () => {
       observer.disconnect();
-      cancelAnimationFrame(frame);
-      area.removeEventListener('scroll', schedule);
+      area.removeEventListener('scroll', place);
     };
   }, [active, appearance.reduced, compactAnchor, reading, threadOpen]);
 
-  useLayoutEffect(() => () => flight.current?.cancel(), []);
+  useLayoutEffect(
+    () => () => {
+      flight.current?.cancel();
+      labelMotion.current?.animation?.cancel();
+    },
+    [],
+  );
 
   const busy = phase !== 'idle';
   return (
@@ -140,7 +197,8 @@ export function AssistantOrb({
       style={{ width: size, height: size }}
       aria-hidden="true"
       data-phase={phase}
-      data-static={!ready || appearance.reduced || undefined}
+      data-visible={ready !== null || appearance.reduced || undefined}
+      data-static={ready === false || appearance.reduced || undefined}
     >
       <div className="assistant-orb-fallback" />
       {mounted && (

@@ -1,4 +1,5 @@
 import { assistantScrollSyncEvent } from './assistant-scroll';
+import { dismissAssistantSuggestions } from './assistant-welcome';
 
 export interface ViewportSample {
   height: number;
@@ -117,7 +118,11 @@ export class AssistantKeyboard {
       if (Math.abs(dx) > Math.abs(dy) + 6) return;
 
       const { scroller } = drag;
-      const canScroll = Boolean(scroller && scroller.scrollHeight - scroller.clientHeight > 1);
+      const canScroll = Boolean(
+        scroller &&
+          !scroller.matches('.assistant-reading[data-welcome-locked]') &&
+          scroller.scrollHeight - scroller.clientHeight > 1,
+      );
       if (!canScroll) {
         if (Math.abs(dy) >= Math.abs(dx) && Math.abs(dy) > 0) {
           event.preventDefault();
@@ -151,10 +156,7 @@ export class AssistantKeyboard {
   }
 
   syncPan(sample: ViewportSample, focused: boolean, standalone: boolean) {
-    if (
-      Math.abs(sample.scale - 1) > 0.01 ||
-      Math.abs(sample.width - this.previous.width) > 2
-    )
+    if (Math.abs(sample.scale - 1) > 0.01 || Math.abs(sample.width - this.previous.width) > 2)
       return;
 
     const top = this.viewportTop(sample);
@@ -241,6 +243,7 @@ export class AssistantKeyboard {
     if (!uncertain) this.clearPendingSample();
     this.keyboardOpen = wasOpen ? heightLoss > 4 && !settled : detected;
     const pending = !wasOpen && uncertain && !settled;
+    if (this.keyboardOpen && !wasOpen) dismissAssistantSuggestions(this.frame);
 
     const panning =
       (focused || this.frame.hasAttribute('data-assistant-viewport')) &&
@@ -345,6 +348,7 @@ export class AssistantKeyboard {
 
     const timing = keyboardTiming(opening, travel);
     const duration = Number(timing.duration);
+    this.setWelcomeMotion(opening, travel, duration);
     const animate = (element: HTMLElement, distance: number) => {
       const frames = [{ transform: 'translateY(0)' }, { transform: `translateY(${-distance}px)` }];
       return element.animate(opening ? frames : frames.reverse(), timing);
@@ -421,6 +425,7 @@ export class AssistantKeyboard {
     motion.travel = travel;
     motion.endsAt = performance.now() + duration;
     this.setLength('--assistant-motion-distance', travel);
+    this.setWelcomeMotion(true, travel, duration);
     return true;
   }
 
@@ -468,6 +473,8 @@ export class AssistantKeyboard {
     this.frame.dataset.assistantKeyboardMotion = nextOpening ? 'opening' : 'closing';
     this.frame.toggleAttribute('data-assistant-keyboard', nextOpening);
     this.setLength('--assistant-motion-distance', travel);
+    if (nextOpening) dismissAssistantSuggestions(this.frame);
+    this.setWelcomeMotion(nextOpening, travel, duration);
 
     for (const [index, { animation, effect, element, transform }] of layers.entries()) {
       const targetDistance = nextOpening
@@ -521,12 +528,19 @@ export class AssistantKeyboard {
     reading?.dispatchEvent(new Event(assistantScrollSyncEvent));
   }
 
+  private setWelcomeMotion(opening: boolean, travel: number, duration: number) {
+    this.setLength('--assistant-welcome-cut', opening ? travel : 0);
+    this.frame.style.setProperty('--assistant-welcome-duration', `${duration}`);
+  }
+
   private stopMotion() {
     if (!this.motion) return;
     for (const animation of this.motion.animations) animation.cancel();
     this.motion = undefined;
     this.frame.removeAttribute('data-assistant-keyboard-motion');
     this.frame.style.removeProperty('--assistant-motion-distance');
+    this.frame.style.removeProperty('--assistant-welcome-cut');
+    this.frame.style.removeProperty('--assistant-welcome-duration');
   }
 
   private setLength(property: string, value: number) {
