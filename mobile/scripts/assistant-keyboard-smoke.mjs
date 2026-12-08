@@ -360,6 +360,20 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       'a single opening report must move through an intermediate position',
     );
     near(openingMidpoint.header, rest.header, 'header does not animate with the keyboard');
+    const orbBand = await page.locator('.assistant-orb-band').evaluate((band) => {
+      const bounds = band.getBoundingClientRect();
+      const viewport = document.querySelector('.assistant-reading-viewport');
+      return {
+        fill: getComputedStyle(band).backgroundColor,
+        occludes: band.contains(document.elementFromPoint(bounds.left + 12, bounds.top + 20)),
+        clip: getComputedStyle(viewport).overflowY,
+        gap: viewport.getBoundingClientRect().top - bounds.bottom,
+      };
+    });
+    assert.equal(orbBand.fill, 'rgb(0, 0, 0)', 'orb band stays opaque at the keyboard midpoint');
+    assert(orbBand.occludes, 'moving messages cannot paint over the orb band');
+    assert.equal(orbBand.clip, 'clip');
+    near(orbBand.gap, 0, 'fixed clipping edge starts below the orb band');
     near(
       openingMidpoint.chatBottom - beforeBatch.chatBottom,
       openingMidpoint.composer - beforeBatch.composer,
@@ -512,25 +526,56 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
         const top = message.getBoundingClientRect().top;
         return top > viewport.top + 10 && top < viewport.bottom - 20;
       });
-      return { id: visible.dataset.messageId, top: visible.getBoundingClientRect().top };
+      const message = visible.getBoundingClientRect();
+      return {
+        id: visible.dataset.messageId,
+        top: message.top,
+        left: message.left,
+        width: message.width,
+      };
     });
     const welcomeHeading = page.getByRole('heading', { name: '今天想处理什么？' });
     await page.getByRole('button', { name: '新建对话' }).tap();
-    const departing = area.locator('.assistant-departing');
-    const oldTop = await departing
-      .locator(`[data-message-id="${outgoingMessage.id}"]`)
-      .evaluate((message) => message.getBoundingClientRect().top);
-    near(oldTop, outgoingMessage.top, 'previous conversation stays in place while it fades');
-    const oldFrames = await departing.evaluate((layer) =>
-      layer
-        .getAnimations()
-        .find(({ id }) => id === 'assistant-fog-exit')
-        .effect.getKeyframes(),
+    const departing = page.locator('.assistant-departing');
+    const exit = await departing.evaluate((layer, id) => {
+      const motion = layer.getAnimations().find(({ id }) => id === 'assistant-fog-exit');
+      const duration = Number(motion.effect.getTiming().duration);
+      motion.pause();
+      motion.currentTime = 0;
+      const old = layer.querySelector(`[data-message-id="${id}"]`).getBoundingClientRect();
+      const start = layer.getBoundingClientRect();
+      motion.currentTime = duration / 2;
+      const middle = layer.getBoundingClientRect();
+      const finish = motion.effect.getKeyframes().at(-1);
+      motion.play();
+      return {
+        old: old.toJSON(),
+        start: start.toJSON(),
+        middle: middle.toJSON(),
+        duration,
+        finish,
+      };
+    }, outgoingMessage.id);
+    near(exit.old.top, outgoingMessage.top, 'previous conversation starts from its visible row');
+    near(
+      exit.old.left,
+      outgoingMessage.left,
+      'previous conversation holds its x position on the first frame',
     );
-    assert(
-      oldFrames.every(({ transform }) => !transform),
-      'conversation exit has no translation',
+    near(
+      exit.old.width,
+      outgoingMessage.width,
+      'previous conversation keeps its original line wrapping',
     );
+    near(
+      exit.middle.x + exit.middle.width / 2,
+      exit.start.x + exit.start.width / 2,
+      'exit scaling stays centered',
+    );
+    assert(exit.middle.top > exit.start.top && exit.middle.top < exit.start.top + 24);
+    assert(exit.middle.width < exit.start.width && exit.middle.width > exit.start.width * 0.96);
+    assert.equal(exit.duration, 760);
+    assert.equal(exit.finish.filter, 'blur(6px)');
     await welcomeHeading.waitFor();
     await page.locator('.assistant-orb').evaluate(async (orb) => {
       await Promise.allSettled(orb.getAnimations().map(({ finished }) => finished));

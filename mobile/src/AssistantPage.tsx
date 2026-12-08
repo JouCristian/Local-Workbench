@@ -243,6 +243,7 @@ export function AssistantPage({
   );
   const latest = useRef(store);
   const [panel, setPanel] = useState<Panel | null>(null);
+  const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [progress, setProgress] = useState<Record<string, DemoProgress>>({});
   const [animatedReply, setAnimatedReply] = useState<string | null>(null);
@@ -521,91 +522,101 @@ export function AssistantPage({
       {active && header && createPortal(toolbar, header)}
       <div className="assistant-stage">
         {session && (
-          <div className="assistant-orb-compact" ref={compactAnchor} aria-hidden="true" />
+          <div className="assistant-orb-band" aria-hidden="true">
+            <div className="assistant-orb-compact" ref={compactAnchor} />
+          </div>
         )}
-        <div
-          className="assistant-reading"
-          data-welcome={!session || undefined}
-          ref={readingArea}
-          onTouchStart={(event) => {
-            if (
-              event.touches.length !== 1 ||
-              document.activeElement !== composer.current ||
-              !(event.target instanceof Element) ||
-              event.target.closest('button, a, input, textarea, [role="button"]')
-            ) {
+        <div className="assistant-reading-viewport">
+          <div
+            className="assistant-reading"
+            data-welcome={!session || undefined}
+            ref={readingArea}
+            onTouchStart={(event) => {
+              if (
+                event.touches.length !== 1 ||
+                document.activeElement !== composer.current ||
+                !(event.target instanceof Element) ||
+                event.target.closest('button, a, input, textarea, [role="button"]')
+              ) {
+                readingTap.current = null;
+                return;
+              }
+              const touch = event.touches[0];
+              readingTap.current = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
+            }}
+            onTouchEnd={(event) => {
+              const start = readingTap.current;
               readingTap.current = null;
-              return;
-            }
-            const touch = event.touches[0];
-            readingTap.current = { x: touch.clientX, y: touch.clientY, at: event.timeStamp };
-          }}
-          onTouchEnd={(event) => {
-            const start = readingTap.current;
-            readingTap.current = null;
-            if (
-              !start ||
-              event.touches.length ||
-              document.activeElement !== composer.current ||
-              !event.changedTouches.length
-            )
-              return;
-            const touch = event.changedTouches[0];
-            const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
-            if (
-              moved <= 8 &&
-              event.timeStamp - start.at <= 300 &&
-              !window.getSelection()?.toString()
-            ) {
-              composer.current?.blur();
-            }
-          }}
-          onTouchCancel={() => {
-            readingTap.current = null;
-          }}
-        >
-          <AssistantConversation view={session?.id ?? 'welcome'}>
-            {session ? (
-              <div className="assistant-chat" aria-label="对话消息">
-                {session.messages.map((message, index) => (
-                  <ChatMessage
-                    key={message.id}
-                    message={message}
-                    animate={
-                      animatedReply !== null &&
-                      (message.id === animatedReply ||
-                        session.messages[index + 1]?.id === animatedReply)
-                    }
-                    progress={progress[message.id]}
-                    onDecision={decide}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="assistant-welcome">
-                <div className="assistant-welcome-copy">
-                  <div className="assistant-orb-welcome" aria-hidden="true" />
-                  <div className="assistant-welcome-labels">
-                    <h2>今天想处理什么？</h2>
-                    <p>查询任务、规划时间，或者整理待办。</p>
+              if (
+                !start ||
+                event.touches.length ||
+                document.activeElement !== composer.current ||
+                !event.changedTouches.length
+              )
+                return;
+              const touch = event.changedTouches[0];
+              const moved = Math.hypot(touch.clientX - start.x, touch.clientY - start.y);
+              if (
+                moved <= 8 &&
+                event.timeStamp - start.at <= 300 &&
+                !window.getSelection()?.toString()
+              ) {
+                composer.current?.blur();
+              }
+            }}
+            onTouchCancel={() => {
+              readingTap.current = null;
+            }}
+          >
+            <AssistantConversation view={session?.id ?? 'welcome'} overlay={departureLayer}>
+              {session ? (
+                <div className="assistant-chat" aria-label="对话消息">
+                  {session.messages.map((message, index) => (
+                    <ChatMessage
+                      key={message.id}
+                      message={message}
+                      animate={
+                        animatedReply !== null &&
+                        (message.id === animatedReply ||
+                          session.messages[index + 1]?.id === animatedReply)
+                      }
+                      progress={progress[message.id]}
+                      onDecision={decide}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="assistant-welcome">
+                  <div className="assistant-welcome-copy">
+                    <div className="assistant-orb-welcome" aria-hidden="true" />
+                    <div className="assistant-welcome-labels">
+                      <h2>今天想处理什么？</h2>
+                      <p>查询任务、规划时间，或者整理待办。</p>
+                    </div>
+                  </div>
+                  <div className="assistant-suggestions" aria-label="快捷提问">
+                    {suggestions.map((text, index) => {
+                      const Icon = suggestedIcons[index];
+                      return (
+                        <button type="button" key={text} onClick={() => send(text)}>
+                          <Icon aria-hidden="true" />
+                          <span>{text}</span>
+                          <ArrowUpRight aria-hidden="true" />
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-                <div className="assistant-suggestions" aria-label="快捷提问">
-                  {suggestions.map((text, index) => {
-                    const Icon = suggestedIcons[index];
-                    return (
-                      <button type="button" key={text} onClick={() => send(text)}>
-                        <Icon aria-hidden="true" />
-                        <span>{text}</span>
-                        <ArrowUpRight aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </AssistantConversation>
+              )}
+            </AssistantConversation>
+          </div>
         </div>
+        <div
+          className="assistant-transition-layer"
+          ref={setDepartureLayer}
+          aria-hidden="true"
+          inert
+        />
         <AssistantOrb
           active={active}
           covered={panel !== null}

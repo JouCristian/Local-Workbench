@@ -78,8 +78,8 @@ export async function checkAssistant(browser, origin, options) {
     await button('停止生成').waitFor();
     assert.equal(
       await orb.getAttribute('data-test-travel'),
-      '760',
-      'the orb uses the desktop timing',
+      '960',
+      'the shared orb uses the slower conversation timing',
     );
     assert(await orb.evaluate((element, original) => element === original, originalOrb));
     const query = page.getByRole('region', { name: '今天的安排' });

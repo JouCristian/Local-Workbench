@@ -11,7 +11,7 @@ import { prefersReducedMotion } from './preferences';
 
 const Strands = lazy(() => import('../../src/vendor/strands/Strands'));
 const size = 184;
-const travelMs = 760;
+const travelMs = 960;
 const spectrum = ['#f76a8c', '#f2a05d', '#eed686', '#73cfa4', '#69d5e4', '#739ff3', '#bb91ea'];
 
 export function AssistantOrb({
