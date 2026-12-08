@@ -1,0 +1,156 @@
+import assert from 'node:assert/strict';
+
+const endpoint = 'https://api.deepseek.com/chat/completions';
+const event = (choice) => `data: ${JSON.stringify({ choices: [choice] })}\n\n`;
+const end = 'data: [DONE]\n\n';
+const text = (content) => event({ delta: { content }, finish_reason: 'stop' }) + end;
+const call = (id, name, args) => {
+  const serialized = JSON.stringify(args);
+  const first = Math.floor(serialized.length / 2);
+  return (
+    event({
+      delta: {
+        tool_calls: [{ index: 0, id, function: { name, arguments: serialized.slice(0, first) } }],
+      },
+    }) +
+    event({
+      delta: { tool_calls: [{ index: 0, function: { arguments: serialized.slice(first) } }] },
+      finish_reason: 'tool_calls',
+    }) +
+    end
+  );
+};
+
+export async function checkWorkspaceAssistant(
+  page,
+  { snapshot, loseReceipt, restoreReceipt, advanceRevision },
+) {
+  let modelFailure;
+  const requests = [];
+  await page.route(endpoint, async (route) => {
+    const input = route.request().postDataJSON();
+    requests.push(input);
+    const { messages, tools } = input;
+    const prompt = messages.findLast((message) => message.role === 'user').content;
+    const last = messages.at(-1);
+    let body;
+    try {
+      if (!tools) body = text('OK');
+      else if (prompt === '读取关闭时测试') {
+        assert(!tools.some((item) => item.function.name === 'query_records'));
+        if (last.role !== 'tool') body = call('blocked', 'query_records', { table: 'events' });
+        else {
+          assert.equal(JSON.parse(last.content).ok, false);
+          assert(!JSON.stringify(messages).includes('手机新增休息日'));
+          body = text('关闭时无法查询工作台。');
+        }
+      } else if (prompt === '查询休息日并记住目标') {
+        assert(tools.some((item) => item.function.name === 'query_records'));
+        if (last.role !== 'tool') body = call('read', 'query_records', { table: 'events' });
+        else if (last.tool_call_id === 'read') {
+          const result = JSON.parse(last.content).result;
+          assert.equal(result.records[0].title, '手机新增休息日');
+          assert.equal(Object.hasOwn(result.records[0], 'notes'), false);
+          body = call('memory', 'remember_intent', { summary: '本对话以梳理本周计划为目标' });
+        } else body = text('查到手机新增休息日。');
+      } else if (prompt.startsWith('准备任务')) {
+        assert(messages[0].content.includes('本对话以梳理本周计划为目标'));
+        if (last.role !== 'tool')
+          body = call('preview', 'prepare_operation', {
+            title: prompt,
+            actions: [{ table: 'tasks', action: 'create', key: 'task', fields: { title: prompt } }],
+          });
+        else {
+          assert.equal(JSON.parse(last.content).ok, true);
+          body = text('请确认操作卡。');
+        }
+      } else {
+        assert(!JSON.stringify(messages).includes('手机新增休息日'));
+        assert(!JSON.stringify(messages).includes('本对话以梳理本周计划为目标'));
+        body = text('本轮不会读取工作台。');
+      }
+    } catch (error) {
+      modelFailure = error;
+      body = text('测试夹具断言失败。');
+    }
+    await route.fulfill({ contentType: 'text/event-stream', body });
+  });
+
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('link', { name: '设置模型' }).click();
+  await page.getByLabel('API Key', { exact: true }).fill('sk-workspace-agent-fixture');
+  await button('测试并启用').click();
+  await page.getByText('DeepSeek 已启用').waitFor();
+  await page.getByRole('link', { name: 'AI 助手', exact: true }).click();
+  const field = page.getByRole('textbox', { name: '输入消息' });
+  async function send(prompt, answer) {
+    await field.fill(prompt);
+    await button('发送消息').click();
+    await page.getByText(answer, { exact: true }).last().waitFor();
+    await button('发送消息').waitFor();
+    if (modelFailure) throw modelFailure;
+  }
+  const mode = button('工作台读取模式');
+  assert.equal(await mode.getAttribute('aria-pressed'), 'false');
+  const offShape = await mode.locator('svg').getAttribute('class');
+  async function setMode(enabled) {
+    await mode.click();
+    const sheet = page.getByRole('dialog', { name: '工作台读取模式' });
+    await sheet
+      .getByRole('button', { name: enabled ? /^读工作台数据/ : /^不读工作台数据/ })
+      .click();
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(await mode.getAttribute('aria-pressed'), String(enabled));
+  }
+  await send('读取关闭时测试', '关闭时无法查询工作台。');
+  await setMode(true);
+  assert.notEqual(await mode.locator('svg').getAttribute('class'), offShape);
+  await send('查询休息日并记住目标', '查到手机新增休息日。');
+
+  async function preview(title) {
+    await send(title, '请确认操作卡。');
+    await page.getByRole('button', { name: new RegExp(`${title}.*待确认`) }).click();
+    return page.getByRole('dialog', { name: title });
+  }
+  const initial = snapshot().revision;
+  const detail = await preview('准备任务并核对回执');
+  assert.equal(snapshot().revision, initial, 'the agent cannot publish a draft');
+  await detail.getByRole('button', { name: '编辑草稿' }).click();
+  await detail.getByLabel('标题').fill('从操作卡确认的新任务');
+  await detail.getByRole('button', { name: '更新预览' }).click();
+  await detail.getByText(/新建任务.*从操作卡确认的新任务/).waitFor();
+  assert.equal(snapshot().revision, initial, 'editing the preview does not write business data');
+  loseReceipt();
+  await detail.getByRole('button', { name: '确认并保存', exact: true }).click();
+  await detail.getByRole('button', { name: '核对保存状态' }).waitFor({ timeout: 25000 }).catch(async (error) => {
+    throw new Error(`丢失回执模拟：revision=${snapshot().revision}，${await detail.textContent({ timeout: 2000 })}`, { cause: error });
+  });
+  restoreReceipt();
+  await detail.getByRole('button', { name: '核对保存状态' }).click();
+  await detail.getByText('云端已确认保存。', { exact: true }).waitFor();
+  assert.equal(
+    snapshot().revision,
+    initial + 1,
+    'checking a lost receipt never submits a second write',
+  );
+  assert.equal(
+    snapshot().workspace.tasks.filter(({ title }) => title === '从操作卡确认的新任务').length,
+    1,
+  );
+  await detail.getByRole('button', { name: '关闭详情' }).click();
+  await detail.waitFor({ state: 'hidden' });
+
+  const conflict = await preview('准备任务并检测冲突');
+  advanceRevision();
+  await conflict.getByRole('button', { name: '确认并保存', exact: true }).click();
+  await conflict.getByRole('button', { name: '重新生成预览' }).waitFor();
+  assert.equal(snapshot().revision, initial + 2);
+  await conflict.getByRole('button', { name: '取消操作' }).click();
+  await conflict.getByText('已取消', { exact: true }).waitFor();
+  await conflict.getByRole('button', { name: '关闭详情' }).click();
+  await conflict.waitFor({ state: 'hidden' });
+  await setMode(false);
+  await send('关闭后检查隐私', '本轮不会读取工作台。');
+  assert(requests.some(({ messages }) => messages.some(({ role }) => role === 'tool')));
+  await page.unroute(endpoint);
+}

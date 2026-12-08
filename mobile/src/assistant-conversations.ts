@@ -1,5 +1,7 @@
-import { z } from 'zod/mini';
+import { z } from 'zod';
 import type { DeepSeekMessage } from './assistant-deepseek';
+import { assistantMemorySchema } from './assistant-agent';
+import { operationSchema } from './assistant-operations';
 
 export const deepSeekHistoryKey = 'workbench:mobile-assistant-deepseek:v1';
 
@@ -12,12 +14,16 @@ const messageSchema = z.discriminatedUnion('role', [
     text: z.string(),
     incomplete: z.optional(z.enum(['stopped', 'failed', 'interrupted'])),
     failure: z.optional(z.string()),
+    workspaceContext: z.boolean().optional(),
+    operationIds: z.array(z.uuid()).optional(),
   }),
 ]);
 const threadSchema = z.object({
   id: z.string(),
   pinnedAt: z.optional(z.iso.datetime()),
-  messages: z.array(messageSchema).check(z.minLength(1)),
+  messages: z.array(messageSchema).min(1),
+  memory: assistantMemorySchema.optional(),
+  operations: z.array(operationSchema).optional(),
 });
 const storeSchema = z.object({
   activeId: z.nullable(z.string()),
@@ -69,6 +75,7 @@ export function beginAssistantReply(
 export function deepSeekContext(
   thread: AssistantThread | undefined,
   prompt: string,
+  allowWorkspace = false,
 ): DeepSeekMessage[] {
   const messages = thread?.messages ?? [];
   const context: DeepSeekMessage[] = [{ role: 'user', content: prompt }];
@@ -76,7 +83,7 @@ export function deepSeekContext(
   for (let i = messages.length - 1; i > 0 && context.length < 25; i--) {
     const reply = messages[i];
     const user = messages[i - 1];
-    if (reply.role !== 'assistant' || reply.incomplete || !reply.text || user.role !== 'user')
+    if (reply.role !== 'assistant' || reply.incomplete || !reply.text || user.role !== 'user' || (!allowWorkspace && reply.workspaceContext))
       continue;
     remaining -= reply.text.length + user.text.length;
     if (remaining < 0) break;

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { chromium, devices, webkit } from 'playwright';
 import { build, preview } from 'vite';
+import { checkWorkspaceAssistant } from './assistant-workspace-smoke.mjs';
 
 const project = 'https://workbench-fixture.supabase.co';
 process.env.VITE_SUPABASE_URL = project;
@@ -126,6 +127,8 @@ let workspaceRevision = 1;
 let workspaceTitle = 'Windows 同步任务';
 const mobileWorkspaces = new Map();
 let conflictOnPublish = false;
+let loseNextPublishReceipt = false;
+let hidePublishReceipt = false;
 let lastIssuedSignupOtpToken = '';
 let lastIssuedRecoveryOtpToken = '';
 const usedChallengeTokens = new Set();
@@ -420,6 +423,9 @@ try {
           return send([], 200);
         }
         assert.equal(url.searchParams.get('owner_id'), `eq.${user.id}`);
+        if (user.id === bob.id && hidePublishReceipt && url.searchParams.get('select')?.includes('write_id')) {
+          return route.abort('failed');
+        }
         if (mobileWorkspaces.has(user.id)) return send([mobileWorkspaces.get(user.id)]);
         return send(
           user === alice
@@ -481,6 +487,11 @@ try {
         assert.equal(source_id, user.id);
         assert.equal(user.id, bob.id);
         const current = mobileWorkspaces.get(user.id);
+        if (current?.write_id === submission_id) {
+          assert.deepEqual(current.workspace, document);
+          if (hidePublishReceipt) return route.abort('failed');
+          return send({ revision: current.revision, write_id: current.write_id, synced_at: current.synced_at });
+        }
         if (conflictOnPublish || base_revision !== (current?.revision ?? 0))
           return send({ code: '40001' }, 409);
         const receipt = {
@@ -489,6 +500,11 @@ try {
           synced_at: new Date().toISOString(),
         };
         mobileWorkspaces.set(user.id, { ...receipt, workspace: document });
+        if (loseNextPublishReceipt) {
+          loseNextPublishReceipt = false;
+          hidePublishReceipt = true;
+          return route.abort('failed');
+        }
         return send(receipt);
       }
       case '/rest/v1/workbench_profiles': {
@@ -1213,6 +1229,15 @@ try {
   await page.goto(`${origin}/#/assistant`);
   await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
   assert.equal(await page.getByText('测试账户甲的会话', { exact: true }).count(), 0);
+  await checkWorkspaceAssistant(page, {
+    snapshot: () => mobileWorkspaces.get(bob.id),
+    loseReceipt: () => { loseNextPublishReceipt = true; },
+    restoreReceipt: () => { hidePublishReceipt = false; },
+    advanceRevision: () => {
+      const current = mobileWorkspaces.get(bob.id);
+      mobileWorkspaces.set(bob.id, { ...current, revision: current.revision + 1, write_id: randomUUID() });
+    },
+  });
 
   await page.goto(`${origin}/#/me/profile`);
   await page.getByRole('button', { name: /账户名称.*FixtureBob/ }).click();

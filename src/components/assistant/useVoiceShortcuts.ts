@@ -7,11 +7,13 @@ export function useVoiceShortcuts({
   voice,
   input,
   composer,
+  mobile = false,
 }: {
   enabled: boolean;
   voice: ReturnType<typeof useVoiceInput>;
   input: string;
   composer: RefObject<HTMLTextAreaElement | null>;
+  mobile?: boolean;
 }) {
   const current = useRef({ enabled, voice, input });
   current.current = { enabled, voice, input };
@@ -20,7 +22,9 @@ export function useVoiceShortcuts({
       const state = current.current;
       if (
         !state.enabled ||
-        composer.current?.closest<HTMLElement>('[data-page]')?.dataset.present !== 'true' ||
+        !(mobile
+          ? composer.current?.closest('.screen-layer[data-current]')
+          : composer.current?.closest<HTMLElement>('[data-page]')?.dataset.present === 'true') ||
         event.isComposing ||
         event.keyCode === 229 ||
         document.querySelector('dialog[open]')
@@ -55,5 +59,5 @@ export function useVoiceShortcuts({
     };
     window.addEventListener('keydown', keydown, true);
     return () => window.removeEventListener('keydown', keydown, true);
-  }, [composer]);
+  }, [composer, mobile]);
 }

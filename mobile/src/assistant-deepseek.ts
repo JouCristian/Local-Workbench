@@ -4,7 +4,16 @@ export const deepSeekModels = [
 ] as const;
 export type DeepSeekModel = (typeof deepSeekModels)[number]['id'];
 export type DeepSeekSession = { key: string; model: DeepSeekModel };
-export type DeepSeekMessage = { role: 'user' | 'assistant'; content: string };
+export type DeepSeekToolCall = {
+  id: string; type: 'function'; function: { name: string; arguments: string };
+};
+export type DeepSeekMessage =
+  | { role: 'user' | 'system'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: DeepSeekToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+export type DeepSeekTool = {
+  type: 'function'; function: { name: string; description: string; parameters: object };
+};
 export const deepSeekModelLabel = (model: DeepSeekModel) =>
   deepSeekModels.find(({ id }) => id === model)?.label ?? deepSeekModels[0].label;
 
@@ -43,7 +52,7 @@ function failForStatus(status: number): never {
 
 type Chunk = {
   error?: unknown;
-  choices?: { delta?: { content?: unknown }; finish_reason?: unknown }[];
+  choices?: { delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
 };
 
 export async function streamDeepSeek(
@@ -52,6 +61,7 @@ export async function streamDeepSeek(
   signal: AbortSignal,
   onDelta: (delta: string) => void,
   maxTokens = 3072,
+  tools?: DeepSeekTool[],
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -71,6 +81,8 @@ export async function streamDeepSeek(
   let buffer = '';
   let data: string[] = [];
   let receivedText = false;
+  let text = '';
+  const calls: DeepSeekToolCall[] = [];
   let finish: unknown;
 
   function consumeEvent() {
@@ -90,8 +102,22 @@ export async function streamDeepSeek(
     const delta = choice?.delta?.content;
     if (typeof delta === 'string' && delta.length) {
       receivedText ||= Boolean(delta.trim());
+      text += delta;
+      if (text.length > 131_072) throw new DeepSeekFailure('length');
       onDelta(delta);
       controller.signal.throwIfAborted();
+      startTimeout();
+    }
+    if (tools?.length && Array.isArray(choice?.delta?.tool_calls)) {
+      for (const part of choice.delta.tool_calls) {
+        if (part?.index !== 0) throw new DeepSeekFailure('interrupted');
+        const call = calls[0] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
+        if (typeof part.id === 'string') call.id += part.id;
+        if (typeof part.function?.name === 'string') call.function.name += part.function.name;
+        if (typeof part.function?.arguments === 'string') call.function.arguments += part.function.arguments;
+        if (call.id.length > 128 || call.function.name.length > 80 || call.function.arguments.length > 96_000)
+          throw new DeepSeekFailure('length');
+      }
       startTimeout();
     }
     return false;
@@ -112,6 +138,7 @@ export async function streamDeepSeek(
         thinking: { type: 'disabled' },
         stream: true,
         max_tokens: maxTokens,
+        ...(tools?.length ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}),
       }),
       signal: controller.signal,
     });
@@ -141,7 +168,10 @@ export async function streamDeepSeek(
     }
     if (finish === 'length') throw new DeepSeekFailure('length');
     if (finish === 'content_filter') throw new DeepSeekFailure('filtered');
-    if (finish !== 'stop' || !receivedText) throw new DeepSeekFailure('interrupted');
+    if (finish === 'tool_calls' && tools?.length && calls[0]?.id && calls[0].function.name)
+      return { role: 'assistant', content: text || null, tool_calls: calls } as const;
+    if (finish !== 'stop' || !receivedText || calls.length) throw new DeepSeekFailure('interrupted');
+    return { role: 'assistant', content: text } as const;
   } catch (error) {
     if (signal.aborted || error instanceof DeepSeekFailure) throw error;
     throw new DeepSeekFailure(

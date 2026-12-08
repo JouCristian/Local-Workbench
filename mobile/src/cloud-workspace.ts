@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Data } from '../../src/domain/model';
 import { activeData } from '../../src/domain/records';
-import { publishWorkspace, readSyncedWorkspace } from './cloud-auth';
+import { WorkspacePublishConflict, publishWorkspace, readSyncedWorkspace } from './cloud-auth';
 import { applyWorkspaceChanges, type WorkspaceChange } from './workspace-edit';
 
 export const emptyWorkspace: Data = {
@@ -16,8 +16,14 @@ export type WorkspaceView = {
   phase: 'demo' | 'loading' | 'account' | 'empty' | 'ready' | 'offline' | 'error';
   data?: Data;
   syncedAt?: string;
-  commit?: (changes: WorkspaceChange[]) => Promise<void>;
+  inspect?: (signal: AbortSignal) => Promise<WorkspaceSnapshot>;
+  commit?: (
+    changes: WorkspaceChange[],
+    operation?: { submission: string; revision: number | null },
+  ) => Promise<void>;
 };
+
+export type WorkspaceSnapshot = { data: Data; revision: number; writeId?: string };
 
 export function useCloudWorkspace(
   uid: string | undefined,
@@ -112,21 +118,34 @@ export function useCloudWorkspace(
   const view = current?.uid === uid ? current.view : undefined;
   if (!online) return { ...view, phase: 'offline' };
   const owner = uid;
-  async function commit(changes: WorkspaceChange[]) {
+  async function inspect(signal: AbortSignal): Promise<WorkspaceSnapshot> {
+    const { syncedWorkspaceSchema } = await import('./cloud-workspace-schema');
+    const row = await readSyncedWorkspace(owner, signal);
+    if (row === null) return { data: emptyWorkspace, revision: 0 };
+    const receipt = syncedWorkspaceSchema.parse(row);
+    return { data: receipt.workspace, revision: receipt.revision, writeId: receipt.write_id };
+  }
+  async function commit(
+    changes: WorkspaceChange[],
+    operation?: { submission: string; revision: number | null },
+  ) {
     if (writing.current) throw new Error('上一笔保存仍在进行。');
     if (!navigator.onLine) throw new Error('当前离线，联网后可保存。');
     writing.current = true;
     writeVersion.current++;
     try {
       const { syncedWorkspaceSchema } = await import('./cloud-workspace-schema');
-      const row = await readSyncedWorkspace(owner, new AbortController().signal);
-      const latest = row === null ? null : syncedWorkspaceSchema.parse(row);
-      const document = applyWorkspaceChanges(latest?.workspace ?? emptyWorkspace, changes);
+      const latest = await inspect(AbortSignal.timeout(15000));
+      if (operation && latest.writeId === operation.submission) return;
+      if (operation && operation.revision !== null && latest.revision !== operation.revision)
+        throw new WorkspacePublishConflict('预览后工作台已更新，请重新核对改动。');
+      const document = applyWorkspaceChanges(latest.data, changes);
       const result = await publishWorkspace(
         owner,
-        latest?.revision ?? 0,
-        crypto.randomUUID(),
+        latest.revision,
+        operation?.submission ?? crypto.randomUUID(),
         document,
+        operation ? AbortSignal.timeout(18000) : undefined,
       );
       const receipt = syncedWorkspaceSchema.parse({ workspace: document, ...result });
       setCurrent((previous) => {
@@ -145,7 +164,7 @@ export function useCloudWorkspace(
       writing.current = false;
     }
   }
-  return { ...view, phase: view?.phase ?? 'loading', commit };
+  return { ...view, phase: view?.phase ?? 'loading', commit, inspect };
 }
 
 export function workspaceLabel(view: WorkspaceView) {

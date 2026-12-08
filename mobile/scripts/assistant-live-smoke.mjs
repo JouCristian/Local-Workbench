@@ -201,6 +201,75 @@ export async function checkLiveAssistant(browser, origin, options) {
     await headerModel.selectOption('deepseek-flash');
     assert.equal(requests.length, validationRequests, 'header picker does not start an API request');
 
+    await page.evaluate(() => {
+      class Recording {
+        static isTypeSupported() { return true; }
+        mimeType = 'audio/mp4';
+        state = 'inactive';
+        start() { this.state = 'recording'; }
+        stop() {
+          this.state = 'inactive';
+          queueMicrotask(() => {
+            this.ondataavailable?.({ data: new Blob(['fixture audio']) });
+            this.onstop?.();
+          });
+        }
+      }
+      class CaptureContext {
+        state = 'running';
+        async resume() {}
+        async close() { this.state = 'closed'; }
+        createMediaStreamSource() { return { connect() {} }; }
+        createAnalyser() { return { fftSize: 512, getFloatTimeDomainData: (samples) => samples.fill(0.1) }; }
+        async decodeAudioData() {
+          return { length: 16000, sampleRate: 16000, numberOfChannels: 1, duration: 1, getChannelData: () => new Float32Array(16000).fill(0.1) };
+        }
+      }
+      window.MediaRecorder = Recording;
+      window.AudioContext = CaptureContext;
+      window.__voiceStops = 0;
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => window.__voiceStops++ }] }) },
+      });
+      const send = window.fetch.bind(window);
+      window.fetch = async (url, options) => {
+        if (String(url) === 'https://api.deepseek.com/v1/tools/asr') {
+          const bytes = await options.body.get('file').arrayBuffer();
+          window.__voiceFormat = {
+            riff: String.fromCharCode(...new Uint8Array(bytes, 0, 4)),
+            wave: String.fromCharCode(...new Uint8Array(bytes, 8, 4)),
+            sampleRate: new DataView(bytes).getUint32(24, true),
+          };
+        }
+        return send(url, options);
+      };
+    });
+    let voicePosts = 0;
+    await page.route('https://api.deepseek.com/v1/tools/asr', async (route) => {
+      voicePosts++;
+      const request = route.request();
+      assert.equal((await request.allHeaders()).authorization, `Bearer ${fixtureKey}`);
+      const body = request.postDataBuffer();
+      assert(body.includes('filename="voice.wav"'));
+      await route.fulfill({ json: { text: '语音转写结果', duration_ms: 1000 } });
+    });
+    await field.fill('前后');
+    await field.evaluate((input) => input.setSelectionRange(1, 1));
+    await button('开始语音输入').tap();
+    await button('停止录音并识别').waitFor();
+    await button('取消语音输入').tap();
+    assert.equal(await field.inputValue(), '前后');
+    assert.equal(voicePosts, 0);
+    await page.keyboard.press('Control+Shift+Space');
+    await button('停止录音并识别').waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.assistant-composer textarea').value === '前语音转写结果后');
+    assert.equal(voicePosts, 1);
+    assert.deepEqual(await page.evaluate(() => window.__voiceFormat), { riff: 'RIFF', wave: 'WAVE', sampleRate: 16000 });
+    assert((await page.evaluate(() => window.__voiceStops)) >= 2);
+    assert.equal(requests.length, validationRequests, 'voice transcription never sends the draft automatically');
+
     await send('第一条真实对话');
     await page
       .getByRole('article', { name: 'DeepSeek 回复' })
@@ -228,7 +297,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       .waitFor();
     await button('发送消息').waitFor();
     assert.deepEqual(
-      requests.at(-1).input.messages.map(({ content }) => content),
+      requests.at(-1).input.messages.filter(({ role }) => role !== 'system').map(({ content }) => content),
       ['第一条真实对话', '这是真实链路测试回复。', '第二个问题'],
     );
     assert.equal(requests.at(-1).input.model, 'deepseek-v4-pro');

@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { voiceRepository as api } from '../../data/voice';
-import type { VoiceAnchor } from '../../domain/voice';
-import { errorMessage } from '../../state';
+import type { VoiceAnchor, VoiceTransport } from '../../domain/voice';
 
 export type VoicePhase = 'idle' | 'starting' | 'recording' | 'recognizing';
 export function useVoiceInput({
   enabled,
   contextKey,
   onTranscript,
+  transport,
+  describeError = (error) => error instanceof Error ? error.message : String(error),
 }: {
   enabled: boolean;
   contextKey: string;
   onTranscript: (text: string, anchor: VoiceAnchor) => void;
+  transport: VoiceTransport;
+  describeError?: (error: unknown) => string;
 }) {
   const [phase, setPhase] = useState<VoicePhase>('idle');
   const [level, setLevel] = useState(0),
@@ -22,6 +24,7 @@ export function useVoiceInput({
     phase: VoicePhase;
     anchor: VoiceAnchor;
     context: string;
+    transport: VoiceTransport;
   } | null>(null);
   const current = useRef({ enabled, contextKey, onTranscript });
   current.current = { enabled, contextKey, onTranscript };
@@ -32,7 +35,7 @@ export function useVoiceInput({
     setPhase('idle');
     setLevel(0);
     setElapsed(0);
-    if (old) void api.cancel(old.id).catch(() => {});
+    if (old) void old.transport.cancel(old.id).catch(() => {});
   }, []);
   useEffect(() => {
     if (!enabled || session.current?.context !== contextKey) cancel();
@@ -56,7 +59,7 @@ export function useVoiceInput({
       window.removeEventListener('keydown', escape);
       const old = session.current;
       session.current = null;
-      if (old) void api.cancel(old.id).catch(() => {});
+      if (old) void old.transport.cancel(old.id).catch(() => {});
     };
   }, [cancel]);
   async function start(anchor: VoiceAnchor) {
@@ -66,6 +69,7 @@ export function useVoiceInput({
       phase: 'starting' as VoicePhase,
       anchor,
       context: current.current.contextKey,
+      transport,
     };
     session.current = s;
     setError('');
@@ -73,7 +77,7 @@ export function useVoiceInput({
     setLevel(0);
     setPhase('starting');
     try {
-      await api.start(s.id, (event) => {
+      await s.transport.start(s.id, (event) => {
         if (session.current !== s) return;
         if (event.type === 'level') {
           setLevel(event.level);
@@ -85,7 +89,7 @@ export function useVoiceInput({
         }
       });
       if (session.current !== s) {
-        void api.cancel(s.id).catch(() => {});
+        void s.transport.cancel(s.id).catch(() => {});
         return;
       }
       if (session.current === s && s.phase === 'starting') {
@@ -95,7 +99,7 @@ export function useVoiceInput({
     } catch (e) {
       if (session.current === s) {
         cancel();
-        setError(errorMessage(e));
+        setError(describeError(e));
       }
     }
   }
@@ -106,7 +110,7 @@ export function useVoiceInput({
     setPhase('recognizing');
     setLevel(0);
     try {
-      const result = await api.finish(s.id);
+      const result = await s.transport.finish(s.id);
       if (
         session.current !== s ||
         !current.current.enabled ||
@@ -120,7 +124,7 @@ export function useVoiceInput({
     } catch (e) {
       if (session.current === s) {
         cancel();
-        setError(errorMessage(e));
+        setError(describeError(e));
       }
     }
   }

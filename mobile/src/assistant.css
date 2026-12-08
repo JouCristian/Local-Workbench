@@ -19,6 +19,7 @@
 }
 
 .assistant-toolbar-title h1 {
+  flex: none;
   font-size: 1.25rem;
   line-height: 1.2;
   font-weight: 680;
@@ -34,7 +35,6 @@
   border-radius: 8px;
   color: var(--text-secondary);
   font-size: 0.75rem;
-  transition: color 180ms var(--ease-ios-decel);
 }
 
 .assistant-model-picker svg {
@@ -51,10 +51,6 @@
   outline: none;
   opacity: 0;
   cursor: pointer;
-}
-
-.assistant-model-picker:has(select:focus-visible) {
-  color: var(--text-primary);
 }
 
 .assistant-toolbar-actions {
@@ -87,6 +83,83 @@
 
 .assistant-icon-button:active {
   background: var(--fill-press);
+}
+
+.assistant-scope-button[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+@media (max-width: 370px) {
+  .assistant-toolbar-title { gap: 6px; }
+  .assistant-model-provider { display: none; }
+}
+
+.assistant-scope-options,
+.assistant-operation-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-scope-options button,
+.assistant-operation-card {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.assistant-scope-options button[aria-pressed='true'] { background: var(--accent-soft); }
+.assistant-scope-options button svg,
+.assistant-operation-card > svg:first-child { width: 20px; height: 20px; color: var(--accent); }
+.assistant-scope-options strong,
+.assistant-scope-options small,
+.assistant-operation-card strong,
+.assistant-operation-card small { display: block; }
+.assistant-scope-options small,
+.assistant-operation-card small { color: var(--text-secondary); }
+.assistant-operation-card {
+  width: 100%;
+  margin-block-start: 8px;
+  grid-template-columns: 22px minmax(0, 1fr) 16px;
+}
+.assistant-operation-card > svg:last-child { width: 15px; }
+.assistant-operation-items li,
+.assistant-operation-items fieldset {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+}
+.assistant-operation-items dl,
+.assistant-operation-items label { display: grid; gap: 4px; margin-top: 6px; }
+.assistant-operation-items dl > div { display: grid; grid-template-columns: 5.2em minmax(0, 1fr); gap: 6px; }
+.assistant-operation-items dt { color: var(--text-secondary); }
+.assistant-operation-items dd { display: flex; align-items: baseline; gap: 6px; }
+.assistant-operation-items dd svg { flex: none; width: 14px; height: 14px; color: var(--accent); }
+.assistant-operation-items :is(input, textarea, select) {
+  min-width: 0; max-width: 100%; min-height: 42px; padding: 7px 9px;
+  border: 1px solid var(--border-strong); border-radius: 9px; color: inherit;
+  background: var(--bg-surface-elevated); font-size: 16px;
+}
+.assistant-operation-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.assistant-operation-controls button {
+  min-height: 44px; flex: 1 1 auto; padding: 7px 12px; border: 0; border-radius: 10px;
+  background-color: var(--bg-surface-elevated); color: var(--text-primary);
+}
+.assistant-operation-controls .me-avatar-action { color: var(--accent); background-color: var(--accent-soft); }
+.assistant-operation-controls .me-avatar-action[data-destructive]:not([data-feedback='drawing']) {
+  --save-idle-surface: color-mix(in srgb, #ff453a 14%, var(--bg-surface));
+  color: #ff453a; background-color: var(--save-idle-surface);
 }
 
 .screen:has(> .assistant-page) {
@@ -733,6 +806,24 @@
 
 .assistant-composer:focus-within {
   border-color: var(--accent);
+}
+
+.assistant-composer .voice-pill-slot {
+  --vp-size: 40px;
+  --vp-extra: 96px;
+  --vp-wave-w: 35px;
+  --vp-clock-w: 30px;
+  --clear: transparent;
+  --text-2: var(--assistant-muted);
+  --primary: var(--accent);
+  --primary-tint: var(--accent-soft);
+  --motion-ease: var(--ease-ios-in-out);
+}
+
+.assistant-composer .voice-pill__cancel { width: 29px; }
+:root[data-reduced-motion] .assistant-composer :is(.voice-pill-slot, .voice-pill-slot *) {
+  transition-duration: 0s;
+  animation: none;
 }
 
 .assistant-input {

@@ -53,6 +53,7 @@ import {
 } from '../../domain/agent';
 import { formatDate, localDate } from '../../domain/dates';
 import VoicePill from '../../vendor/voice-pill/VoicePill';
+import { voiceRepository } from '../../data/voice';
 import { useVoiceInput } from './useVoiceInput';
 import { insertTranscript } from '../../domain/voice';
 import { useVoiceShortcuts } from './useVoiceShortcuts';
@@ -349,6 +350,8 @@ export function useAssistantController(active: boolean) {
     loadId = useRef(0),
     generation = useRef(0);
   const voice = useVoiceInput({
+    transport: voiceRepository,
+    describeError: errorMessage,
     enabled:
       active &&
       !settings &&
@@ -1349,6 +1352,7 @@ function AssistantConversation({
                 </button>
               )}
               <VoicePill
+                reduced={reduced}
                 phase={voice.phase}
                 level={voice.level}
                 elapsed={voice.elapsed}

@@ -200,6 +200,7 @@ function WorkspaceShell({
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
   const [deepSeekKey, setDeepSeekKey] = useState<string | null>(null);
   const [deepSeekModel, setDeepSeekModel] = useState<DeepSeekModel>(deepSeekModels[0].id);
+  const [assistantRead, setAssistantRead] = useState(false);
   const deepSeek = deepSeekKey ? { key: deepSeekKey, model: deepSeekModel } : null;
   useLayoutEffect(() => {
     const clear = () => setDeepSeekKey(null);
@@ -365,6 +366,9 @@ function WorkspaceShell({
             deepSeek={deepSeek}
             model={deepSeekModel}
             onModelChange={setDeepSeekModel}
+            workspace={workspace}
+            readWorkspace={assistantRead}
+            onReadWorkspace={setAssistantRead}
           />
         );
       case 'me':

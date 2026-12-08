@@ -1,10 +1,6 @@
 import { Channel } from '@tauri-apps/api/core';
 import { sessionInvoke as invoke } from './session';
-
-export type VoiceEvent =
-  | { type: 'level'; level: number; elapsed_ms: number }
-  | { type: 'limit' }
-  | { type: 'error'; message: string };
+import type { VoiceEvent } from '../domain/voice';
 export const voiceRepository = {
   start(id: string, onEvent: (event: VoiceEvent) => void) {
     const events = new Channel<VoiceEvent>();

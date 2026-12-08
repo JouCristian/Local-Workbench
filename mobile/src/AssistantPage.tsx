@@ -5,15 +5,19 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   ChevronDown,
   Clock3,
+  Database,
+  DatabaseZap,
   Sparkles,
   Square,
   SquarePen,
@@ -26,13 +30,23 @@ import { AssistantOrb } from './AssistantOrb';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantHistory } from './AssistantHistory';
 import { AssistantSuggestions } from './AssistantSuggestions';
+import { AssistantOperationCard, AssistantOperationDetails } from './AssistantOperation';
+import { runAssistantAgent, type AssistantMemory } from './assistant-agent';
+import { operationChanges, prepareOperation, type MobileOperation, type OperationAction } from './assistant-operations';
+import { WorkspacePublishConflict, WorkspacePublishUnconfirmed } from './cloud-auth';
+import type { WorkspaceView } from './cloud-workspace';
+import { createMobileVoice, mobileVoiceAvailable } from './assistant-voice';
+import { useVoiceInput } from '../../src/components/assistant/useVoiceInput';
+import { useVoiceShortcuts } from '../../src/components/assistant/useVoiceShortcuts';
+import VoicePill from '../../src/vendor/voice-pill/VoicePill';
+import { insertTranscript } from '../../src/domain/voice';
+import { prefersReducedMotion } from './preferences';
 import { assistantSettingsLink } from './navigation';
 import {
   DeepSeekFailure,
   deepSeekFailureText,
   deepSeekModelLabel,
   deepSeekModels,
-  streamDeepSeek,
   type DeepSeekFailureCode,
   type DeepSeekMessage,
   type DeepSeekModel,
@@ -57,13 +71,14 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-type AssistantProgress = { phase: 'waiting' | 'output'; text: string };
+type AssistantProgress = { phase: 'waiting' | 'output'; text: string; label?: string };
 type AssistantRun = {
   id: string;
   timer?: number;
   reply?: AssistantReply;
   text: string;
   controller?: AbortController;
+  result?: Awaited<ReturnType<typeof runAssistantAgent>>;
 };
 
 const incompleteLabels = {
@@ -75,10 +90,12 @@ const ChatMessage = memo(function ChatMessage({
   message,
   animate,
   progress,
+  cards,
 }: {
   message: AssistantMessage;
   animate: boolean;
   progress?: AssistantProgress;
+  cards?: ReactNode;
 }) {
   if (message.role === 'user') {
     return (
@@ -105,7 +122,7 @@ const ChatMessage = memo(function ChatMessage({
         <Sparkles aria-hidden="true" />
         <div className="assistant-reply-bubble">
           {progress?.phase === 'waiting' ? (
-            <p className="assistant-reply-status">正在等待 DeepSeek…</p>
+            <p className="assistant-reply-status">{progress.label ?? '正在等待 DeepSeek…'}</p>
           ) : (progress?.text ?? message.text) ? (
             <Suspense
               fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
@@ -122,6 +139,7 @@ const ChatMessage = memo(function ChatMessage({
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
+          {cards}
         </div>
       </div>
     </article>
@@ -135,6 +153,9 @@ interface AssistantPageProps {
   deepSeek: DeepSeekSession | null;
   model: DeepSeekModel;
   onModelChange: (model: DeepSeekModel) => void;
+  workspace: WorkspaceView;
+  readWorkspace: boolean;
+  onReadWorkspace: (enabled: boolean) => void;
 }
 
 export function AssistantPage({
@@ -144,6 +165,9 @@ export function AssistantPage({
   deepSeek,
   model,
   onModelChange,
+  workspace,
+  readWorkspace,
+  onReadWorkspace,
 }: AssistantPageProps) {
   const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
   const [store, setStore] = useState<AssistantStore>(
@@ -151,6 +175,8 @@ export function AssistantPage({
   );
   const latest = useRef(store);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [openedOperation, setOpenedOperation] = useState<string | null>(null);
   const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
@@ -169,10 +195,32 @@ export function AssistantPage({
   const draftKey = session?.id ?? 'welcome';
   const draft = drafts[draftKey] ?? '';
   const activeRun = session && runs.current.get(session.id);
+  const operation = session?.operations?.find(({ id }) => id === openedOperation);
+  const placements = new Map<string, string>();
+  for (const message of session?.messages ?? []) {
+    if (message.role === 'assistant') message.operationIds?.forEach((id) => placements.set(id, message.id));
+  }
+  const voiceKey = deepSeek?.key;
+  const voiceTransport = useMemo(() => createMobileVoice(voiceKey), [voiceKey]);
+  const voiceEnabled = active && Boolean(voiceKey) && !activeRun && !historyOpen && !scopeOpen && !operation && mobileVoiceAvailable();
+  const voice = useVoiceInput({
+    transport: voiceTransport,
+    enabled: voiceEnabled,
+    contextKey: draftKey,
+    onTranscript: (text, anchor) => setDrafts((current) => ({
+      ...current,
+      [draftKey]: insertTranscript(current[draftKey] ?? '', anchor, text),
+    })),
+  });
+  useVoiceShortcuts({ enabled: voiceEnabled, voice, input: draft, composer, mobile: true });
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
   useLayoutEffect(() => {
-    if (!active) setHistoryOpen(false);
+    if (!active) {
+      setHistoryOpen(false);
+      setScopeOpen(false);
+      setOpenedOperation(null);
+    }
   }, [active]);
 
   useLayoutEffect(() => {
@@ -297,6 +345,7 @@ export function AssistantPage({
 
   function select(id: string | null) {
     composer.current?.blur();
+    setOpenedOperation(null);
     setAnimatedReply(null);
     setHistoryOpen(false);
     update((current) => ({ ...current, activeId: id }));
@@ -319,7 +368,22 @@ export function AssistantPage({
         ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text, incomplete, failure }
         : reply;
       update(
-        (current) => finishAssistantReply(current, threadId, result),
+        (current) => {
+          if (!run.result || incomplete) return finishAssistantReply(current, threadId, result);
+          const agent = run.result;
+          const thread = current.threads.find(({ id }) => id === threadId);
+          if (!thread) return current;
+          const operations = new Map(thread.operations?.map((op) => [op.id, op]));
+          for (const { operation, expected } of agent.changes) {
+            if (operations.get(operation.id)?.revision === expected) operations.set(operation.id, operation);
+          }
+          const next = finishAssistantReply(current, threadId, {
+            ...result, operationIds: agent.presented.filter((id) => operations.has(id)),
+          });
+          return { ...next, threads: next.threads.map((entry) => entry.id === threadId
+            ? { ...entry, memory: agent.memory, operations: [...operations.values()] }
+            : entry) };
+        },
         false,
         clearProgress,
         clearProgress,
@@ -345,11 +409,13 @@ export function AssistantPage({
     run: AssistantRun,
     settings: DeepSeekSession,
     context: DeepSeekMessage[],
+    memory?: AssistantMemory,
+    operations?: MobileOperation[],
   ) {
     const controller = new AbortController();
     run.controller = controller;
     const current = () => runs.current.get(threadId) === run;
-    void streamDeepSeek(settings, context, controller.signal, (delta) => {
+    const onDelta = (delta: string) => {
       if (!current()) return;
       run.text += delta;
       if (run.timer !== undefined) return;
@@ -358,10 +424,22 @@ export function AssistantPage({
         if (current())
           setProgress((value) => ({ ...value, [run.id]: { phase: 'output', text: run.text } }));
       }, 45);
+    };
+    void runAssistantAgent({
+      session: settings, history: context, read: readWorkspace, workspace, memory, operations,
+      signal: controller.signal, onDelta,
+      onTool: (label) => {
+        if (!current()) return;
+        clearTimeout(run.timer);
+        run.timer = undefined;
+        run.text = '';
+        setProgress((value) => ({ ...value, [run.id]: { phase: 'waiting', text: '', label } }));
+      },
     }).then(
-      () => {
+      (result) => {
         if (!current() || !run.reply) return;
-        run.reply = { ...run.reply, text: run.text };
+        run.result = result;
+        run.reply = { ...run.reply, text: result.text, workspaceContext: readWorkspace || undefined };
         complete(threadId, run);
       },
       (error: unknown) => {
@@ -417,7 +495,8 @@ export function AssistantPage({
 
   function send(text: string) {
     const value = text.trim();
-    if (!active || document.hidden || !value || starting.current) return;
+    if (!active || document.hidden || !value || starting.current || voice.busy) return;
+    if (value.length > 12_000) { setNotice('消息过长，请分段发送。'); return; }
     if (!deepSeek) {
       setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
       return;
@@ -431,12 +510,14 @@ export function AssistantPage({
     setDrafts((current) => ({ ...current, [draftKey]: '' }));
     setHistoryOpen(false);
     let context: DeepSeekMessage[] = [];
+    let prior: AssistantStore['threads'][number] | undefined;
     update(
       (current) => {
         if (runs.current.get(threadId) !== run) return current;
         const previous = current.threads.find(({ id }) => id === threadId);
         if (session && !previous) return current;
-        context = deepSeekContext(previous, value);
+        prior = previous;
+        context = deepSeekContext(previous, value, readWorkspace);
         const started = beginAssistantReply(current, threadId, run.id, value);
         run.reply = started.reply;
         return started.store;
@@ -451,7 +532,7 @@ export function AssistantPage({
           return;
         }
         setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '' } }));
-        streamReply(threadId, run, deepSeek, context);
+        streamReply(threadId, run, deepSeek, context, prior?.memory, prior?.operations);
       },
       () => {
         if (runs.current.get(threadId) !== run) return;
@@ -467,12 +548,60 @@ export function AssistantPage({
     else if (!composing.current) send(draft);
   }
 
+  function persistOperation(threadId: string, before: MobileOperation, next: MobileOperation) {
+    return new Promise<void>((resolve, reject) => {
+      let accepted = false;
+      update((current) => {
+        const thread = current.threads.find(({ id }) => id === threadId);
+        const saved = thread?.operations?.find(({ id }) => id === before.id);
+        if (!saved || saved.revision !== before.revision || saved.state !== before.state) return current;
+        accepted = true;
+        return { ...current, threads: current.threads.map((entry) => entry === thread
+          ? { ...entry, operations: entry.operations?.map((op) => op.id === before.id ? next : op) }
+          : entry) };
+      }, true, () => accepted ? resolve() : reject(new Error('操作已变化，请重新核对。')),
+      () => reject(new Error('无法在本机保留操作状态，请重试。')));
+    });
+  }
+
+  async function confirmOperation(threadId: string, op: MobileOperation) {
+    if (!workspace.commit || op.state !== 'pending' || !active) throw new Error('请登录并联网后确认。');
+    const changes = operationChanges(op.items);
+    const submitting: MobileOperation = { ...op, state: 'submitting', revision: op.revision + 1, note: undefined };
+    await persistOperation(threadId, op, submitting);
+    try {
+      await workspace.commit(changes, { submission: op.submission, revision: op.base });
+    } catch (error) {
+      const conflict = error instanceof WorkspacePublishConflict;
+      const uncertain = error instanceof WorkspacePublishUnconfirmed || error instanceof TypeError || error instanceof DOMException;
+      await persistOperation(threadId, submitting, { ...submitting,
+        state: conflict ? 'conflict' : uncertain ? 'uncertain' : 'pending',
+        note: conflict ? '工作台已变化，请生成新的预览后再确认。' : uncertain ? '暂未收到保存回执，可核对云端状态。' : error instanceof Error ? error.message : '暂时无法保存。',
+      });
+      throw error;
+    }
+    await persistOperation(threadId, submitting, { ...submitting, state: 'applied', note: '云端已确认保存。' });
+  }
+
+  async function verifyOperation(threadId: string, op: MobileOperation) {
+    if (!workspace.inspect) throw new Error('请联网后核对保存状态。');
+    const receipt = await workspace.inspect(AbortSignal.timeout(15000));
+    if (receipt.writeId !== op.submission) throw new Error('尚未找到这笔操作的回执，未重新提交。');
+    await persistOperation(threadId, op, { ...op, state: 'applied', revision: op.revision + 1, note: '云端已确认保存。' });
+  }
+
+  async function reviseOperation(threadId: string, op: MobileOperation, actions: OperationAction[]) {
+    const snapshot = op.base !== null && workspace.inspect ? await workspace.inspect(AbortSignal.timeout(15000)) : null;
+    if (op.base !== null && !snapshot) throw new Error('请联网后更新工作台预览。');
+    await persistOperation(threadId, op, prepareOperation(snapshot, op.title, actions, op));
+  }
+
   const toolbar = (
     <>
       <div className="assistant-toolbar-title">
         <h1>AI 助手</h1>
         <label className="assistant-model-picker">
-          <span aria-hidden="true">{deepSeekModelLabel(model)}</span>
+          <span aria-hidden="true"><span className="assistant-model-provider">DeepSeek </span>{deepSeekModelLabel(model).replace('DeepSeek ', '')}</span>
           <ChevronDown aria-hidden="true" />
           <select
             aria-label="切换 AI 模型"
@@ -491,6 +620,12 @@ export function AssistantPage({
         </label>
       </div>
       <div className="assistant-toolbar-actions">
+        <button type="button" className="assistant-icon-button assistant-scope-button" aria-label="工作台读取模式" aria-pressed={readWorkspace} onClick={() => {
+          composer.current?.blur();
+          setScopeOpen(true);
+        }}>
+          {readWorkspace ? <DatabaseZap aria-hidden="true" /> : <Database aria-hidden="true" />}
+        </button>
         <button
           type="button"
           className="assistant-icon-button"
@@ -575,6 +710,12 @@ export function AssistantPage({
                           session.messages[index + 1]?.id === animatedReply)
                       }
                       progress={progress[message.id]}
+                      cards={session.operations?.filter((op) => placements.get(op.id) === message.id).map((op) => (
+                        <AssistantOperationCard key={op.id} operation={op} onOpen={() => {
+                          composer.current?.blur();
+                          setOpenedOperation(op.id);
+                        }} />
+                      ))}
                     />
                   ))}
                 </div>
@@ -610,6 +751,7 @@ export function AssistantPage({
       </div>
 
       <div className="assistant-composer-area">
+        {voice.error && <p className="assistant-notice" role="status">{voice.error} <button type="button" onClick={voice.dismissError}>关闭</button></p>}
         {notice && (
           <p className="assistant-notice" role="status">
             {notice}
@@ -626,7 +768,7 @@ export function AssistantPage({
           onClick={(event) => {
             if (
               !(event.target instanceof Element) ||
-              event.target.closest('button, textarea') ||
+              event.target.closest('button, textarea, .voice-pill-slot') ||
               !composer.current ||
               document.activeElement === composer.current
             )
@@ -638,7 +780,7 @@ export function AssistantPage({
             if (
               event.touches.length !== 1 ||
               !(event.target instanceof Element) ||
-              event.target.closest('button') ||
+              event.target.closest('button, .voice-pill-slot') ||
               document.activeElement === composer.current
             ) {
               composerTap.current = null;
@@ -676,7 +818,7 @@ export function AssistantPage({
               enterKeyHint="send"
               ref={composer}
               rows={1}
-              maxLength={4000}
+              maxLength={12_000}
               placeholder={session ? '继续提问…' : '发送消息给 DeepSeek…'}
               value={draft}
               onChange={(event) => {
@@ -708,15 +850,34 @@ export function AssistantPage({
             type="submit"
             aria-label={activeRun ? '停止生成' : '发送消息'}
             data-stopping={Boolean(activeRun) || undefined}
-            disabled={!activeRun && !draft.trim()}
+            disabled={voice.busy || (!activeRun && !draft.trim())}
             onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}
           >
             {activeRun ? <Square aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
           </button>
+          <VoicePill mobile reduced={prefersReducedMotion()} phase={voice.phase} level={voice.level} elapsed={voice.elapsed}
+            disabled={!voiceEnabled} onStart={() => void voice.start({ text: draft, start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length })}
+            onStop={() => void voice.stop()} onCancel={voice.cancel} />
         </form>
       </div>
+
+      {active && scopeOpen && <MobileSheet title="工作台读取模式" subtitle={null} swipeToClose onDismiss={() => setScopeOpen(false)}>
+        {(close) => <div className="assistant-scope-options">
+          <button type="button" aria-pressed={readWorkspace} onClick={() => { onReadWorkspace(true); close(); }}>
+            <DatabaseZap aria-hidden="true" /><span><strong>读工作台数据</strong><small>相关查询结果会按需发送给 DeepSeek。</small></span>
+          </button>
+          <button type="button" aria-pressed={!readWorkspace} onClick={() => { if (readWorkspace) interruptAll(); onReadWorkspace(false); close(); }}>
+            <Database aria-hidden="true" /><span><strong>不读工作台数据</strong><small>使用你在对话中提供的信息。</small></span>
+          </button>
+        </div>}
+      </MobileSheet>}
+
+      {active && session && operation && <AssistantOperationDetails key={operation.id} operation={operation} data={workspace.data}
+        onClose={() => setOpenedOperation(null)} onConfirm={() => confirmOperation(session.id, operation)}
+        onVerify={() => verifyOperation(session.id, operation)} onChange={(actions) => reviseOperation(session.id, operation, actions)}
+        onCancel={() => void persistOperation(session.id, operation, { ...operation, state: 'cancelled', revision: operation.revision + 1 }).catch((error) => setNotice(error.message))} />}
 
       {active && historyOpen && (
         <MobileSheet

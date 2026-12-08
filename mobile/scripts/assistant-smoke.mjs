@@ -19,11 +19,13 @@ export async function checkAssistant(browser, origin, options) {
     const welcome = page.getByRole('heading', { name: '今天想安排什么？' });
     await welcome.waitFor();
     const picker = page.getByRole('combobox', { name: '切换 AI 模型' });
+    const pickerColor = await picker.evaluate((select) => getComputedStyle(select.parentElement).color);
     await picker.focus();
     assert.deepEqual(
       await picker.evaluate((select) => [select, select.parentElement].map((element) => getComputedStyle(element).outlineStyle)),
       ['none', 'none'],
     );
+    assert.equal(await picker.evaluate((select) => getComputedStyle(select.parentElement).color), pickerColor);
     const orb = page.locator('.assistant-orb');
     assert.equal(
       await orb.getAttribute('data-visible'),

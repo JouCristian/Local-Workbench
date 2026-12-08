@@ -137,10 +137,10 @@
   pointer-events: auto;
 }
 @media (hover: hover) {
-  .voice-pill:not(:disabled):hover {
+  .voice-pill-slot:not([data-mobile]) .voice-pill:not(:disabled):hover {
     color: var(--primary);
   }
-  .voice-pill__cancel:hover {
+  .voice-pill-slot:not([data-mobile]) .voice-pill__cancel:hover {
     background: color-mix(in srgb, var(--primary) 10%, var(--clear));
   }
 }

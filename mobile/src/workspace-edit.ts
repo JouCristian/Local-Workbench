@@ -9,7 +9,7 @@ import { activeData, assertNoDuplicate } from '../../src/domain/records';
 
 export type WorkspaceChange =
   | { [K in Table]: { table: K; record: Tables[K]; expected?: string } }[Table]
-  | { table: 'schedules' | 'tasks' | 'events'; id: string; expected: string };
+  | { table: Table; id: string; expected: string };
 
 export function applyWorkspaceChanges(data: Data, changes: WorkspaceChange[]): Data {
   const next = structuredClone(data);

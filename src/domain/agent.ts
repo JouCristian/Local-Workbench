@@ -151,7 +151,7 @@ export const fieldNames: Record<string, string> = {
   archived_at: '归档状态',
 };
 /** Compare business fields only; system timestamps/identifiers never clutter previews. */
-export function changedFields(item: OperationItem) {
+export function changedFields(item: Pick<OperationItem, 'before' | 'after' | 'action'>) {
   const keys = Object.keys(item.after ?? item.before ?? {}).filter((k) => fieldNames[k]);
   return keys.filter((k) =>
     item.action === 'create'

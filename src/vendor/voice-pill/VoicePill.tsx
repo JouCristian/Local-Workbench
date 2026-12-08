@@ -2,7 +2,6 @@
 // Preserve the capsule, scrolling waveform and timer; native capture owns audio.
 import { useEffect, useRef } from 'react';
 import { LoaderCircle, Mic, Square, X } from 'lucide-react';
-import { useMotionPreference } from '../../components/motion';
 import type { VoicePhase } from '../../components/assistant/useVoiceInput';
 import './VoicePill.css';
 
@@ -14,6 +13,8 @@ export default function VoicePill({
   onStart,
   onStop,
   onCancel,
+  reduced,
+  mobile = false,
 }: {
   phase: VoicePhase;
   level: number;
@@ -22,11 +23,12 @@ export default function VoicePill({
   onStart: () => void;
   onStop: () => void;
   onCancel: () => void;
+  reduced: boolean;
+  mobile?: boolean;
 }) {
   const wave = useRef<HTMLCanvasElement>(null);
   const sample = useRef(level);
   sample.current = level;
-  const reduced = useMotionPreference();
   const recording = phase === 'recording',
     expanded = phase !== 'idle';
   useEffect(() => {
@@ -82,7 +84,7 @@ export default function VoicePill({
         ? '正在打开麦克风'
         : '开始语音输入';
   return (
-    <div className="voice-pill-slot" data-expanded={expanded} data-voice-phase={phase}>
+    <div className="voice-pill-slot" data-expanded={expanded} data-voice-phase={phase} data-mobile={mobile || undefined}>
       <button
         type="button"
         className="voice-pill"
@@ -95,6 +97,7 @@ export default function VoicePill({
         title={
           disabled
             ? '配置 API 后可使用语音输入'
+            : mobile ? '音频发送至 DeepSeek，最多两分钟。识别后插入输入框。'
             : expanded
               ? 'Enter 停止并识别 · Esc 取消；识别后核对文字，再手动发送'
               : 'Ctrl+Shift+Space 开始录音；音频发送至 DeepSeek，最多两分钟'
