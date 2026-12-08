@@ -45,6 +45,7 @@ import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { prefersReducedMotionNow } from './AuthFlow';
 import { useAiSettingsKeyboard } from './use-ai-settings-keyboard';
 import { MobileSheet } from './MobileSheet';
+import { AuthLegalSheet, type LegalDocument } from './AuthLegalSheet';
 import { cloudAvatar, useCloudAccount, type CloudAccount } from './cloud-auth';
 import { workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { meLinks } from './navigation';
@@ -1813,17 +1814,20 @@ export function AppearancePage({
 export function AiSettingsPage({
   active,
   session,
-  onChange,
+  model,
+  onModelChange,
+  onKeyChange,
 }: {
   active: boolean;
   session: DeepSeekSession | null;
-  onChange: (session: DeepSeekSession | null) => void;
+  model: DeepSeekModel;
+  onModelChange: (model: DeepSeekModel) => void;
+  onKeyChange: (key: string | null) => void;
 }) {
   const keyField = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController>(null);
   const noticeNode = useRef<HTMLParagraphElement>(null);
   const feedback = useSaveFeedback();
-  const [model, setModel] = useState<DeepSeekModel>(session?.model ?? deepSeekModels[0].id);
   const [removeReady, setRemoveReady] = useState(Boolean(session));
   const [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null);
   const busy = Boolean(feedback.phase);
@@ -1905,7 +1909,7 @@ export function AiSettingsPage({
           24,
         );
         controller.signal.throwIfAborted();
-        onChange(next);
+        onKeyChange(key);
       });
     } catch (error) {
       setNotice({
@@ -1941,10 +1945,7 @@ export function AiSettingsPage({
             value={model}
             onChange={(event) => {
               const selected = deepSeekModels.find(({ id }) => id === event.target.value);
-              if (!selected) return;
-              setModel(selected.id);
-              if (session && selected.id !== session.model)
-                onChange({ ...session, model: selected.id });
+              if (selected) onModelChange(selected.id);
             }}
             disabled={busy}
           >
@@ -2004,7 +2005,7 @@ export function AiSettingsPage({
             className="me-btn me-btn-secondary me-ai-remove"
             disabled={busy}
             onClick={() => {
-              onChange(null);
+              onKeyChange(null);
               setRemoveReady(false);
               if (keyField.current) keyField.current.value = '';
               setNotice({ text: '已移除当前会话的密钥。' });
@@ -2214,7 +2215,7 @@ export function DeviceInstallPage({
 /* 图 7：关于 Local Workbench                                                  */
 /* -------------------------------------------------------------------------- */
 export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
-  const [licenseOpen, setLicenseOpen] = useState(false);
+  const [documentType, setDocumentType] = useState<LegalDocument | null>(null);
   const versionLabel = readReleaseLabel();
 
   return (
@@ -2233,8 +2234,22 @@ export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
       <SettingsGroup title="项目信息">
         <SettingsRow icon={<User />} label="开发者" value="JouCristian" />
-        <SettingsRow icon={<Info />} label="公测说明" href="/beta.html" chevron />
-        <SettingsRow icon={<Lock />} label="隐私政策" href="/privacy.html" chevron />
+        <SettingsRow
+          icon={<Info />}
+          label="公测说明"
+          value="查看"
+          valueTone="accent"
+          onClick={() => setDocumentType('beta')}
+          chevron
+        />
+        <SettingsRow
+          icon={<Lock />}
+          label="隐私政策"
+          value="查看"
+          valueTone="accent"
+          onClick={() => setDocumentType('privacy')}
+          chevron
+        />
         <SettingsRow
           icon={<Github />}
           label="GitHub 项目"
@@ -2249,7 +2264,7 @@ export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           label="开源许可"
           value="查看"
           valueTone="accent"
-          onClick={() => setLicenseOpen(true)}
+          onClick={() => setDocumentType('license')}
           chevron
         />
       </SettingsGroup>
@@ -2261,23 +2276,8 @@ export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
 
       <p className="me-about-credit">Made with care by JouCristian</p>
 
-      {licenseOpen && (
-        <MobileSheet
-          title="开源许可"
-          subtitle="MIT License"
-          swipeToClose
-          onDismiss={() => setLicenseOpen(false)}
-        >
-          <div className="me-license-copy">
-            <p>
-              <strong>Local Workbench</strong> 原创源码采用 MIT License 开源协议发布。
-            </p>
-            <p>Copyright (c) 2026 Local Workbench contributors</p>
-            <p>
-              允许在保留版权与许可声明的前提下自由使用、复制、修改、合并、发布与分发；软件按“原样”提供，不附带任何明示或暗示担保。
-            </p>
-          </div>
-        </MobileSheet>
+      {documentType && (
+        <AuthLegalSheet documentType={documentType} onDismiss={() => setDocumentType(null)} />
       )}
     </div>
   );

@@ -15,6 +15,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   CalendarDays,
+  ChevronDown,
   Clock3,
   ListChecks,
   Sparkles,
@@ -33,9 +34,11 @@ import {
   DeepSeekFailure,
   deepSeekFailureText,
   deepSeekModelLabel,
+  deepSeekModels,
   streamDeepSeek,
   type DeepSeekFailureCode,
   type DeepSeekMessage,
+  type DeepSeekModel,
   type DeepSeekSession,
 } from './assistant-deepseek';
 import {
@@ -134,9 +137,18 @@ interface AssistantPageProps {
   header: HTMLElement | null;
   accountId?: string;
   deepSeek: DeepSeekSession | null;
+  model: DeepSeekModel;
+  onModelChange: (model: DeepSeekModel) => void;
 }
 
-export function AssistantPage({ active, header, accountId, deepSeek }: AssistantPageProps) {
+export function AssistantPage({
+  active,
+  header,
+  accountId,
+  deepSeek,
+  model,
+  onModelChange,
+}: AssistantPageProps) {
   const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
   const [store, setStore] = useState<AssistantStore>(
     () => readAssistantStore(storageKey) ?? { activeId: null, threads: [] },
@@ -463,7 +475,24 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
     <>
       <div className="assistant-toolbar-title">
         <h1>AI 助手</h1>
-        {session && <span>DeepSeek</span>}
+        <label className="assistant-model-picker">
+          <span aria-hidden="true">{deepSeekModelLabel(model)}</span>
+          <ChevronDown aria-hidden="true" />
+          <select
+            aria-label="切换 AI 模型"
+            value={model}
+            onChange={(event) => {
+              const next = deepSeekModels.find(({ id }) => id === event.target.value);
+              if (next) onModelChange(next.id);
+            }}
+          >
+            {deepSeekModels.map(({ id, label, capability }) => (
+              <option key={id} value={id}>
+                {capability ? `${label} · ${capability}` : label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <div className="assistant-toolbar-actions">
         <button
@@ -488,7 +517,7 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
 
   return (
     <div className="assistant-page">
-      {active && header && createPortal(toolbar, header)}
+      {header && createPortal(toolbar, header)}
       <div className="assistant-stage">
         {session && (
           <div className="assistant-orb-band" aria-hidden="true">
@@ -603,10 +632,9 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
             {notice}
           </p>
         )}
-        {(!session || !deepSeek) && (
+        {!deepSeek && (
           <p className="assistant-model-status">
-            {deepSeek ? deepSeekModelLabel(deepSeek.model) : '模型未连接'} ·{' '}
-            <a href={assistantSettingsLink}>设置模型</a>
+            模型未连接 · <a href={assistantSettingsLink}>设置模型</a>
           </p>
         )}
         <form

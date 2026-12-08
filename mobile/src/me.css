@@ -1388,18 +1388,6 @@
   color: var(--accent);
 }
 
-.me-license-copy {
-  display: grid;
-  gap: 10px;
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-  line-height: 1.6;
-}
-
-.me-license-copy strong {
-  color: var(--text-primary);
-}
-
 /* -------------------------------------------------------------------------- */
 /* 窄屏与减少动态效果适配                                                     */
 /* -------------------------------------------------------------------------- */

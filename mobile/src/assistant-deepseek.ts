@@ -1,6 +1,6 @@
 export const deepSeekModels = [
-  { id: 'deepseek-flash', label: 'DeepSeek Flash' },
-  { id: 'deepseek-v4-pro', label: 'DeepSeek Pro' },
+  { id: 'deepseek-flash', label: 'DeepSeek Flash', capability: '可识别图片（Windows）' },
+  { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', capability: null },
 ] as const;
 export type DeepSeekModel = (typeof deepSeekModels)[number]['id'];
 export type DeepSeekSession = { key: string; model: DeepSeekModel };

@@ -120,14 +120,29 @@ export async function checkLiveAssistant(browser, origin, options) {
       if (localStorage.getItem(key) === null) localStorage.setItem(key, 'legacy-demo-history');
     }, demoKey);
     await page.goto(`${origin}/#/assistant`);
+    const headerModel = page.getByRole('combobox', { name: '切换 AI 模型' });
+    assert.equal(await headerModel.inputValue(), 'deepseek-flash');
+    assert.match(await headerModel.locator('option:checked').textContent(), /Flash · 可识别图片/);
+    await headerModel.selectOption('deepseek-v4-pro');
     await send('检查未配置时的提示');
     await page.getByText('请先在「AI 模型与 API」中启用 DeepSeek。').waitFor();
     assert.equal(requests.length, 0);
     await page.getByRole('link', { name: '设置模型' }).tap();
+    const stack = page.locator('.screen-stack');
+    await page.locator('.screen-stack[data-transition="push"]').waitFor();
+    assert.equal(
+      await stack.locator('.screen-layer[inert] .assistant-toolbar-title h1').textContent(),
+      'AI 助手',
+    );
+    assert.equal(
+      await stack.locator('.screen-layer[inert] .tab-link[aria-current]').textContent(),
+      'AI 助手',
+    );
     const settings = page.getByRole('heading', { name: 'AI 模型与 API' });
     await settings.waitFor();
     const key = page.getByLabel('API Key', { exact: true });
     const model = page.getByRole('combobox', { name: '模型' });
+    assert.equal(await model.inputValue(), 'deepseek-v4-pro');
     await model.focus();
     assert.equal(await model.evaluate((control) => getComputedStyle(control).outlineStyle), 'none');
     await key.focus();
@@ -168,10 +183,11 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(requests.length, validationRequests, 'changing the model reuses the verified key');
     assert.equal(await key.inputValue(), '');
     await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
-    await page
-      .locator('.assistant-model-status')
-      .getByText(/DeepSeek Pro/)
-      .waitFor();
+    await page.locator('.screen-stack[data-transition="pop"]').waitFor();
+    assert.equal(await headerModel.inputValue(), 'deepseek-v4-pro');
+    assert.equal(await page.locator('.assistant-model-status').count(), 0);
+    await headerModel.selectOption('deepseek-flash');
+    assert.equal(requests.length, validationRequests, 'header picker does not start an API request');
 
     await send('第一条真实对话');
     await page
@@ -179,6 +195,8 @@ export async function checkLiveAssistant(browser, origin, options) {
       .getByText('这是真实链路测试回复。')
       .waitFor();
     await button('发送消息').waitFor();
+    assert.equal(requests.at(-1).input.model, 'deepseek-flash');
+    await headerModel.selectOption('deepseek-v4-pro');
     const firstId = (await read()).activeId;
     await send('第二个问题');
     await page
@@ -227,7 +245,8 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('历史对话').tap();
     assert.equal(
       await page.locator('.tab-bar').evaluate((dock) => getComputedStyle(dock).visibility),
-      'hidden',
+      'visible',
+      'history uses its moving surface to cover the dock without hiding it',
     );
     const row = (id) =>
       dialog
@@ -286,13 +305,16 @@ export async function checkLiveAssistant(browser, origin, options) {
       const animation = track.getAnimations().find(({ id }) => id === 'assistant-history-exit');
       animation.pause();
       animation.currentTime = Number(animation.effect.getTiming().duration) / 2;
-      const distance = new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
+      const style = getComputedStyle(track);
+      const matrix = new DOMMatrixReadOnly(style.transform);
+      const sample = { x: matrix.m41, y: matrix.m42, scale: matrix.a, filter: style.filter };
       animation.play();
-      return { distance, width: track.offsetWidth };
+      return sample;
     });
     assert(
-      slide.distance > 0 && slide.distance < slide.width,
-      'deleted row slides right through an intermediate position',
+      slide.x === 0 && slide.y > 0 && slide.y < 12 &&
+        slide.scale < 1 && slide.scale > 0.94 && slide.filter.startsWith('blur('),
+      'deleted row sinks, shrinks and blurs without horizontal movement',
     );
     await row(secondId).waitFor({ state: 'detached' });
     assert(
@@ -315,6 +337,20 @@ export async function checkLiveAssistant(browser, origin, options) {
       false,
     );
     await button('关闭详情').tap();
+    const exitGeometry = await dialog.locator('.workbench-sheet-panel').evaluate((panel) => {
+      const motion = panel.getAnimations().find(({ animationName }) => animationName === 'workbench-sheet-exit');
+      motion.pause();
+      motion.currentTime = Number(motion.effect.getTiming().duration) * 0.9;
+      const dock = document.querySelector('.tab-bar');
+      const result = {
+        revealsDock: panel.getBoundingClientRect().top > dock.getBoundingClientRect().top,
+        visibility: getComputedStyle(dock).visibility,
+        opacity: getComputedStyle(dock).opacity,
+      };
+      motion.play();
+      return result;
+    });
+    assert.deepEqual(exitGeometry, { revealsDock: true, visibility: 'visible', opacity: '1' });
     await dialog.waitFor({ state: 'hidden' });
     assert.equal(
       await page.locator('.tab-bar').evaluate((dock) => getComputedStyle(dock).visibility),
@@ -325,6 +361,29 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('历史对话').tap();
     await row(firstId).waitFor();
     assert.equal((await read()).threads.length, 1);
+    await page.evaluate((key) => {
+      const store = JSON.parse(localStorage.getItem(key));
+      for (let index = 1; index <= 7; index++) {
+        store.threads.push({
+          id: `history-${index}`,
+          messages: [{ id: `history-message-${index}`, at: new Date().toISOString(), role: 'user', text: `对话 ${index}` }],
+        });
+      }
+      localStorage.setItem(key, JSON.stringify(store));
+    }, historyKey);
+    await page.reload();
+    await button('历史对话').tap();
+    const history = dialog.locator('.assistant-history');
+    assert.equal(await history.locator('li').count(), 8);
+    assert.deepEqual(
+      await history.evaluate((list) => [list.clientHeight, list.scrollHeight, list.firstElementChild.offsetHeight]),
+      [6 * 52, 8 * 52, 52],
+    );
+    const last = row('history-7').getByRole('button', { name: /对话 7/ });
+    await last.scrollIntoViewIfNeeded();
+    assert(await history.evaluate((list) => list.scrollTop > 0 && list.parentElement.scrollTop === 0));
+    await last.tap();
+    await page.getByRole('article', { name: '你的消息' }).getByText('对话 7', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     releaseHold();

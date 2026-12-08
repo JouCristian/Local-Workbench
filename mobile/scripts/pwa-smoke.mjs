@@ -762,10 +762,19 @@ try {
   const release = await page.locator('meta[name="workbench-release"]').getAttribute('content');
   assert.match(release, /^[0-9a-f]{16}$/);
   assert(await page.getByText(release.slice(0, 8), { exact: true }).isVisible());
-  await page.getByRole('button', { name: /开源许可/ }).tap();
-  await sheet.getByRole('heading', { name: '开源许可' }).waitFor();
-  await sheet.getByRole('button', { name: '关闭详情' }).tap();
-  await sheet.waitFor({ state: 'hidden' });
+  for (const [title, section] of [
+    ['公测说明', '工作台数据'],
+    ['隐私政策', '账户与邮箱'],
+    ['开源许可', 'MIT License'],
+  ]) {
+    await page.getByRole('button', { name: `${title} 查看` }).tap();
+    await sheet.getByRole('heading', { name: title, exact: true }).waitFor();
+    await sheet.getByRole('heading', { name: section, exact: true }).waitFor();
+    assert.equal(await sheet.getAttribute('data-kind'), 'auth-legal');
+    await sheet.getByRole('button', { name: '关闭文档' }).tap();
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(new URL(page.url()).hash, '#/me/about');
+  }
   await page.getByRole('link', { name: '我的', exact: true }).tap();
   await heading('我的').waitFor();
 

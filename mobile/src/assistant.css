@@ -24,11 +24,35 @@
   font-weight: 680;
 }
 
-.assistant-toolbar-title span {
-  padding-inline-start: 11px;
-  border-inline-start: 1px solid var(--border-strong);
+.assistant-model-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding-inline: 4px;
+  border-radius: 8px;
   color: var(--text-secondary);
   font-size: 0.75rem;
+}
+
+.assistant-model-picker svg {
+  width: 12px;
+  height: 12px;
+}
+
+.assistant-model-picker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.assistant-model-picker:has(select:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .assistant-toolbar-actions {
@@ -511,16 +535,26 @@
   font-size: 0.8125rem;
 }
 
-:root:has(.workbench-sheet[data-kind='assistant-history'])
-  .app-frame[data-screen='assistant']
-  .tab-bar {
-  visibility: hidden;
-  animation: none;
+.workbench-sheet[data-kind='assistant-history'] .workbench-sheet-panel {
+  isolation: isolate;
+  backface-visibility: hidden;
+}
+
+.workbench-sheet[data-kind='assistant-history'] .workbench-sheet-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .assistant-history {
+  --assistant-history-row-height: 52px;
+  min-height: 0;
+  max-height: calc(6 * var(--assistant-history-row-height));
   margin: 0;
   padding: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 
@@ -728,20 +762,25 @@
 
 .assistant-history-row {
   position: relative;
+  height: var(--assistant-history-row-height);
   overflow: clip;
   touch-action: pan-y;
 }
 
-.assistant-history-row + .assistant-history-row {
-  border-top: 1px solid var(--border-strong);
+.assistant-history-row + .assistant-history-row .assistant-history-slide {
+  box-shadow: inset 0 1px var(--border-strong);
 }
 
 .assistant-history-slide {
   position: relative;
   display: flex;
   align-items: center;
-  min-height: 0;
+  height: var(--assistant-history-row-height);
   background: var(--bg-surface);
+}
+
+.assistant-history-row[data-departing] .assistant-history-actions {
+  visibility: hidden;
 }
 
 .assistant-history-actions {
@@ -947,7 +986,6 @@
   color: var(--text-secondary);
 }
 
-.assistant-history-open:active,
 .assistant-history-more:active {
   background: var(--fill-press);
 }

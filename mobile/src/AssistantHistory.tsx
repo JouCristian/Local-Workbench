@@ -152,16 +152,20 @@ function HistoryRow({
     const initialHeight = item.getBoundingClientRect().height;
     const exit = slide.animate(
       [
-        { transform: 'translate3d(0px, 0px, 0px)', opacity: 1 },
-        { transform: position(reduced ? 0 : slide.offsetWidth), opacity: 0 },
+        { transform: 'none', filter: 'none', opacity: 1 },
+        {
+          transform: reduced ? 'none' : 'translateY(12px) scale(0.94)',
+          filter: reduced ? 'none' : 'blur(6px)',
+          opacity: 0,
+        },
       ],
       { duration: reduced ? 100 : 430, easing, fill: 'forwards', id: 'assistant-history-exit' },
     );
     const collapse = item.animate(
-      [{ height: `${initialHeight}px` }, { height: '0px', borderTopWidth: '0px' }],
+      [{ height: `${initialHeight}px` }, { height: '0px' }],
       {
         duration: reduced ? 100 : 360,
-        delay: reduced ? 50 : 150,
+        delay: reduced ? 70 : 260,
         easing,
         fill: 'both',
         id: 'assistant-history-collapse',

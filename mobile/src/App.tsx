@@ -40,7 +40,7 @@ import { SchedulePage } from './DaySchedule';
 import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './ScheduleEditor';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
-import type { DeepSeekSession } from './assistant-deepseek';
+import { deepSeekModels, type DeepSeekModel } from './assistant-deepseek';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { emptyWorkspace, useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
@@ -198,9 +198,11 @@ function WorkspaceShell({
   const workspace: WorkspaceView =
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
-  const [deepSeek, setDeepSeek] = useState<DeepSeekSession | null>(null);
+  const [deepSeekKey, setDeepSeekKey] = useState<string | null>(null);
+  const [deepSeekModel, setDeepSeekModel] = useState<DeepSeekModel>(deepSeekModels[0].id);
+  const deepSeek = deepSeekKey ? { key: deepSeekKey, model: deepSeekModel } : null;
   useLayoutEffect(() => {
-    const clear = () => setDeepSeek(null);
+    const clear = () => setDeepSeekKey(null);
     window.addEventListener('pagehide', clear);
     return () => window.removeEventListener('pagehide', clear);
   }, []);
@@ -239,7 +241,7 @@ function WorkspaceShell({
     settleRoute,
     current.screen === 'month' || previous?.screen === 'month',
   );
-  const tab: Tab = activeTabForScreen(screen, installFrom);
+  const tab: Tab = activeTabForScreen(screen, installFrom, route.fromAssistant);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);
     setRouteTransition({
@@ -257,7 +259,7 @@ function WorkspaceShell({
         nextKind !== 'push' &&
         nextKind !== 'pop' &&
         (routeTransition.animateTab ||
-          activeTabForScreen(current.screen, current.installFrom) !== tab),
+          activeTabForScreen(current.screen, current.installFrom, current.fromAssistant) !== tab),
     });
   } else if (
     current.date !== route.date ||
@@ -361,6 +363,8 @@ function WorkspaceShell({
             header={assistantHeader}
             accountId={demoUid}
             deepSeek={deepSeek}
+            model={deepSeekModel}
+            onModelChange={setDeepSeekModel}
           />
         );
       case 'me':
@@ -378,7 +382,15 @@ function WorkspaceShell({
           />
         );
       case 'me-ai':
-        return <AiSettingsPage active={active} session={deepSeek} onChange={setDeepSeek} />;
+        return (
+          <AiSettingsPage
+            active={active}
+            session={deepSeek}
+            model={deepSeekModel}
+            onModelChange={setDeepSeekModel}
+            onKeyChange={setDeepSeekKey}
+          />
+        );
       case 'me-data':
         return <DataSyncPage workspace={workspace} />;
       case 'me-device':
@@ -420,7 +432,7 @@ function WorkspaceShell({
         }}
       />
     ) : screen === 'assistant' ? (
-      <header className="top-nav assistant-top-nav" ref={active ? setAssistantHeader : undefined} />
+      <header className="top-nav assistant-top-nav" ref={setAssistantHeader} />
     ) : screen === 'me' ? (
       <MeHomeHeader resolvedTheme={resolvedTheme} online={online} />
     ) : (
@@ -472,7 +484,7 @@ function WorkspaceShell({
 
   function renderDock(page: Route, animate: boolean) {
     if (hidesDock(page)) return null;
-    const selected = activeTabForScreen(page.screen, page.installFrom);
+    const selected = activeTabForScreen(page.screen, page.installFrom, page.fromAssistant);
     return (
       <nav
         className="tab-bar"

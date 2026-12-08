@@ -668,26 +668,26 @@ img {
 }
 
 /* Remove the dock from the flex layout while keeping its resting size measurable. */
-.app-frame[data-screen='assistant'][data-assistant-resizing] > .tab-bar {
+.app-frame[data-screen='assistant'][data-assistant-resizing] .tab-bar {
   position: absolute;
   inset: auto 0 calc(-1 * var(--assistant-viewport-cut));
   display: block;
   pointer-events: none;
 }
 
-.app-frame[data-screen='assistant'][data-assistant-keyboard] > .tab-bar {
+.app-frame[data-screen='assistant'][data-assistant-keyboard] .tab-bar {
   visibility: hidden;
   pointer-events: none;
 }
 
-.app-frame[data-screen='assistant'][data-assistant-keyboard-motion='opening'] > .tab-bar {
+.app-frame[data-screen='assistant'][data-assistant-keyboard-motion='opening'] .tab-bar {
   display: block;
   visibility: visible;
   pointer-events: none;
   animation: assistant-dock-hide 160ms cubic-bezier(0.32, 0.14, 0.28, 1) both;
 }
 
-.app-frame[data-screen='assistant'][data-assistant-keyboard-motion='closing'] > .tab-bar {
+.app-frame[data-screen='assistant'][data-assistant-keyboard-motion='closing'] .tab-bar {
   display: block;
   visibility: visible;
   pointer-events: none;
@@ -853,7 +853,7 @@ img {
 }
 
 :root[data-reduced-motion] .tab-bar[data-animate-tab] .tab-link[aria-current] svg,
-:root[data-reduced-motion] .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] > .tab-bar {
+:root[data-reduced-motion] .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] .tab-bar {
   animation: none;
 }
 
@@ -878,7 +878,7 @@ img {
 
 @media (prefers-reduced-motion: reduce) {
   .tab-bar[data-animate-tab] .tab-link[aria-current] svg,
-  .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] > .tab-bar {
+  .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] .tab-bar {
     animation: none;
   }
   .top-nav,

@@ -47,8 +47,13 @@ export function isSubpage(screen: Screen): boolean {
   );
 }
 
-export function activeTabForScreen(screen: Screen, installFrom: InstallOrigin): Tab {
+export function activeTabForScreen(
+  screen: Screen,
+  installFrom: InstallOrigin,
+  fromAssistant = false,
+): Tab {
   if (screen === 'month' || screen === 'schedule-editor') return 'schedule';
+  if (screen === 'me-ai' && fromAssistant) return 'assistant';
   if (isMeSubscreen(screen) || (screen === 'install' && installFrom !== 'today')) return 'me';
   if (screen === 'install') return 'today';
   return screen;
@@ -60,14 +65,13 @@ function screenDepth(screen: Screen, installFrom: InstallOrigin): number {
   return 0;
 }
 
-export function getScreenTransition(
-  prev: { screen: Screen; installFrom: InstallOrigin } | null,
-  next: { screen: Screen; installFrom: InstallOrigin },
-): ScreenTransition {
+type TransitionRoute = { screen: Screen; installFrom: InstallOrigin; fromAssistant?: boolean };
+
+export function getScreenTransition(prev: TransitionRoute | null, next: TransitionRoute): ScreenTransition {
   if (!prev || prev.screen === next.screen) return 'fade';
   if (
-    activeTabForScreen(prev.screen, prev.installFrom) !==
-    activeTabForScreen(next.screen, next.installFrom)
+    activeTabForScreen(prev.screen, prev.installFrom, prev.fromAssistant) !==
+    activeTabForScreen(next.screen, next.installFrom, next.fromAssistant)
   )
     return 'tab';
   const prevDepth = screenDepth(prev.screen, prev.installFrom);
