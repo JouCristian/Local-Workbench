@@ -1881,8 +1881,8 @@ export function AiSettingsPage({
 
   async function enable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current || busy || !active) return;
-    const key = keyField.current?.value.trim() || session?.key || '';
+    if (request.current || busy || session || !active) return;
+    const key = keyField.current?.value.trim() ?? '';
     if (!validDeepSeekKey(key)) {
       setNotice({ text: '请输入有效的 DeepSeek API Key。' });
       return;
@@ -1941,7 +1941,10 @@ export function AiSettingsPage({
             value={model}
             onChange={(event) => {
               const selected = deepSeekModels.find(({ id }) => id === event.target.value);
-              if (selected) setModel(selected.id);
+              if (!selected) return;
+              setModel(selected.id);
+              if (session && selected.id !== session.model)
+                onChange({ ...session, model: selected.id });
             }}
             disabled={busy}
           >
@@ -1961,13 +1964,13 @@ export function AiSettingsPage({
           <input
             type="password"
             ref={keyField}
-            disabled={busy}
+            disabled={busy || Boolean(session)}
             maxLength={260}
             aria-label="API Key"
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder={session ? '输入新密钥以替换' : '粘贴 DeepSeek API Key'}
+            placeholder={session ? '当前会话已配置密钥' : '粘贴 DeepSeek API Key'}
           />
         </div>
         <p className="me-section-footer">
@@ -1980,8 +1983,9 @@ export function AiSettingsPage({
           type="submit"
           className="me-btn me-avatar-action me-ai-enable"
           data-feedback={feedback.phase ?? undefined}
+          data-configured={Boolean(session) || undefined}
           aria-busy={busy}
-          disabled={busy}
+          disabled={busy || Boolean(session)}
         >
           <SaveFeedbackContent
             feedback={feedback}

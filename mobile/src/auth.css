@@ -1336,7 +1336,7 @@
   transition: opacity 140ms var(--auth-ease);
 }
 
-.auth-captcha-dialog .workbench-captcha-heading > button:is(:hover, :focus-visible, :active) {
+.auth-captcha-dialog .workbench-captcha-heading > button:is(:focus-visible, :active) {
   opacity: 1;
 }
 

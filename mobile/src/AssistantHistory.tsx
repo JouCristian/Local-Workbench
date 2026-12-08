@@ -1,6 +1,7 @@
 import { Ellipsis, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { AssistantThread } from './assistant-conversations';
+import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import {
   bindCalendarSwipeTouches,
   calendarMotionReduced,
@@ -18,6 +19,10 @@ function HistoryRow({
   onSelect,
   onPin,
   onDelete,
+  pendingDelete,
+  onDeleteReady,
+  departing,
+  onDeparted,
   formatTime,
 }: {
   thread: AssistantThread;
@@ -27,6 +32,10 @@ function HistoryRow({
   onSelect: () => void;
   onPin: () => void;
   onDelete: () => void;
+  pendingDelete: boolean;
+  onDeleteReady: () => void;
+  departing: boolean;
+  onDeparted: () => void;
   formatTime: (at: string) => string;
 }) {
   const row = useRef<HTMLLIElement>(null);
@@ -40,7 +49,7 @@ function HistoryRow({
     offset: number;
     moving: boolean;
   } | null>(null);
-  const latest = useRef({ open, toggle });
+  const latest = useRef({ open, toggle, onDeleteReady, onDeparted });
   const ignoreClick = useRef(false);
   const title = thread.messages[0].text;
   const pinned = Boolean(thread.pinnedAt);
@@ -53,7 +62,7 @@ function HistoryRow({
 
   function settle(open: boolean) {
     const element = track.current;
-    if (!element) return;
+    if (!element) return null;
     const from = offset();
     const to = open ? -revealWidth : 0;
     motion.current?.cancel();
@@ -65,6 +74,7 @@ function HistoryRow({
             [{ transform: position(from) }, { transform: position(to) }],
             calendarSwipeTiming(from - to, revealWidth),
           );
+    return motion.current;
   }
 
   function start(id: number, x: number, y: number, time: number, target: EventTarget | null) {
@@ -113,9 +123,59 @@ function HistoryRow({
   }
 
   useLayoutEffect(() => {
-    latest.current = { open, toggle };
+    latest.current = { open, toggle, onDeleteReady, onDeparted };
   });
-  useLayoutEffect(() => settle(open), [open]);
+  useLayoutEffect(() => {
+    const animation = settle(open);
+    if (open || !pendingDelete) return;
+    if (!animation) {
+      latest.current.onDeleteReady();
+      return;
+    }
+    let current = true;
+    void animation.finished.then(
+      () => {
+        if (current) latest.current.onDeleteReady();
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [open, pendingDelete]);
+  useLayoutEffect(() => {
+    const item = row.current;
+    const slide = track.current;
+    if (!departing || !item || !slide) return;
+    const reduced = calendarMotionReduced();
+    const easing = getComputedStyle(item).getPropertyValue('--ease-ios-decel').trim();
+    const initialHeight = item.getBoundingClientRect().height;
+    const exit = slide.animate(
+      [
+        { transform: 'translate3d(0px, 0px, 0px)', opacity: 1 },
+        { transform: position(reduced ? 0 : slide.offsetWidth), opacity: 0 },
+      ],
+      { duration: reduced ? 100 : 430, easing, fill: 'forwards', id: 'assistant-history-exit' },
+    );
+    const collapse = item.animate(
+      [{ height: `${initialHeight}px` }, { height: '0px', borderTopWidth: '0px' }],
+      {
+        duration: reduced ? 100 : 360,
+        delay: reduced ? 50 : 150,
+        easing,
+        fill: 'both',
+        id: 'assistant-history-collapse',
+      },
+    );
+    void collapse.finished.then(
+      () => latest.current.onDeparted(),
+      () => {},
+    );
+    return () => {
+      exit.cancel();
+      collapse.cancel();
+    };
+  }, [departing]);
   useLayoutEffect(() => {
     if (!row.current) return;
     const unbind = bindCalendarSwipeTouches(row.current, {
@@ -141,6 +201,8 @@ function HistoryRow({
       ref={row}
       className="assistant-history-row"
       data-revealed={open || undefined}
+      data-departing={departing || undefined}
+      inert={departing}
       onPointerDown={(event) => {
         if (event.pointerType !== 'touch' && event.isPrimary && event.button === 0)
           start(event.pointerId, event.clientX, event.clientY, event.timeStamp, event.target);
@@ -217,36 +279,31 @@ export function AssistantHistory({
   formatTime: (at: string) => string;
   onSelect: (id: string) => void;
   onPin: (id: string, pinned: boolean) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<boolean>;
   notice: string;
 }) {
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [departure, setDeparture] = useState<{
+    thread: AssistantThread;
+    index: number;
+    animate: boolean;
+  } | null>(null);
   const target = threads.find(({ id }) => id === deleting);
+  const pending = threads.some(({ id }) => id === queued);
   const sorted = [...threads].sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? ''));
-  if (target) {
-    return (
-      <div className="assistant-sheet-copy assistant-delete-confirm">
-        <strong>删除这条对话？</strong>
-        <p className="assistant-delete-title">{target.messages[0].text}</p>
-        <p>删除本机记录后无法恢复。</p>
-        <div className="assistant-action-buttons">
-          <button type="button" onClick={() => setDeleting(null)}>
-            取消
-          </button>
-          <button
-            type="button"
-            className="assistant-delete-confirm-button"
-            onClick={() => {
-              setDeleting(null);
-              onDelete(target.id);
-            }}
-          >
-            确认删除
-          </button>
-        </div>
-      </div>
-    );
+  if (departure && !sorted.some(({ id }) => id === departure.thread.id)) {
+    sorted.splice(departure.index, 0, departure.thread);
+  }
+
+  async function resolveDelete(confirm: boolean) {
+    setDeleting(null);
+    if (!target || !confirm) return;
+    const index = sorted.findIndex(({ id }) => id === target.id);
+    setDeparture({ thread: target, index, animate: false });
+    const saved = await onDelete(target.id);
+    setDeparture(saved ? { thread: target, index, animate: true } : null);
   }
   return (
     <>
@@ -258,6 +315,7 @@ export function AssistantHistory({
       {sorted.length ? (
         <ul
           className="assistant-history"
+          inert={pending || departure !== null}
           style={{ '--assistant-reveal-width': `${revealWidth}px` } as CSSProperties}
         >
           {sorted.map((thread) => (
@@ -274,14 +332,24 @@ export function AssistantHistory({
               }}
               onDelete={() => {
                 setRevealed(null);
+                setQueued(thread.id);
+              }}
+              pendingDelete={queued === thread.id}
+              onDeleteReady={() => {
+                setQueued(null);
                 setDeleting(thread.id);
               }}
+              departing={departure?.animate === true && departure.thread.id === thread.id}
+              onDeparted={() => setDeparture(null)}
               formatTime={formatTime}
             />
           ))}
         </ul>
       ) : (
         <p className="assistant-sheet-note">发送第一条消息后，对话会显示在这里。</p>
+      )}
+      {target && (
+        <AssistantDeleteDialog title={target.messages[0].text} onSettled={resolveDelete} />
       )}
     </>
   );

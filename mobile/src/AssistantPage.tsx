@@ -1,5 +1,7 @@
 import {
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -48,6 +50,7 @@ import {
 } from './assistant-conversations';
 import './assistant.css';
 
+const AssistantMarkdown = lazy(() => import('./AssistantMarkdown'));
 const suggestedIcons = [CalendarDays, AlarmClock, ListChecks];
 const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
@@ -101,11 +104,15 @@ const ChatMessage = memo(function ChatMessage({
     >
       <div className="assistant-reply-text">
         <Sparkles aria-hidden="true" />
-        <div>
+        <div className="assistant-reply-bubble">
           {progress?.phase === 'waiting' ? (
             <p className="assistant-reply-status">正在等待 DeepSeek…</p>
           ) : (progress?.text ?? message.text) ? (
-            <p>{progress?.text ?? message.text}</p>
+            <Suspense
+              fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
+            >
+              <AssistantMarkdown text={progress?.text ?? message.text} />
+            </Suspense>
           ) : null}
           {!progress && message.incomplete && (
             <p className="assistant-reply-status">
@@ -256,7 +263,10 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
                 ? '本机存储不可用，历史对话未更改。'
                 : '本机存储不可用，本次对话暂留在页面中。',
             );
-          if (requireSave) return;
+          if (requireSave) {
+            onRejected?.();
+            return;
+          }
         }
         latest.current = next;
         if (!disposed.current) setStore(next);
@@ -375,20 +385,26 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
   function removeThread(id: string) {
     const run = runs.current.get(id);
     if (run) complete(id, run, 'stopped');
-    update(
-      (current) => ({
-        ...current,
-        activeId: current.activeId === id ? null : current.activeId,
-        threads: current.threads.filter((thread) => thread.id !== id),
-      }),
-      true,
-      () =>
-        setDrafts((current) => {
-          const next = { ...current };
-          delete next[id];
-          return next;
+    return new Promise<boolean>((resolve) => {
+      update(
+        (current) => ({
+          ...current,
+          activeId: current.activeId === id ? null : current.activeId,
+          threads: current.threads.filter((thread) => thread.id !== id),
         }),
-    );
+        true,
+        () => {
+          if (!disposed.current)
+            setDrafts((current) => {
+              const next = { ...current };
+              delete next[id];
+              return next;
+            });
+          resolve(true);
+        },
+        () => resolve(false),
+      );
+    });
   }
 
   function send(text: string) {
@@ -694,6 +710,7 @@ export function AssistantPage({ active, header, accountId, deepSeek }: Assistant
       {active && historyOpen && (
         <MobileSheet
           title="历史对话"
+          kind="assistant-history"
           subtitle={null}
           swipeToClose
           onDismiss={() => setHistoryOpen(false)}

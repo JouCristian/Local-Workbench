@@ -839,15 +839,6 @@ img {
   }
 }
 
-@media (hover: hover) {
-  .action-row:hover {
-    background: var(--fill-press);
-  }
-  .tab-link:hover:not([aria-current]) {
-    background-color: var(--fill-press);
-  }
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .app-frame,
   .tab-bar,

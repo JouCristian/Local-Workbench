@@ -405,21 +405,117 @@
 .assistant-reply-text > svg {
   width: 22px;
   height: 22px;
+  margin-top: 9px;
   color: var(--assistant-muted);
   stroke-width: 1.6;
 }
 
-.assistant-reply-text p {
-  padding-top: 1px;
+.assistant-reply-bubble {
+  min-width: 0;
+  justify-self: start;
+  max-width: 100%;
+  padding: 9px 13px 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  background: var(--assistant-card);
   font-size: 0.9375rem;
   line-height: 1.5;
+}
+
+.assistant-reply-plain,
+.assistant-markdown p {
   white-space: pre-wrap;
+}
+
+.assistant-markdown > * + *,
+.assistant-markdown li + li {
+  margin-block-start: 0.55em;
+}
+
+.assistant-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.05em;
+  line-height: 1.35;
+}
+
+.assistant-markdown :is(ul, ol) {
+  padding-inline-start: 1.3em;
+}
+
+.assistant-markdown blockquote {
+  margin-inline: 0;
+  padding-inline-start: 0.75em;
+  border-inline-start: 2px solid var(--border-strong);
+  color: var(--assistant-muted);
+}
+
+.assistant-markdown a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.assistant-markdown a:active {
+  background: var(--fill-press);
+}
+
+.assistant-markdown code {
+  padding: 0.12em 0.24em;
+  border-radius: 4px;
+  background: var(--assistant-bubble);
+  font-size: 0.9em;
+}
+
+.assistant-markdown pre,
+.assistant-markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.assistant-markdown pre {
+  padding: 0.65em 0.75em;
+  border-radius: 8px;
+  background: var(--assistant-bubble);
+}
+
+.assistant-markdown pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.assistant-markdown table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+
+.assistant-markdown :is(th, td) {
+  padding: 0.4em 0.55em;
+  border: 1px solid var(--border-strong);
+  vertical-align: top;
+}
+
+.assistant-markdown th {
+  background: var(--assistant-bubble);
+}
+
+.assistant-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border-strong);
 }
 
 .assistant-reply-text .assistant-reply-status {
   margin: 0;
   color: var(--assistant-muted);
   font-size: 0.8125rem;
+}
+
+:root:has(.workbench-sheet[data-kind='assistant-history'])
+  .app-frame[data-screen='assistant']
+  .tab-bar {
+  visibility: hidden;
+  animation: none;
 }
 
 .assistant-history {
@@ -644,6 +740,7 @@
   position: relative;
   display: flex;
   align-items: center;
+  min-height: 0;
   background: var(--bg-surface);
 }
 
@@ -669,9 +766,13 @@
 }
 
 .assistant-history-actions button:last-child,
-.assistant-action-buttons .assistant-delete-confirm-button {
+.assistant-delete-panel .assistant-action-buttons button.assistant-delete-confirm-button {
   background: #bf3038;
   color: white;
+}
+
+.assistant-delete-panel .assistant-action-buttons button.assistant-delete-confirm-button:active {
+  background: #a5282f;
 }
 
 .assistant-history-actions svg {
@@ -685,6 +786,137 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+.assistant-delete-dialog {
+  --delete-enter: 380ms var(--ease-ios-decel);
+  --delete-exit: 310ms var(--ease-ios-in-out);
+  --delete-scale: 0.95;
+  --delete-panel-blur: 6px;
+  position: fixed;
+  inset: var(--visible-top, 0px) 0 auto;
+  width: 100%;
+  height: var(--visible-height, 100dvh);
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: var(--safe-top) max(20px, var(--safe-right)) var(--safe-bottom)
+    max(20px, var(--safe-left));
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+:root[data-mobile-mode='standalone']:not([data-mobile-keyboard]) .assistant-delete-dialog {
+  inset: 0;
+  height: auto;
+}
+
+.assistant-delete-dialog[open] {
+  display: grid;
+  place-items: center;
+}
+
+.assistant-delete-dialog::backdrop {
+  background: transparent;
+}
+
+.assistant-delete-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: assistant-delete-backdrop-in var(--delete-enter) both;
+}
+
+.assistant-delete-panel {
+  position: relative;
+  display: grid;
+  gap: 9px;
+  width: min(100%, 330px);
+  padding: 20px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 20px;
+  background: var(--bg-surface-elevated);
+  animation: assistant-delete-panel-in var(--delete-enter) both;
+}
+
+.assistant-delete-panel h2 {
+  font-size: 1.125rem;
+}
+
+.assistant-delete-panel h2:focus {
+  outline: none;
+}
+
+.assistant-delete-panel p {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.assistant-delete-dialog[data-closing] .assistant-delete-backdrop {
+  animation: assistant-delete-backdrop-out var(--delete-exit) both;
+}
+
+.assistant-delete-dialog[data-closing] .assistant-delete-panel {
+  animation: assistant-delete-panel-out var(--delete-exit) both;
+}
+
+/* Filter both surfaces directly so blur also crosses the native dialog top layers on WebKit. */
+:root:has(.assistant-delete-dialog[open])
+  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+  filter: blur(8px);
+  transition: filter 380ms var(--ease-ios-decel);
+}
+
+:root:has(.assistant-delete-dialog[open][data-closing])
+  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+  filter: blur(0);
+  transition: filter 310ms var(--ease-ios-in-out);
+}
+
+@keyframes assistant-delete-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--delete-scale));
+    filter: blur(var(--delete-panel-blur));
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes assistant-delete-panel-out {
+  from {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(var(--delete-scale));
+    filter: blur(var(--delete-panel-blur));
+  }
+}
+
+@keyframes assistant-delete-backdrop-in {
+  from {
+    background-color: transparent;
+  }
+  to {
+    background-color: rgb(0 0 0 / 0.3);
+  }
+}
+
+@keyframes assistant-delete-backdrop-out {
+  from {
+    background-color: rgb(0 0 0 / 0.3);
+  }
+  to {
+    background-color: transparent;
+  }
 }
 
 .assistant-history-open,
@@ -747,6 +979,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .assistant-delete-dialog {
+    --delete-enter: 100ms linear;
+    --delete-exit: 100ms linear;
+    --delete-scale: 1;
+    --delete-panel-blur: 0px;
+  }
+  :root:has(.assistant-delete-dialog[open])
+    :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+    filter: none;
+    transition: none;
+  }
   .assistant-history-slide {
     transition: none;
   }
@@ -771,6 +1014,18 @@
   }
 }
 
+:root:is([data-reduced-motion], [data-page-transition='off']) .assistant-delete-dialog {
+  --delete-enter: 100ms linear;
+  --delete-exit: 100ms linear;
+  --delete-scale: 1;
+  --delete-panel-blur: 0px;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off']):has(.assistant-delete-dialog[open])
+  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+  filter: none;
+  transition: none;
+}
 :root:is([data-reduced-motion], [data-page-transition='off']) .assistant-message[data-enter] {
   animation: none;
 }

@@ -7,10 +7,31 @@ const demoKey = 'workbench:mobile-assistant-demo:v1';
 const data = (value) => `data: ${JSON.stringify(value)}\r\n\r\n`;
 const delta = (content) => data({ choices: [{ delta: { content } }] });
 const stop = data({ choices: [{ delta: {}, finish_reason: 'stop' }] }) + 'data: [DONE]\r\n\r\n';
+const markdown = [
+  '## Markdown 测试',
+  '',
+  '- **列表重点**',
+  '- `内联代码`',
+  '',
+  '| 列名 | 值 |',
+  '| --- | --- |',
+  '| 数据 | 1 |',
+  '',
+  '```text',
+  '代码块',
+  '```',
+  '',
+  '[安全链接](https://example.com) [危险链接](javascript:alert)',
+  '',
+  '![远程图片](https://example.com/tracker.png)',
+  '',
+  '<img src="https://example.com/raw-tracker.png" />',
+].join('\n');
 
 export async function checkLiveAssistant(browser, origin, options) {
   const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
   const requests = [];
+  const imageRequests = [];
   let releaseHold;
   const heldReply = new Promise((resolve) => {
     releaseHold = resolve;
@@ -19,6 +40,9 @@ export async function checkLiveAssistant(browser, origin, options) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
+    page.on('request', (request) => {
+      if (request.url().startsWith('https://example.com/')) imageRequests.push(request.url());
+    });
     await page.route(endpoint, async (route) => {
       const request = route.request();
       const headers = await request.allHeaders();
@@ -33,7 +57,9 @@ export async function checkLiveAssistant(browser, origin, options) {
       const body =
         prompt === '测试流中断'
           ? delta('已接收的部分')
-          : delta('这是') + delta('真实链路测试回复。') + stop;
+          : prompt === '输出 Markdown'
+            ? delta(markdown) + stop
+            : delta('这是') + delta('真实链路测试回复。') + stop;
       await route
         .fulfill({ contentType: 'text/event-stream; charset=utf-8', body })
         .catch((error) => {
@@ -131,6 +157,15 @@ export async function checkLiveAssistant(browser, origin, options) {
     await success.waitFor();
     assert(await success.evaluate((element) => element.getAnimations().length > 0));
     await success.waitFor({ state: 'detached', timeout: 8000 });
+    assert(
+      await button('测试并启用').isDisabled(),
+      'verified API setting cannot be submitted again',
+    );
+    const validationRequests = requests.length;
+    await model.selectOption('deepseek-flash');
+    await page.locator('.me-banner-copy').getByText('DeepSeek Flash', { exact: true }).waitFor();
+    await model.selectOption('deepseek-v4-pro');
+    assert.equal(requests.length, validationRequests, 'changing the model reuses the verified key');
     assert.equal(await key.inputValue(), '');
     await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
     await page
@@ -168,6 +203,18 @@ export async function checkLiveAssistant(browser, origin, options) {
     await send('测试流中断');
     await page.getByText('已接收的部分').waitFor();
     await page.getByText('DeepSeek 连接提前结束，已保留收到的内容。').waitFor();
+    await send('输出 Markdown');
+    const bubble = page.locator('.assistant-reply-bubble').last();
+    await bubble.getByRole('heading', { name: 'Markdown 测试' }).waitFor();
+    assert.equal(await bubble.locator('li strong').textContent(), '列表重点');
+    assert.equal(await bubble.getByRole('table').count(), 1);
+    assert.equal(await bubble.locator('pre code').textContent(), '代码块\n');
+    assert.equal(
+      await bubble.getByRole('link', { name: '安全链接' }).getAttribute('rel'),
+      'noopener noreferrer',
+    );
+    assert.equal(await bubble.getByRole('link', { name: '危险链接' }).count(), 0);
+    assert.deepEqual(imageRequests, [], 'model content cannot load embedded remote images');
     await button('新建对话').tap();
     await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
     await send('要删除的对话');
@@ -178,6 +225,10 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('发送消息').waitFor();
     const secondId = (await read()).activeId;
     await button('历史对话').tap();
+    assert.equal(
+      await page.locator('.tab-bar').evaluate((dock) => getComputedStyle(dock).visibility),
+      'hidden',
+    );
     const row = (id) =>
       dialog
         .locator('.assistant-history-row')
@@ -198,12 +249,56 @@ export async function checkLiveAssistant(browser, origin, options) {
 
     await row(secondId).getByRole('button', { name: '对话操作' }).tap();
     await row(secondId).getByRole('button', { name: '删除', exact: true }).tap();
-    await dialog.getByRole('button', { name: '取消', exact: true }).tap();
+    const confirmation = page.getByRole('alertdialog');
+    await confirmation.waitFor();
+    assert.equal(
+      await page
+        .locator(`[data-thread-id="${secondId}"]`)
+        .evaluate(
+          (button) => new DOMMatrixReadOnly(getComputedStyle(button.parentElement).transform).m41,
+        ),
+      0,
+      'swipe row is closed before the confirmation enters',
+    );
+    await page.waitForFunction(() =>
+      ['.app-frame', '.workbench-sheet[data-kind="assistant-history"]'].every(
+        (selector) => getComputedStyle(document.querySelector(selector)).filter === 'blur(8px)',
+      ),
+    );
+    await confirmation.getByRole('button', { name: '取消', exact: true }).tap();
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(await dialog.evaluate((sheet) => getComputedStyle(sheet).filter), 'none');
     assert.equal(await row(secondId).count(), 1);
     await row(secondId).getByRole('button', { name: '对话操作' }).tap();
+    await row(secondId).getByRole('button', { name: '置顶', exact: true }).tap();
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector('.assistant-history [data-thread-id]')?.dataset.threadId === id,
+      secondId,
+    );
+    const beforeReplacement = await row(firstId).evaluate((element) => element.offsetTop);
+    await row(secondId).getByRole('button', { name: '对话操作' }).tap();
     await row(secondId).getByRole('button', { name: '删除', exact: true }).tap();
-    await dialog.getByRole('button', { name: '确认删除', exact: true }).tap();
+    await confirmation.getByRole('button', { name: '确认删除', exact: true }).tap();
+    const exitingRow = page.locator('.assistant-history-row[data-departing]');
+    await exitingRow.waitFor({ state: 'attached' });
+    const slide = await exitingRow.locator('.assistant-history-slide').evaluate((track) => {
+      const animation = track.getAnimations().find(({ id }) => id === 'assistant-history-exit');
+      animation.pause();
+      animation.currentTime = Number(animation.effect.getTiming().duration) / 2;
+      const distance = new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
+      animation.play();
+      return { distance, width: track.offsetWidth };
+    });
+    assert(
+      slide.distance > 0 && slide.distance < slide.width,
+      'deleted row slides right through an intermediate position',
+    );
     await row(secondId).waitFor({ state: 'detached' });
+    assert(
+      (await row(firstId).evaluate((element) => element.offsetTop)) < beforeReplacement,
+      'remaining history rows slide up to fill the removed row',
+    );
     assert.equal((await read()).activeId, null);
     assert.equal(
       await page.evaluate((key) => localStorage.getItem(key), demoKey),
@@ -220,6 +315,11 @@ export async function checkLiveAssistant(browser, origin, options) {
       false,
     );
     await button('关闭详情').tap();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(
+      await page.locator('.tab-bar').evaluate((dock) => getComputedStyle(dock).visibility),
+      'visible',
+    );
     await page.reload();
     await page.getByText('模型未连接', { exact: false }).waitFor();
     await button('历史对话').tap();

@@ -332,11 +332,6 @@
 .agenda-week button:focus-visible {
   opacity: 1;
 }
-@media (hover: hover) {
-  .agenda-week :is(.agenda-week-prev, .agenda-week-next) {
-    opacity: 1;
-  }
-}
 .agenda-summary {
   min-height: 62px;
   display: flex;

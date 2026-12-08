@@ -1018,6 +1018,13 @@
   transition: none;
 }
 
+.me-ai-actions
+  .me-ai-enable[data-configured]:is(:not([data-feedback]), [data-feedback='returning']) {
+  --save-idle-surface: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  cursor: default;
+}
+
 .me-ai-actions .me-ai-notice {
   margin: 0;
 }
@@ -1410,13 +1417,6 @@
   .me-swatch {
     width: 24px;
     height: 24px;
-  }
-}
-
-@media (hover: hover) {
-  .me-row-interactive:hover,
-  .me-profile-card:hover {
-    background: var(--me-card-press);
   }
 }
 
