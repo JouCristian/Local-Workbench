@@ -13,8 +13,6 @@
   --me-badge-border: rgb(255 255 255 / 0.12);
   --me-icon-neutral: #c7c7cc;
   --me-icon-blue: var(--accent);
-  --me-icon-purple: #a78bfa;
-  --me-icon-mint: #5be299;
   --me-icon-muted: #5a5a5e;
   --me-switch-off: #343438;
   --me-field-bg: #1e1e21;
@@ -36,8 +34,6 @@
   --me-badge-bg: #ffffff;
   --me-badge-border: rgb(60 60 67 / 0.14);
   --me-icon-neutral: #48484a;
-  --me-icon-purple: #8944ab;
-  --me-icon-mint: #248a3d;
   --me-icon-muted: #aeaeb2;
   --me-switch-off: #d1d1d6;
   --me-field-bg: #f2f2f7;
@@ -98,6 +94,16 @@
 
 .me-home {
   padding-top: 8px;
+}
+
+.me-home .me-avatar {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.me-home :is(.me-row-icon, .me-row-chevron),
+.me-home-heading .offline-pill svg {
+  color: var(--accent);
 }
 
 .me-profile-card {
@@ -339,14 +345,6 @@
 
 .me-tone-blue {
   color: var(--me-icon-blue);
-}
-
-.me-tone-purple {
-  color: var(--me-icon-purple);
-}
-
-.me-tone-mint {
-  color: var(--me-icon-mint);
 }
 
 .me-tone-muted {

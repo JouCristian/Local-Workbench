@@ -186,6 +186,18 @@ export async function checkLiveAssistant(browser, origin, options) {
     await page.locator('.screen-stack[data-transition="pop"]').waitFor();
     assert.equal(await headerModel.inputValue(), 'deepseek-v4-pro');
     assert.equal(await page.locator('.assistant-model-status').count(), 0);
+    await page.getByRole('link', { name: '我的', exact: true }).tap();
+    const modelRow = page.getByRole('link', { name: 'AI 模型与 API DeepSeek Pro' });
+    await modelRow.waitFor();
+    assert.equal(await page.locator('.me-home .me-row-icon').count(), 5);
+    assert(
+      await page.locator('.me-home').evaluate((home) => {
+        const accent = getComputedStyle(home.querySelector('.me-row-value.me-value-accent')).color;
+        return [...home.querySelectorAll('.me-row-icon, .me-row-chevron, .me-avatar')]
+          .every((icon) => getComputedStyle(icon).color === accent);
+      }),
+    );
+    await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
     await headerModel.selectOption('deepseek-flash');
     assert.equal(requests.length, validationRequests, 'header picker does not start an API request');
 
@@ -196,6 +208,16 @@ export async function checkLiveAssistant(browser, origin, options) {
       .waitFor();
     await button('发送消息').waitFor();
     assert.equal(requests.at(-1).input.model, 'deepseek-flash');
+    assert.equal(
+      await page.locator('.assistant-reply-text > svg').first().evaluate((icon) => getComputedStyle(icon).color),
+      'rgb(10, 132, 255)',
+    );
+    assert.deepEqual(await page.locator('.assistant-reading-viewport').evaluate((viewport) =>
+      ['::before', '::after'].map((edge) => {
+        const style = getComputedStyle(viewport, edge);
+        return [style.height, style.pointerEvents, style.maskImage.startsWith('linear-gradient(')];
+      }),
+    ), [['13px', 'none', true], ['13px', 'none', true]]);
     await headerModel.selectOption('deepseek-v4-pro');
     const firstId = (await read()).activeId;
     await send('第二个问题');
@@ -234,7 +256,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(await bubble.getByRole('link', { name: '危险链接' }).count(), 0);
     assert.deepEqual(imageRequests, [], 'model content cannot load embedded remote images');
     await button('新建对话').tap();
-    await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
+    await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
     await send('要删除的对话');
     await page
       .getByRole('article', { name: 'DeepSeek 回复' })

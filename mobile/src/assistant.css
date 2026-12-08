@@ -34,6 +34,7 @@
   border-radius: 8px;
   color: var(--text-secondary);
   font-size: 0.75rem;
+  transition: color 180ms var(--ease-ios-decel);
 }
 
 .assistant-model-picker svg {
@@ -46,13 +47,14 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  border: 0;
+  outline: none;
   opacity: 0;
   cursor: pointer;
 }
 
 .assistant-model-picker:has(select:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  color: var(--text-primary);
 }
 
 .assistant-toolbar-actions {
@@ -97,6 +99,8 @@
   --assistant-accent-text: var(--accent);
   --assistant-card: #171719;
   --assistant-bubble: #242426;
+  --assistant-suggestion-gap: 10px;
+  --assistant-suggestion-footer-height: 44px;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -192,11 +196,37 @@
 }
 
 .assistant-reading-viewport {
+  position: relative;
   display: flex;
   min-height: 0;
   flex: 1;
   flex-direction: column;
   overflow: clip;
+}
+
+.assistant-reading-viewport[data-conversation]::before,
+.assistant-reading-viewport[data-conversation]::after {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  height: 13px;
+  background: color-mix(in srgb, var(--mobile-background) 82%, transparent);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  -webkit-mask-image: linear-gradient(var(--chat-edge-direction), black, transparent);
+  mask-image: linear-gradient(var(--chat-edge-direction), black, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.assistant-reading-viewport[data-conversation]::before {
+  --chat-edge-direction: to bottom;
+  top: 0;
+}
+
+.assistant-reading-viewport[data-conversation]::after {
+  --chat-edge-direction: to top;
+  bottom: 0;
 }
 
 .assistant-reading {
@@ -262,6 +292,17 @@
   padding: 14px 5px;
 }
 
+.assistant-page[data-assistant-typed] .assistant-welcome {
+  /* Keep the welcome copy moving upward as the suggestions and footer leave the flow. */
+  padding-block-end: calc(
+    14px + clamp(
+      0px,
+      100cqh - var(--assistant-welcome-cut, 0px) - 190px,
+      var(--assistant-suggestion-footer-height) + var(--assistant-suggestion-gap)
+    )
+  );
+}
+
 .assistant-welcome-copy {
   display: grid;
   justify-items: center;
@@ -289,7 +330,7 @@
 
 .assistant-suggestions {
   display: grid;
-  gap: 10px;
+  gap: var(--assistant-suggestion-gap);
 }
 
 .assistant-page[data-assistant-typed] .assistant-suggestions:not([data-disappearing]) {
@@ -306,11 +347,11 @@
   animation: assistant-suggestion-out 540ms var(--ease-ios-decel) var(--suggestion-delay, 0ms) both;
 }
 
-.assistant-suggestions > button:nth-last-child(2) {
+.assistant-suggestions > button:nth-child(2) {
   --suggestion-delay: 70ms;
 }
 
-.assistant-suggestions > button:nth-last-child(3) {
+.assistant-suggestions > button:first-child {
   --suggestion-delay: 140ms;
 }
 
@@ -328,7 +369,7 @@
   }
 }
 
-.assistant-suggestions button {
+.assistant-suggestions > button {
   display: grid;
   min-height: 49px;
   grid-template-columns: 21px minmax(0, 1fr) 16px;
@@ -347,20 +388,46 @@
   transition: background-color 140ms var(--ease-ios-decel);
 }
 
-.assistant-suggestions svg {
+.assistant-suggestions > button svg {
   width: 20px;
   height: 20px;
-  color: var(--assistant-muted);
+  color: var(--accent);
   stroke-width: 1.65;
 }
 
-.assistant-suggestions svg:last-child {
+.assistant-suggestions > button svg:last-child {
   width: 16px;
   height: 16px;
+  color: var(--assistant-muted);
 }
 
-.assistant-suggestions button:active {
+.assistant-suggestions > button:active {
   background: var(--bg-surface-elevated);
+}
+
+.assistant-suggestions-footer {
+  display: grid;
+  justify-items: center;
+}
+
+.assistant-suggestions-refresh {
+  min-height: var(--assistant-suggestion-footer-height);
+  padding-inline: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--assistant-muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 180ms var(--ease-ios-decel);
+}
+
+.assistant-suggestions-refresh:active {
+  color: var(--text-primary);
+}
+
+.assistant-suggestions[data-disappearing] .assistant-suggestions-refresh {
+  animation: assistant-suggestion-out 360ms var(--ease-ios-decel) both;
 }
 
 .assistant-chat {
@@ -430,7 +497,7 @@
   width: 22px;
   height: 22px;
   margin-top: 9px;
-  color: var(--assistant-muted);
+  color: var(--accent);
   stroke-width: 1.6;
 }
 
@@ -1045,6 +1112,7 @@
   }
 
   .assistant-icon-button,
+  .assistant-model-picker,
   .assistant-suggestions button,
   .assistant-action-buttons button,
   .assistant-send {

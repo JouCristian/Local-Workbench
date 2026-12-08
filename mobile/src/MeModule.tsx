@@ -174,7 +174,7 @@ function SettingsGroup({
   );
 }
 
-type IconTone = 'neutral' | 'blue' | 'purple' | 'mint' | 'muted';
+type IconTone = 'neutral' | 'blue' | 'muted';
 
 interface SettingsRowProps {
   icon: ReactNode;
@@ -322,10 +322,12 @@ export function MeHomePage({
   preferences,
   standalone,
   workspace,
+  deepSeek,
 }: {
   preferences: MobilePreferences;
   standalone: boolean;
   workspace: WorkspaceView;
+  deepSeek: DeepSeekSession | null;
 }) {
   const { state } = useCloudAccount();
   const profile = state.status === 'ready' ? state.profile : undefined;
@@ -352,7 +354,6 @@ export function MeHomePage({
       <SettingsGroup title="偏好">
         <SettingsRow
           icon={<Pipette />}
-          iconTone="blue"
           label="外观与动效"
           value={themeLabels[preferences.themeMode]}
           href={meLinks['me-appearance']}
@@ -360,9 +361,9 @@ export function MeHomePage({
         />
         <SettingsRow
           icon={<Sparkles />}
-          iconTone="purple"
           label="AI 模型与 API"
-          value="未连接"
+          value={deepSeek ? deepSeekModelLabel(deepSeek.model) : '未连接'}
+          valueTone={deepSeek ? 'accent' : 'secondary'}
           href={meLinks['me-ai']}
           chevron
         />
@@ -371,7 +372,6 @@ export function MeHomePage({
       <SettingsGroup title="数据">
         <SettingsRow
           icon={<Database />}
-          iconTone="mint"
           label="数据与同步"
           value={workspace.phase === 'demo' ? '未启用' : workspaceLabel(workspace)}
           href={meLinks['me-data']}
@@ -379,7 +379,6 @@ export function MeHomePage({
         />
         <SettingsRow
           icon={<Smartphone />}
-          iconTone="blue"
           label="安装与设备"
           value={standalone ? '已安装' : '未安装'}
           href={meLinks['me-device']}
@@ -390,7 +389,6 @@ export function MeHomePage({
       <SettingsGroup title="更多">
         <SettingsRow
           icon={<Info />}
-          iconTone="neutral"
           label="关于 Local Workbench"
           href={meLinks['me-about']}
           chevron

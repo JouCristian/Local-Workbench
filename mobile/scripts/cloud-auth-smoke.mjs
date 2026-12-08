@@ -1211,7 +1211,7 @@ try {
   await page.getByRole('link', { name: '返回', exact: true }).click();
   await editor.waitFor({ state: 'detached' });
   await page.goto(`${origin}/#/assistant`);
-  await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
+  await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
   assert.equal(await page.getByText('测试账户甲的会话', { exact: true }).count(), 0);
 
   await page.goto(`${origin}/#/me/profile`);

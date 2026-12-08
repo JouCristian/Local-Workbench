@@ -13,6 +13,9 @@ export function dismissAssistantSuggestions(frame: HTMLElement) {
     );
     suggestions.inert = true;
     suggestions.setAttribute('data-disappearing', '');
+    suggestions.getAnimations({ subtree: true }).forEach((animation) => {
+      if (animation.id.startsWith('assistant-suggestion-refresh-')) animation.cancel();
+    });
   }
   reading.setAttribute('data-welcome-locked', '');
   page.setAttribute('data-assistant-typed', '');

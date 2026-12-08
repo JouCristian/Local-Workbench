@@ -11,13 +11,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlarmClock,
   ArrowUp,
-  ArrowUpRight,
-  CalendarDays,
   ChevronDown,
   Clock3,
-  ListChecks,
   Sparkles,
   Square,
   SquarePen,
@@ -29,6 +25,7 @@ import { useAssistantScroll } from './assistant-scroll';
 import { AssistantOrb } from './AssistantOrb';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantHistory } from './AssistantHistory';
+import { AssistantSuggestions } from './AssistantSuggestions';
 import { assistantSettingsLink } from './navigation';
 import {
   DeepSeekFailure,
@@ -54,7 +51,6 @@ import {
 import './assistant.css';
 
 const AssistantMarkdown = lazy(() => import('./AssistantMarkdown'));
-const suggestedIcons = [CalendarDays, AlarmClock, ListChecks];
 const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -524,7 +520,7 @@ export function AssistantPage({
             <div className="assistant-orb-compact" ref={compactAnchor} />
           </div>
         )}
-        <div className="assistant-reading-viewport">
+        <div className="assistant-reading-viewport" data-conversation={Boolean(session) || undefined}>
           <div
             className="assistant-reading"
             data-welcome={!session || undefined}
@@ -587,24 +583,11 @@ export function AssistantPage({
                   <div className="assistant-welcome-copy">
                     <div className="assistant-orb-welcome" aria-hidden="true" />
                     <div className="assistant-welcome-labels">
-                      <h2>今天想处理什么？</h2>
-                      <p>与 DeepSeek 对话、写作或梳理思路。</p>
+                      <h2>今天想安排什么？</h2>
+                      <p>拆解项目、梳理待办，或安排接下来的日程。</p>
                     </div>
                   </div>
-                  <div className="assistant-suggestions" aria-label="快捷提问">
-                    {['帮我梳理一个学习计划', '询问一个编程问题', '给我几个写作思路'].map(
-                      (text, index) => {
-                        const Icon = suggestedIcons[index];
-                        return (
-                          <button type="button" key={text} onClick={() => send(text)}>
-                            <Icon aria-hidden="true" />
-                            <span>{text}</span>
-                            <ArrowUpRight aria-hidden="true" />
-                          </button>
-                        );
-                      },
-                    )}
-                  </div>
+                  <AssistantSuggestions onChoose={send} />
                 </div>
               )}
             </AssistantConversation>

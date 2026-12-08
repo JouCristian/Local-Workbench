@@ -585,7 +585,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
         width: message.width,
       };
     });
-    const welcomeHeading = page.getByRole('heading', { name: '今天想处理什么？' });
+    const welcomeHeading = page.getByRole('heading', { name: '今天想安排什么？' });
     await page.getByRole('button', { name: '新建对话' }).tap();
     const departing = page.locator('.assistant-departing');
     const exit = await departing.evaluate((layer, id) => {
@@ -640,6 +640,16 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
         return { width: orb.width, top: title.top };
       });
     const beforeWelcomeKeyboard = await welcomePose();
+    const refreshSuggestions = area.getByRole('button', { name: '换一批？' });
+    await refreshSuggestions.tap();
+    const refreshCount = await area.locator('.assistant-suggestions > button').evaluateAll((rows) => {
+      const animations = rows.flatMap((row) =>
+        row.getAnimations().filter(({ id }) => id === 'assistant-suggestion-refresh-out'),
+      );
+      animations.forEach((animation) => animation.pause());
+      return animations.length;
+    });
+    assert.equal(refreshCount, 3);
     await field.tap();
     const resizeWelcome = (height) =>
       page.evaluate((height) => {
@@ -650,7 +660,10 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       }, height);
     await resizeWelcome(startHeight - 260);
     await area.locator('.assistant-suggestions[data-disappearing]').waitFor();
-    const exitOrder = await area.locator('.assistant-suggestions button').evaluateAll((buttons) =>
+    assert.equal(await area.locator('.assistant-suggestions').evaluate((group) =>
+      group.getAnimations({ subtree: true }).some(({ id }) => id.startsWith('assistant-suggestion-refresh-')),
+    ), false, 'the keyboard dismissal takes over an interrupted suggestion refresh');
+    const exitOrder = await area.locator('.assistant-suggestions > button').evaluateAll((buttons) =>
       buttons.map(
         (button) =>
           button
@@ -676,7 +689,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     });
     assert(
       middle.width < beforeWelcomeKeyboard.width && middle.top < beforeWelcomeKeyboard.top,
-      'welcome title and orb are already moving during keyboard opening',
+      `welcome title and orb move during keyboard opening (${standalone ? 'standalone' : 'browser'}): ${JSON.stringify({ beforeWelcomeKeyboard, middle })}`,
     );
     await page.evaluate(() => {
       for (const el of document.querySelectorAll('.assistant-orb, .assistant-welcome-labels'))
@@ -688,11 +701,12 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     await resizeWelcome(startHeight);
     await dock.waitFor({ state: 'visible' });
     await area.locator('.assistant-suggestions button').first().waitFor({ state: 'hidden' });
+    await area.getByRole('button', { name: '换一批？' }).waitFor({ state: 'hidden' });
     await page.getByRole('link', { name: '日程' }).tap();
     await page.locator('.app-frame[data-screen="schedule"]').waitFor();
     await page.getByRole('link', { name: 'AI 助手' }).tap();
     await welcomeHeading.waitFor();
-    await area.getByRole('button', { name: '帮我梳理一个学习计划' }).waitFor();
+    await area.getByRole('button', { name: '整理今天的待办' }).waitFor();
     assert.equal(await area.getAttribute('data-welcome-locked'), null);
     await page.getByRole('button', { name: '历史对话' }).tap();
     await page.getByRole('dialog').locator('[data-thread-id="keyboard-test-thread"]').tap();
@@ -730,7 +744,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     });
     near((await frame()).anchor, -9, 'record the reading position before switching threads');
     await page.getByRole('button', { name: '新建对话' }).tap();
-    await page.getByRole('heading', { name: '今天想处理什么？' }).waitFor();
+    await welcomeHeading.waitFor();
     await field.tap();
     await page.evaluate((height) => {
       window.assistantKeyboardTest.height = height;

@@ -369,7 +369,12 @@ function WorkspaceShell({
         );
       case 'me':
         return (
-          <MeHomePage preferences={preferences} standalone={standalone} workspace={workspace} />
+          <MeHomePage
+            preferences={preferences}
+            standalone={standalone}
+            workspace={workspace}
+            deepSeek={deepSeek}
+          />
         );
       case 'me-profile':
         return <ProfilePage workspace={workspace} />;
