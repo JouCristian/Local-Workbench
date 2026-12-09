@@ -1205,6 +1205,29 @@ try {
   await deleteTask.getByText(/相关日程也会删除/).waitFor();
   assert.equal(stored().tasks.length, 1);
   await deleteTask.getByRole('button', { name: '确认删除', exact: true }).click();
+  const shrink = await page.waitForFunction(() => {
+    const sheet = document.querySelector('.workbench-sheet[data-kind="agenda-detail"] .workbench-sheet-panel');
+    const animation = sheet?.getAnimations().find(({ id }) => id === 'sheet-resize');
+    return animation?.effect.getKeyframes().map(({ height }) => parseFloat(height));
+  });
+  const [expandedHeight, deletedHeight] = await shrink.jsonValue();
+  assert(deletedHeight < expandedHeight, 'deletion smoothly shrinks the open detail sheet');
+  const returningDelete = detail.locator('[data-deleted][data-feedback="returning"] .me-avatar-action-label');
+  await returningDelete.waitFor({ state: 'attached' });
+  const deleteColors = await returningDelete.evaluate((label) => {
+    const animation = label.getAnimations().find(({ id }) => id === 'save-feedback-label');
+    const { delay, duration } = animation.effect.getTiming();
+    const progress = animation.currentTime;
+    animation.pause();
+    const colors = [0, 0.5, 1].map((step) => {
+      animation.currentTime = delay + duration * step;
+      return getComputedStyle(label).color;
+    });
+    animation.currentTime = progress;
+    animation.play();
+    return colors;
+  });
+  assert.equal(new Set(deleteColors).size, 3, 'deleted label interpolates between red and gray');
   const deletedTask = detail.getByRole('button', { name: '已删除', exact: true });
   await deletedTask.waitFor();
   assert(await deletedTask.isDisabled());

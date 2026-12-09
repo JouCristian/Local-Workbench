@@ -774,17 +774,21 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.agenda-delete {
+.agenda-delete.me-avatar-action {
   --save-idle-surface: var(--fill-press);
+}
+.agenda-delete {
+  --save-return-label-from: #fc6b66;
   min-height: 44px;
   border: 0;
   border-radius: 10px;
-  background: var(--fill-press);
-  color: #fc6b66;
+  color: var(--save-return-label-from);
 }
-.agenda-delete[aria-label='已删除'] { color: var(--text-secondary); }
 :root[data-theme='light'] .agenda-delete {
-  color: #a81e24;
+  --save-return-label-from: #a81e24;
+}
+.agenda-delete[data-deleted]:not([data-feedback='saving'], [data-feedback='drawing']) {
+  color: var(--text-secondary);
 }
 .agenda-detail svg {
   display: inline-block;
@@ -843,22 +847,12 @@
   font: inherit;
   font-size: 16px;
   color-scheme: dark;
-  transition:
-    border-color 250ms var(--ease-ios-in-out),
-    box-shadow 250ms var(--ease-ios-in-out);
 }
 :root[data-theme='light'] .schedule-editor-form :is(input, select, textarea) {
   color-scheme: light;
 }
 .schedule-editor-form textarea {
   resize: vertical;
-}
-.schedule-editor-form :is(input, select, textarea):focus {
-  outline: none;
-  border-color: color-mix(in srgb, #2997ff 76%, var(--border-hairline));
-  box-shadow:
-    inset 0 0 0 1px rgb(41 151 255 / 0.2),
-    inset 0 0 9px rgb(41 151 255 / 0.14);
 }
 .schedule-native-field {
   display: grid;
@@ -867,9 +861,6 @@
   border: 1px solid var(--border-hairline);
   border-radius: 9px;
   background: var(--bg-surface-elevated);
-  transition:
-    border-color 250ms var(--ease-ios-in-out),
-    box-shadow 250ms var(--ease-ios-in-out);
 }
 .schedule-editor-form .schedule-native-field input {
   -webkit-appearance: none;
@@ -881,15 +872,6 @@
   padding-inline: 9px;
   border: 0;
   background: transparent;
-}
-.schedule-editor-form .schedule-native-field input:focus {
-  box-shadow: none;
-}
-.schedule-editor-form .schedule-native-field:focus-within {
-  border-color: color-mix(in srgb, #2997ff 76%, var(--border-hairline));
-  box-shadow:
-    inset 0 0 0 1px rgb(41 151 255 / 0.2),
-    inset 0 0 9px rgb(41 151 255 / 0.14);
 }
 .schedule-editor-form input:is([type='date'], [type='time'])::-webkit-date-and-time-value {
   min-inline-size: 0;

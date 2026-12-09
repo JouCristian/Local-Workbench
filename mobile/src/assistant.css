@@ -147,10 +147,20 @@
 .assistant-operation-items dd { display: flex; align-items: baseline; gap: 6px; }
 .assistant-operation-items dd svg { flex: none; width: 14px; height: 14px; color: var(--accent); }
 .assistant-operation-items :is(input, textarea, select) {
-  min-width: 0; max-width: 100%; min-height: 42px; padding: 7px 9px;
-  border: 1px solid var(--border-strong); border-radius: 9px; color: inherit;
-  background: var(--bg-surface-elevated); font-size: 16px;
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  color: inherit;
+  background: var(--bg-surface-elevated);
+  font: inherit;
+  font-size: 16px;
 }
+.assistant-operation-view { position: relative; overflow: clip; }
+.assistant-operation-view > .content-fade-layer { display: grid; gap: 12px; align-content: start; }
+.assistant-operation-view > .content-fade-layer[inert] { position: absolute; inset: 0 0 auto; }
 .assistant-operation-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .assistant-operation-action-row {
   --operation-save: 1fr;
@@ -159,7 +169,7 @@
   flex: 1 1 100%;
   display: grid;
   grid-template-columns: minmax(0, var(--operation-save)) minmax(0, var(--operation-edit)) minmax(0, var(--operation-cancel));
-  transition: grid-template-columns 540ms var(--ease-ios-decel);
+  transition: grid-template-columns 420ms var(--ease-ios-decel);
 }
 .assistant-operation-action-row[data-layout='rest'][data-has-save='false'] { --operation-save: 0fr; }
 .assistant-operation-action-row[data-layout='rest'][data-has-edit='false'] { --operation-edit: 0fr; }
@@ -168,19 +178,19 @@
 .assistant-operation-slot {
   min-width: 0;
   overflow: clip;
-  transition: opacity 310ms var(--ease-ios-in-out), filter 310ms var(--ease-ios-in-out), transform 310ms var(--ease-ios-in-out);
+  transition: opacity 240ms var(--ease-ios-in-out), filter 240ms var(--ease-ios-in-out), transform 240ms var(--ease-ios-in-out), padding-inline 240ms var(--ease-ios-in-out);
 }
 .assistant-operation-slot:not([inert]) { padding-inline: 2px; }
 .assistant-operation-slot[inert] { opacity: 0; transform: scale(.94); filter: blur(6px); }
 .assistant-operation-slot button { width: 100%; min-height: 48px; white-space: nowrap; }
 .assistant-operation-slot .me-avatar-action:disabled:not([data-feedback]) { cursor: default; }
 .assistant-operation-slot :is(.me-avatar-action-progress, .me-avatar-action-check) { pointer-events: none; }
-.assistant-keep-operation { min-height: 44px; color: var(--text-secondary); font-size: .8125rem; }
 
 .assistant-operation-controls button {
   min-height: 44px; flex: 1 1 auto; padding: 7px 12px; border: 0; border-radius: 10px;
   background-color: var(--bg-surface-elevated); color: var(--text-primary);
 }
+.assistant-operation-controls > button:only-child { min-height: 48px; }
 @media (max-width: 390px) {
   .assistant-operation-controls .assistant-operation-slot button { padding-inline: 6px; font-size: .875rem; }
 }

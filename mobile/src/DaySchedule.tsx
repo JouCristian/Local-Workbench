@@ -142,8 +142,9 @@ export function SchedulePage({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const feedback = useSaveFeedback();
-  const deleteFeedback = useSaveFeedback();
-  const [deleted, setDeleted] = useState(false);
+  const deleteFeedback = useSaveFeedback(true);
+  const [deletedDetail, setDeletedDetail] = useState<Entry['item']>();
+  const deleted = deletedDetail !== undefined;
   const busy = feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
@@ -325,7 +326,7 @@ export function SchedulePage({
   function showDetail(entry: Entry) {
     setError('');
     setConfirmDelete(false);
-    setDeleted(false);
+    setDeletedDetail(undefined);
     setOpen(entry);
   }
 
@@ -338,7 +339,7 @@ export function SchedulePage({
         : open.kind === 'project'
           ? data.projects.find(({ id }) => id === open.item.id)
           : events.find(({ id }) => id === open.item.id));
-  const detail = liveDetail ?? open?.item;
+  const detail = deletedDetail ?? liveDetail ?? open?.item;
   const task =
     detail &&
     ('task_id' in detail
@@ -349,14 +350,14 @@ export function SchedulePage({
   const project = task && data.projects.find(({ id }) => id === task.project_id);
   const stage = task && data.stages.find(({ id }) => id === task.stage_id);
 
-  async function deleteEntry(change: WorkspaceChange) {
+  async function deleteEntry(change: WorkspaceChange, receipt: Entry['item']) {
     if (!commit || writePending.current) return;
     writePending.current = true;
     setError('');
     try {
       await deleteFeedback.run(async () => {
         await commit([change]);
-        setDeleted(true);
+        setDeletedDetail(receipt);
         setNotice('已同步到云端');
       });
     } catch (cause) {
@@ -657,6 +658,7 @@ export function SchedulePage({
         <MobileSheet
           title={detail.title}
           kind="agenda-detail"
+          sizeKey={`${deleted}:${error}`}
           subtitle={demo ? '演示数据' : entryNames[open.kind]}
           onDismiss={() => setOpen(null)}
           dismissDisabled={busy}
@@ -841,6 +843,7 @@ export function SchedulePage({
                   className="agenda-delete me-avatar-action"
                   data-fog-feedback=""
                   data-feedback={deleteFeedback.phase ?? undefined}
+                  data-deleted={deleted || undefined}
                   disabled={busy || deleted}
                   aria-label={deleted && !deleteFeedback.phase ? '已删除' : undefined}
                   onClick={() => setConfirmDelete(true)}
@@ -868,7 +871,7 @@ export function SchedulePage({
           setConfirmDelete(false);
           if (!confirmed) return;
           const table = 'period' in detail ? 'schedules' : isTask(detail) ? 'tasks' : 'events';
-          void deleteEntry({ table, id: detail.id, expected: detail.updated_at });
+          void deleteEntry({ table, id: detail.id, expected: detail.updated_at }, detail);
         }}
       />}
     </section>

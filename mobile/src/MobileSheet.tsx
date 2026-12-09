@@ -40,6 +40,7 @@ export function MobileSheet({
   const [closing, setClosing] = useState(false);
   const height = useRef(0);
   const resizing = useRef<Animation | null>(null);
+  const resizeContent = sizeKey !== undefined;
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -54,29 +55,37 @@ export function MobileSheet({
 
   useLayoutEffect(() => {
     const node = panel.current;
-    if (!node || sizeKey === undefined) return;
+    if (!node || !resizeContent) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!resizing.current && entry) height.current = entry.borderBoxSize[0]?.blockSize ?? node.offsetHeight;
+    });
+    observer.observe(node, { box: 'border-box' });
+    return () => {
+      observer.disconnect();
+      resizing.current?.cancel();
+      resizing.current = null;
+    };
+  }, [resizeContent]);
+
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node || sizeKey === undefined || closing) return;
     const previous = resizing.current ? node.getBoundingClientRect().height : height.current;
     resizing.current?.cancel();
     resizing.current = null;
     const target = node.getBoundingClientRect().height;
     height.current = target;
-    if (previous && Math.abs(previous - target) > 1 && !closing && !prefersReducedMotion() &&
+    if (previous && Math.abs(previous - target) > 1 && !prefersReducedMotion() &&
       document.documentElement.dataset.pageTransition !== 'off') {
       const motion = node.animate([{ height: `${previous}px` }, { height: `${target}px` }], {
-        id: 'sheet-resize', duration: 540, easing: 'cubic-bezier(.22,1,.36,1)',
+        id: 'sheet-resize', duration: 420, easing: 'cubic-bezier(.22,1,.36,1)',
       });
       resizing.current = motion;
       void motion.finished.then(() => {
         if (resizing.current === motion) resizing.current = null;
       }, () => {});
     }
-    const observer = new ResizeObserver(() => {
-      if (!resizing.current) height.current = node.getBoundingClientRect().height;
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
   }, [sizeKey, closing]);
-  useLayoutEffect(() => () => resizing.current?.cancel(), []);
 
   function dismiss(after?: () => void) {
     if (dismissDisabled || closing || !panel.current) return;

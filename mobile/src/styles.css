@@ -124,6 +124,22 @@ img {
   border-radius: 8px;
 }
 
+:is(.schedule-editor-form, .assistant-operation-items) :is(input, select, textarea),
+.schedule-native-field {
+  caret-color: var(--accent);
+  transition: border-color 190ms var(--ease-ios-in-out), box-shadow 190ms var(--ease-ios-in-out);
+}
+
+:is(.schedule-editor-form, .assistant-operation-items) :is(input, select, textarea):focus,
+.schedule-native-field:focus-within {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 76%, var(--border-hairline));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent),
+    inset 0 0 9px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.schedule-editor-form .schedule-native-field input:focus { box-shadow: none; }
+
 .fog-swap { position: relative; display: grid; }
 .fog-swap-previous { position: absolute; inset: 0 0 auto; pointer-events: none; }
 .fog-swap-current { min-width: 0; }

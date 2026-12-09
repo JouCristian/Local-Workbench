@@ -468,8 +468,16 @@ export async function checkLiveAssistant(browser, origin, options) {
       await page.locator('.tab-bar').evaluate((dock) => getComputedStyle(dock).visibility),
       'visible',
     );
+    await page.evaluate(([key, id]) => {
+      const store = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...store, activeId: id }));
+    }, [historyKey, firstId]);
     await page.reload();
-    await page.getByText('模型未连接', { exact: false }).waitFor();
+    await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
+    await page.goto(`${origin}/#/me/ai?from=assistant`);
+    await page.getByText('DeepSeek 已启用', { exact: true }).waitFor();
+    await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
+    assert.equal(await page.getByText('模型未连接', { exact: false }).count(), 0);
     await button('历史对话').tap();
     await row(firstId).waitFor();
     assert.equal((await read()).threads.length, 1);
@@ -496,6 +504,12 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert(await history.evaluate((list) => list.scrollTop > 0 && list.parentElement.scrollTop === 0));
     await last.tap();
     await page.getByRole('article', { name: '你的消息' }).getByText('对话 7', { exact: true }).waitFor();
+    await page.goto(`${origin}/#/me/ai?from=assistant`);
+    await page.getByText('DeepSeek 已启用', { exact: true }).waitFor();
+    await button('移除密钥').tap();
+    await page.getByText('已移除此设备上的密钥。', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByText('尚未连接 AI 服务', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     releaseHold();

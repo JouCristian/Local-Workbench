@@ -40,7 +40,8 @@ import { SchedulePage } from './DaySchedule';
 import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './ScheduleEditor';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
-import { deepSeekModels, type DeepSeekModel } from './assistant-deepseek';
+import { type DeepSeekModel } from './assistant-deepseek';
+import { readDeepSeekCredential, readDeepSeekModel, rememberDeepSeekModel, writeDeepSeekCredential } from './assistant-credential';
 import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { emptyWorkspace, useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
@@ -198,15 +199,28 @@ function WorkspaceShell({
   const workspace: WorkspaceView =
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);
-  const [deepSeekKey, setDeepSeekKey] = useState<string | null>(null);
-  const [deepSeekModel, setDeepSeekModel] = useState<DeepSeekModel>(deepSeekModels[0].id);
+  const credentialScope = demoUid ? `account:${demoUid}` : 'demo';
+  const [deepSeekKey, setDeepSeekKey] = useState<string | null>();
+  const [deepSeekModel, setDeepSeekModel] = useState(() => readDeepSeekModel(credentialScope));
+  const assistantThread = useRef<string | null>(null);
   const [assistantRead, setAssistantRead] = useState(false);
   const deepSeek = deepSeekKey ? { key: deepSeekKey, model: deepSeekModel } : null;
   useLayoutEffect(() => {
-    const clear = () => setDeepSeekKey(null);
-    window.addEventListener('pagehide', clear);
-    return () => window.removeEventListener('pagehide', clear);
-  }, []);
+    let current = true;
+    const restore = (key: string | null) => {
+      if (current) setDeepSeekKey(key);
+    };
+    void readDeepSeekCredential(credentialScope).then(restore, () => restore(null));
+    return () => { current = false; };
+  }, [credentialScope]);
+  function changeModel(model: DeepSeekModel) {
+    setDeepSeekModel(model);
+    rememberDeepSeekModel(credentialScope, model);
+  }
+  async function changeKey(key: string | null) {
+    await writeDeepSeekCredential(credentialScope, key);
+    setDeepSeekKey(key);
+  }
   const [scrolled, setScrolled] = useState(false);
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
   const monthDay = useRef<string | undefined>(undefined);
@@ -364,8 +378,10 @@ function WorkspaceShell({
             header={assistantHeader}
             accountId={demoUid}
             deepSeek={deepSeek}
+            restoringKey={deepSeekKey === undefined}
+            selection={assistantThread}
             model={deepSeekModel}
-            onModelChange={setDeepSeekModel}
+            onModelChange={changeModel}
             workspace={workspace}
             readWorkspace={assistantRead}
             onReadWorkspace={setAssistantRead}
@@ -395,9 +411,10 @@ function WorkspaceShell({
           <AiSettingsPage
             active={active}
             session={deepSeek}
+            restoringKey={deepSeekKey === undefined}
             model={deepSeekModel}
-            onModelChange={setDeepSeekModel}
-            onKeyChange={setDeepSeekKey}
+            onModelChange={changeModel}
+            onKeyChange={changeKey}
           />
         );
       case 'me-data':

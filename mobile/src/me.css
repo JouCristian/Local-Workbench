@@ -497,6 +497,10 @@
   transition: opacity var(--avatar-label-transition) var(--ease-ios-in-out);
 }
 
+/* The form label finishes at its base opacity so cleanup cannot start another fade. */
+[data-fog-feedback] .me-avatar-action-label { transition: none; }
+[data-fog-feedback] .me-avatar-action-check .auth-stroke { --check-delay: 160ms; }
+
 .me-avatar-action:is([data-feedback='saving'], [data-feedback='drawing']) .me-avatar-action-label {
   opacity: 0;
 }
@@ -523,11 +527,11 @@
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduced-motion]):not([data-page-transition='off'])
     [data-fog-feedback][data-feedback='saving'] .me-avatar-action-label {
-    animation: save-label-fog-out 180ms var(--ease-ios-in-out) both;
+    animation: save-label-fog-out 140ms var(--ease-ios-in-out) both;
   }
   :root:not([data-reduced-motion]):not([data-page-transition='off'])
     [data-fog-feedback][data-feedback='saving'] .me-avatar-action-progress {
-    animation: save-label-fog-in 320ms var(--ease-ios-in-out) 180ms both;
+    animation: save-label-fog-in 240ms var(--ease-ios-in-out) 140ms both;
   }
 }
 

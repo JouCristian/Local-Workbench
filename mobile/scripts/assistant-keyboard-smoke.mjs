@@ -144,6 +144,9 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     const area = page.locator('.assistant-reading');
     const dock = page.locator('.tab-bar');
     await field.waitFor();
+    await page.getByRole('button', { name: '历史对话' }).tap();
+    await page.getByRole('dialog').locator('[data-thread-id="keyboard-test-thread"]').tap();
+    await area.locator('[data-message-id="message-23"]').waitFor();
 
     async function frame(changes = {}, event = 'resize') {
       return page.evaluate(

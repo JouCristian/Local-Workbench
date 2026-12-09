@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type ReactNode,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -93,13 +93,15 @@ const ChatMessage = memo(function ChatMessage({
   animate,
   progress,
   cards,
+  openCard,
   morphing,
   holdReply,
 }: {
   message: AssistantMessage;
   animate: boolean;
   progress?: AssistantProgress;
-  cards?: ReactNode;
+  cards?: MobileOperation[];
+  openCard: (id: string) => void;
   morphing?: boolean;
   holdReply?: boolean;
 }) {
@@ -147,7 +149,9 @@ const ChatMessage = memo(function ChatMessage({
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
-          {!holdReply && cards}
+          {!holdReply && cards?.map((operation) => (
+            <AssistantOperationCard key={operation.id} operation={operation} onOpen={() => openCard(operation.id)} />
+          ))}
         </div>
       </div>
     </article>
@@ -159,6 +163,8 @@ interface AssistantPageProps {
   header: HTMLElement | null;
   accountId?: string;
   deepSeek: DeepSeekSession | null;
+  restoringKey: boolean;
+  selection: RefObject<string | null>;
   model: DeepSeekModel;
   onModelChange: (model: DeepSeekModel) => void;
   workspace: WorkspaceView;
@@ -171,6 +177,8 @@ export function AssistantPage({
   header,
   accountId,
   deepSeek,
+  restoringKey,
+  selection,
   model,
   onModelChange,
   workspace,
@@ -179,7 +187,7 @@ export function AssistantPage({
 }: AssistantPageProps) {
   const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
   const [store, setStore] = useState<AssistantStore>(
-    () => readAssistantStore(storageKey) ?? { activeId: null, threads: [] },
+    () => ({ threads: readAssistantStore(storageKey)?.threads ?? [], activeId: selection.current }),
   );
   const latest = useRef(store);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -206,10 +214,25 @@ export function AssistantPage({
   const draft = drafts[draftKey] ?? '';
   const activeRun = session && runs.current.get(session.id);
   const operation = session?.operations?.find(({ id }) => id === openedOperation);
-  const placements = new Map<string, string>();
-  for (const message of session?.messages ?? []) {
-    if (message.role === 'assistant') message.operationIds?.forEach((id) => placements.set(id, message.id));
-  }
+  const cardsByMessage = useMemo(() => {
+    const placements = new Map<string, string>();
+    for (const message of session?.messages ?? []) {
+      if (message.role === 'assistant') message.operationIds?.forEach((id) => placements.set(id, message.id));
+    }
+    const result = new Map<string, MobileOperation[]>();
+    for (const card of session?.operations ?? []) {
+      const id = placements.get(card.id);
+      if (!id) continue;
+      const cards = result.get(id);
+      if (cards) cards.push(card);
+      else result.set(id, [card]);
+    }
+    return result;
+  }, [session?.messages, session?.operations]);
+  const openCard = useCallback((id: string) => {
+    composer.current?.blur();
+    setOpenedOperation(id);
+  }, []);
   const voiceKey = deepSeek?.key;
   const voiceTransport = useMemo(() => createMobileVoice(voiceKey), [voiceKey]);
   const voiceEnabled = active && Boolean(voiceKey) && !activeRun && !historyOpen && !scopeOpen && !operation && mobileVoiceAvailable();
@@ -303,6 +326,8 @@ export function AssistantPage({
       if (event.key !== storageKey || inMemoryOnly.current) return;
       const incoming = readAssistantStore(storageKey);
       if (incoming) {
+        if (!incoming.threads.some(({ id }) => id === selection.current)) selection.current = null;
+        incoming.activeId = selection.current;
         latest.current = incoming;
         setStore(incoming);
         runs.current.forEach((run, id) => {
@@ -312,7 +337,7 @@ export function AssistantPage({
     }
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
-  }, [active, storageKey]);
+  }, [active, selection, storageKey]);
 
   const update = useCallback(
     function update(
@@ -322,9 +347,10 @@ export function AssistantPage({
       onRejected?: () => void,
     ) {
       const apply = () => {
-        const current = inMemoryOnly.current
+        const saved = inMemoryOnly.current
           ? latest.current
           : (readAssistantStore(storageKey) ?? latest.current);
+        const current = saved.activeId === selection.current ? saved : { ...saved, activeId: selection.current };
         const next = change(current);
         if (next === current) {
           onApplied?.();
@@ -348,7 +374,10 @@ export function AssistantPage({
           }
         }
         latest.current = next;
-        if (!disposed.current) setStore(next);
+        if (!disposed.current) {
+          selection.current = next.activeId;
+          setStore(next);
+        }
         onApplied?.();
       };
       if (navigator.locks) {
@@ -358,7 +387,7 @@ export function AssistantPage({
         });
       } else apply();
     },
-    [storageKey],
+    [selection, storageKey],
   );
 
   function showHistory() {
@@ -519,7 +548,7 @@ export function AssistantPage({
 
   function send(text: string, fromComposer = false) {
     const value = text.trim();
-    if (!active || document.hidden || !value || starting.current || voice.busy) return;
+    if (!active || document.hidden || !value || starting.current || voice.busy || restoringKey) return;
     if (value.length > 12_000) { setNotice('消息过长，请分段发送。'); return; }
     if (!deepSeek) {
       setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
@@ -744,12 +773,8 @@ export function AssistantPage({
                       progress={progress[message.id]}
                       morphing={sentMorph?.id === message.id}
                       holdReply={sentMorph?.reply === message.id}
-                      cards={session.operations?.filter((op) => placements.get(op.id) === message.id).map((op) => (
-                        <AssistantOperationCard key={op.id} operation={op} onOpen={() => {
-                          composer.current?.blur();
-                          setOpenedOperation(op.id);
-                        }} />
-                      ))}
+                      cards={cardsByMessage.get(message.id)}
+                      openCard={openCard}
                     />
                   ))}
                 </div>
@@ -791,7 +816,7 @@ export function AssistantPage({
             {notice}
           </p>
         )}
-        {!deepSeek && (
+        {!deepSeek && !restoringKey && (
           <p className="assistant-model-status">
             模型未连接 · <a href={assistantSettingsLink}>设置模型</a>
           </p>
@@ -887,7 +912,7 @@ export function AssistantPage({
             type="submit"
             aria-label={activeRun ? '停止生成' : '发送消息'}
             data-stopping={Boolean(activeRun) || undefined}
-            disabled={voice.busy || (!activeRun && !draft.trim())}
+            disabled={voice.busy || restoringKey || (!activeRun && !draft.trim())}
             onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}

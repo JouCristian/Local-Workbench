@@ -137,6 +137,20 @@ export async function checkWorkspaceAssistant(
     return { before: parseFloat(frames[0].height), after: parseFloat(frames.at(-1).height) };
   });
   assert(resize && resize.after > resize.before, 'the edit form stretches the existing sheet');
+  const fade = await detail.locator('.assistant-operation-view .content-fade-layer:not([inert])').evaluate((layer) => {
+    const animation = layer.getAnimations().find(({ id }) => id === 'screen-enter');
+    return animation?.effect.getKeyframes();
+  });
+  assert(fade?.some(({ opacity }) => opacity === '0') && fade.every(({ filter }) => !filter || filter === 'none'));
+  const notes = detail.getByLabel('备注');
+  await notes.focus();
+  const focus = await notes.evaluate(async (input) => {
+    await Promise.all(input.getAnimations().map(({ finished }) => finished));
+    const style = getComputedStyle(input);
+    return { outline: style.outlineStyle, shadow: style.boxShadow, caret: style.caretColor, accent: style.getPropertyValue('--accent').trim() };
+  });
+  assert(focus.outline === 'none' && focus.shadow.includes('inset') && focus.accent);
+  await notes.blur();
   await detail.getByLabel('标题').fill('从操作卡确认的新任务');
   await detail.getByRole('button', { name: '更新预览' }).click();
   await detail.getByText(/新建任务.*从操作卡确认的新任务/).waitFor();
@@ -176,6 +190,16 @@ export async function checkWorkspaceAssistant(
   assert.equal(snapshot().revision, initial + 2);
   await conflict.getByRole('button', { name: '取消操作' }).click();
   const confirmCancel = conflict.getByRole('button', { name: '确认删除', exact: true });
+  const cancelSave = conflict.getByRole('button', { name: '取消保存', exact: true });
+  await cancelSave.waitFor();
+  const expanded = await conflict.locator('.workbench-sheet-panel').evaluate((panel) => {
+    const animation = panel.getAnimations().find(({ id }) => id === 'sheet-resize');
+    const frames = animation?.effect.getKeyframes();
+    return Boolean(frames && parseFloat(frames[0].height) < parseFloat(frames.at(-1).height));
+  });
+  assert(expanded, 'cancel confirmation expands the same sheet');
+  await cancelSave.click();
+  await conflict.getByRole('button', { name: '取消操作', exact: true }).click();
   await confirmCancel.waitFor();
   assert.equal(snapshot().revision, initial + 2);
   await confirmCancel.click();
@@ -184,6 +208,26 @@ export async function checkWorkspaceAssistant(
   assert(await cancelled.isDisabled());
   await conflict.getByRole('button', { name: '关闭详情' }).click();
   await conflict.waitFor({ state: 'hidden' });
+
+  const successful = await preview('准备任务并检查完成反馈');
+  await successful.getByRole('button', { name: '确认并保存', exact: true }).click();
+  const returning = successful.locator('[data-feedback="returning"] .me-avatar-action-label');
+  await returning.waitFor({ state: 'attached' });
+  const finalFrames = await returning.evaluate(async (label) => {
+    const animation = label.getAnimations().find(({ id }) => id === 'save-feedback-label');
+    if (!animation) return [];
+    await animation.finished;
+    const opacity = [];
+    for (let frame = 0; frame < 5; frame++) {
+      await new Promise(requestAnimationFrame);
+      opacity.push(Number(getComputedStyle(label).opacity));
+    }
+    return opacity;
+  });
+  assert.deepEqual(finalFrames, [1, 1, 1, 1, 1], 'the completed label stays visible during cleanup');
+  assert(await successful.getByRole('button', { name: '已完成', exact: true }).isDisabled());
+  await successful.getByRole('button', { name: '关闭详情' }).click();
+  await successful.waitFor({ state: 'hidden' });
   await setMode(false);
   await send('关闭后检查隐私', '本轮不会读取工作台。');
   assert(requests.some(({ messages }) => messages.some(({ role }) => role === 'tool')));

@@ -381,12 +381,14 @@ export function OneStrokeCheck({
   strokeWidth = 1.75,
   className = '',
   large = false,
+  durationScale = 1,
   animated = true,
   onDrawn,
 }: {
   strokeWidth?: number;
   className?: string;
   large?: boolean;
+  durationScale?: number;
   animated?: boolean;
   onDrawn?: () => void;
 }) {
@@ -430,7 +432,7 @@ export function OneStrokeCheck({
         path.style.strokeDasharray = dash + 'px';
         const current = path.animate(
           [{ strokeDashoffset: dash + padding + 'px' }, { strokeDashoffset: padding + 'px' }],
-          { duration, easing: AUTH_EASE, fill: 'both' },
+          { duration: duration * durationScale, easing: AUTH_EASE, fill: 'both' },
         );
         animation = current;
         path.style.removeProperty('visibility');
@@ -467,7 +469,7 @@ export function OneStrokeCheck({
       delete svg.dataset.drawn;
       restoreStrokes();
     };
-  }, [animated, large, onDrawn, strokeWidth]);
+  }, [animated, durationScale, large, onDrawn, strokeWidth]);
 
   return (
     <svg

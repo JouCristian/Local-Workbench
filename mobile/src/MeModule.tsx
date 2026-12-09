@@ -1812,23 +1812,25 @@ export function AppearancePage({
 export function AiSettingsPage({
   active,
   session,
+  restoringKey,
   model,
   onModelChange,
   onKeyChange,
 }: {
   active: boolean;
   session: DeepSeekSession | null;
+  restoringKey: boolean;
   model: DeepSeekModel;
   onModelChange: (model: DeepSeekModel) => void;
-  onKeyChange: (key: string | null) => void;
+  onKeyChange: (key: string | null) => Promise<void>;
 }) {
   const keyField = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController>(null);
   const noticeNode = useRef<HTMLParagraphElement>(null);
   const feedback = useSaveFeedback();
-  const [removeReady, setRemoveReady] = useState(Boolean(session));
+  const [removing, setRemoving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null);
-  const busy = Boolean(feedback.phase);
+  const busy = Boolean(feedback.phase) || removing || restoringKey;
   useAiSettingsKeyboard(keyField, active);
 
   useLayoutEffect(() => {
@@ -1907,7 +1909,11 @@ export function AiSettingsPage({
           24,
         );
         controller.signal.throwIfAborted();
-        onKeyChange(key);
+        try {
+          await onKeyChange(key);
+        } catch {
+          throw new Error('此设备暂时无法保存密钥，请检查浏览器存储设置后重试。');
+        }
       });
     } catch (error) {
       setNotice({
@@ -1915,10 +1921,23 @@ export function AiSettingsPage({
           ? '已取消连接测试。'
           : error instanceof DeepSeekFailure
             ? error.message
-            : '暂时无法连接 DeepSeek。',
+            : error instanceof Error ? error.message : '暂时无法连接 DeepSeek。',
       });
     } finally {
       request.current = null;
+    }
+  }
+
+  async function removeKey() {
+    if (busy) return;
+    setRemoving(true);
+    try {
+      await onKeyChange(null);
+      setNotice({ text: '已移除此设备上的密钥。' });
+    } catch {
+      setNotice({ text: '暂时无法移除密钥，请重试。' });
+    } finally {
+      setRemoving(false);
     }
   }
 
@@ -1929,7 +1948,7 @@ export function AiSettingsPage({
           <Sparkles />
         </span>
         <div className="me-banner-copy">
-          <strong>{session ? 'DeepSeek 已启用' : '尚未连接 AI 服务'}</strong>
+          <strong>{restoringKey ? '正在读取本机配置…' : session ? 'DeepSeek 已启用' : '尚未连接 AI 服务'}</strong>
           <p>{session ? deepSeekModelLabel(session.model) : '输入 API Key 后可开始真实对话'}</p>
         </div>
       </div>
@@ -1969,11 +1988,11 @@ export function AiSettingsPage({
             autoComplete="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder={session ? '当前会话已配置密钥' : '粘贴 DeepSeek API Key'}
+            placeholder={session ? '此设备已配置密钥' : '粘贴 DeepSeek API Key'}
           />
         </div>
         <p className="me-section-footer">
-          密钥仅保存在本次运行的内存中。重开应用或退出登录后需重新输入。
+          密钥按账户加密保存在此设备的浏览器中。可随时移除，清除站点数据后需重新配置。
         </p>
       </section>
 
@@ -1990,24 +2009,18 @@ export function AiSettingsPage({
             feedback={feedback}
             progressLabel="正在测试…"
             onFinished={() => {
-              setRemoveReady(true);
               setNotice({ text: '连接通过，可以返回 AI 助手开始对话。', success: true });
             }}
           >
             测试并启用
           </SaveFeedbackContent>
         </button>
-        {session && removeReady && (
+        {session && !feedback.phase && (
           <button
             type="button"
             className="me-btn me-btn-secondary me-ai-remove"
             disabled={busy}
-            onClick={() => {
-              onKeyChange(null);
-              setRemoveReady(false);
-              if (keyField.current) keyField.current.value = '';
-              setNotice({ text: '已移除当前会话的密钥。' });
-            }}
+            onClick={() => void removeKey()}
           >
             移除密钥
           </button>

@@ -3,7 +3,7 @@ import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
 
 type Phase = 'saving' | 'drawing' | 'returning' | null;
 
-export function useSaveFeedback() {
+export function useSaveFeedback(compact = false) {
   const [phase, setPhase] = useState<Phase>(null);
   const locked = useRef(false);
   const drawn = useCallback(() => setPhase('returning'), []);
@@ -19,7 +19,7 @@ export function useSaveFeedback() {
     const time = performance.now();
     try {
       await save();
-      const remaining = (prefersReducedMotionNow() ? 180 : 500) - (performance.now() - time);
+      const remaining = (prefersReducedMotionNow() ? 180 : compact ? 380 : 500) - (performance.now() - time);
       if (remaining > 0) await new Promise((resolve) => window.setTimeout(resolve, remaining));
       setPhase('drawing');
     } catch (error) {
@@ -59,11 +59,13 @@ export function SaveFeedbackContent({
     const button = text?.closest('button');
     if (phase !== 'returning' || !icon || !text || !button) return;
     const reduced = prefersReducedMotionNow();
-    const hold = reduced ? 180 : 380;
-    const fade = reduced ? 100 : 650;
-    const enterDuration = reduced ? 100 : 460;
-    const lead = reduced ? 0 : 120;
+    const hold = reduced ? 180 : fog ? 240 : 380;
+    const fade = reduced ? 100 : fog ? 450 : 650;
+    const enterDuration = reduced ? 100 : fog ? 330 : 460;
+    const lead = reduced ? 0 : fog ? 90 : 120;
     const easing = 'cubic-bezier(.65,0,.35,1)';
+    const ink = getComputedStyle(button);
+    const previousInk = ink.getPropertyValue('--save-return-label-from').trim();
     const exit = icon.animate(
       reduced
         ? [{ opacity: 1 }, { opacity: 0 }]
@@ -76,10 +78,10 @@ export function SaveFeedbackContent({
     );
     const enter = text.animate(
       [
-        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)', transform: fog && !reduced ? 'scale(.95)' : undefined },
-        { opacity: 1, filter: 'none', transform: fog && !reduced ? 'scale(1)' : undefined },
+        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)', transform: fog && !reduced ? 'scale(.95)' : undefined, color: previousInk || undefined },
+        { opacity: 1, filter: 'none', transform: fog && !reduced ? 'scale(1)' : undefined, color: previousInk ? ink.color : undefined },
       ],
-      { duration: enterDuration, delay: hold + fade, easing, fill: 'both' },
+      { id: 'save-feedback-label', duration: enterDuration, delay: hold + fade, easing, fill: 'both' },
     );
     const surface = button.animate(
       [
@@ -113,7 +115,7 @@ export function SaveFeedbackContent({
       </span>
       {(phase === 'drawing' || phase === 'returning') && (
         <span ref={mark} className="me-avatar-action-check" aria-hidden="true">
-          <OneStrokeCheck large onDrawn={drawn} />
+          <OneStrokeCheck large durationScale={fog ? .85 : 1} onDrawn={drawn} />
         </span>
       )}
     </>

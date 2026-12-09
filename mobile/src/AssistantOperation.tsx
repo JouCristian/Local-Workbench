@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react';
 import { actionNames, changedFields, fieldNames, tableNames } from '../../src/domain/agent';
 import { periodLabels, priorityLabels, statusLabels, type Data } from '../../src/domain/model';
 import { MobileSheet } from './MobileSheet';
+import { Crossfade } from './Crossfade';
 import { FogSwap } from './FogSwap';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { businessFields, type MobileOperation, type OperationAction } from './assistant-operations';
@@ -69,8 +70,8 @@ export function AssistantOperationDetails({
   const [error, setError] = useState('');
   const [cancelArmed, armCancel] = useState(false);
   const [cancelReady, setCancelReady] = useState(false);
-  const feedback = useSaveFeedback();
-  const cancelFeedback = useSaveFeedback();
+  const feedback = useSaveFeedback(true);
+  const cancelFeedback = useSaveFeedback(true);
   const destructive = operation.items.some(({ action }) => action === 'delete');
   const primary = destructive ? '确认删除' : '确认并保存';
   const locked = busy || Boolean(feedback.phase) || Boolean(cancelFeedback.phase);
@@ -87,10 +88,14 @@ export function AssistantOperationDetails({
     : feedback.phase || operation.state === 'applied'
       ? 'save'
       : 'rest';
-  const titles = new Map<string, string>();
-  if (data)
-    for (const rows of Object.values(data)) for (const row of rows) titles.set(row.id, row.title);
-  for (const row of operation.items) titles.set(row.id, (row.after ?? row.before)?.title ?? '');
+  const titles = useMemo(() => {
+    const result = new Map<string, string>();
+    if (data)
+      for (const rows of Object.values(data)) for (const row of rows) result.set(row.id, row.title);
+    for (const row of operation.items) result.set(row.id, (row.after ?? row.before)?.title ?? '');
+    return result;
+  }, [data, operation.items]);
+  const showCancelSave = cancelArmed && activeDraft && !cancelFeedback.phase;
   function value(field: string, text: string | null | undefined) {
     if (!text) return '未设置';
     if (field === 'archived_at') return '已归档';
@@ -118,12 +123,12 @@ export function AssistantOperationDetails({
       title={operation.title}
       subtitle={labels[operation.state]}
       kind="assistant-operation"
-      sizeKey={`${Boolean(edits)}:${operation.state}:${Boolean(operation.note || error)}`}
+      sizeKey={`${Boolean(edits)}:${operation.state}:${showCancelSave}:${error || operation.note}`}
       swipeToClose
       onDismiss={onClose}
       dismissDisabled={locked}
     >
-      <FogSwap view={edits ? 'editor' : 'preview'}>
+      <Crossfade view={edits ? 'editor' : 'preview'} className="assistant-operation-view">
         {edits ? (
           <div className="assistant-operation-items">
             {edits.map((action, index) => {
@@ -231,128 +236,128 @@ export function AssistantOperationDetails({
             ))}
           </ul>
         )}
-      </FogSwap>
-      {(operation.note || error) && (
-        <p className="assistant-sheet-note" role="status">
-          {error || operation.note}
-        </p>
-      )}
-      <div className="assistant-operation-controls">
-        {edits ? (
-          <>
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() => {
-                setEdits(null);
-                setError('');
-              }}
-            >
-              返回预览
-            </button>
-            <button
-              type="button"
-              disabled={locked}
-              onClick={() =>
-                void perform(async () => {
-                  await onChange(edits);
-                  setEdits(null);
-                })
-              }
-            >
-              更新预览
-            </button>
-          </>
-        ) : (operation.state === 'uncertain' || operation.state === 'submitting') &&
-          !feedback.phase ? (
-          <button type="button" disabled={busy} onClick={() => void perform(onVerify)}>
-            核对保存状态
-          </button>
-        ) : (
-          <div
-            className="assistant-operation-action-row"
-            data-layout={layout}
-            data-has-save={hasSave}
-            data-has-edit={hasEdit}
-          >
-            <div className="assistant-operation-slot" inert={layout === 'cancel' || !hasSave}>
+        {(operation.note || error) && (
+          <p className="assistant-sheet-note" role="status">
+            {error || operation.note}
+          </p>
+        )}
+        <div className="assistant-operation-controls">
+          {edits ? (
+            <>
               <button
                 type="button"
-                className="me-avatar-action"
-                data-fog-feedback=""
-                data-feedback={feedback.phase ?? undefined}
-                data-destructive={destructive || undefined}
-                disabled={locked || operation.state !== 'pending'}
-                aria-label={operation.state === 'applied' && !feedback.phase ? '已完成' : undefined}
-                onClick={() => void perform(() => feedback.run(onConfirm))}
+                disabled={locked}
+                onClick={() => {
+                  setEdits(null);
+                  setError('');
+                }}
               >
-                <SaveFeedbackContent feedback={feedback} fog>
-                  {operation.state === 'applied' ? '已完成' : primary}
-                </SaveFeedbackContent>
+                返回预览
               </button>
-            </div>
-            <div
-              className="assistant-operation-slot"
-              inert={layout !== 'rest' || !activeDraft || !hasEdit}
-            >
               <button
                 type="button"
                 disabled={locked}
                 onClick={() =>
-                  operation.state === 'conflict'
-                    ? void perform(() => onChange(operation.actions))
-                    : setEdits(operation.actions)
+                  void perform(async () => {
+                    await onChange(edits);
+                    setEdits(null);
+                  })
                 }
               >
-                {operation.state === 'conflict' ? '重新生成预览' : '编辑草稿'}
+                更新预览
               </button>
-            </div>
+            </>
+          ) : (operation.state === 'uncertain' || operation.state === 'submitting') &&
+            !feedback.phase ? (
+            <button type="button" disabled={busy} onClick={() => void perform(onVerify)}>
+              核对保存状态
+            </button>
+          ) : (
             <div
-              className="assistant-operation-slot"
-              inert={layout === 'save' || (!activeDraft && operation.state !== 'cancelled')}
+              className="assistant-operation-action-row"
+              data-layout={layout}
+              data-has-save={hasSave}
+              data-has-edit={hasEdit}
             >
-              <button
-                type="button"
-                    className="me-avatar-action"
-                    data-cancel-action=""
-                data-fog-feedback=""
-                data-destructive={cancelShown || undefined}
-                data-feedback={cancelFeedback.phase ?? undefined}
-                disabled={
-                  locked || operation.state === 'cancelled' || (cancelArmed && !cancelReady)
-                }
-                onClick={() => {
-                  if (cancelArmed) void perform(() => cancelFeedback.run(onCancel));
-                  else {
-                    setCancelReady(false);
-                    armCancel(true);
-                  }
-                }}
+              <div className="assistant-operation-slot" inert={layout === 'cancel' || !hasSave}>
+                <button
+                  type="button"
+                  className="me-avatar-action"
+                  data-fog-feedback=""
+                  data-feedback={feedback.phase ?? undefined}
+                  data-destructive={destructive || undefined}
+                  disabled={locked || operation.state !== 'pending'}
+                  aria-label={operation.state === 'applied' && !feedback.phase ? '已完成' : undefined}
+                  onClick={() => void perform(() => feedback.run(onConfirm))}
+                >
+                  <SaveFeedbackContent feedback={feedback} fog>
+                    {operation.state === 'applied' ? '已完成' : primary}
+                  </SaveFeedbackContent>
+                </button>
+              </div>
+              <div
+                className="assistant-operation-slot"
+                inert={layout !== 'rest' || !activeDraft || !hasEdit}
               >
-                <SaveFeedbackContent feedback={cancelFeedback} fog progressLabel="正在取消…">
-                  {operation.state === 'cancelled' ? (
-                    '已取消'
-                  ) : (
-                    <FogSwap
-                      view={String(cancelArmed)}
-                      inline
-                      compact
-                      onSettled={() => setCancelReady(true)}
-                    >
-                      {cancelArmed ? '确认删除' : '取消操作'}
-                    </FogSwap>
-                  )}
-                </SaveFeedbackContent>
-              </button>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() =>
+                    operation.state === 'conflict'
+                      ? void perform(() => onChange(operation.actions))
+                      : setEdits(operation.actions)
+                  }
+                >
+                  {operation.state === 'conflict' ? '重新生成预览' : '编辑草稿'}
+                </button>
+              </div>
+              <div
+                className="assistant-operation-slot"
+                inert={layout === 'save' || (!activeDraft && operation.state !== 'cancelled')}
+              >
+                <button
+                  type="button"
+                  className="me-avatar-action"
+                  data-cancel-action=""
+                  data-fog-feedback=""
+                  data-destructive={cancelShown || undefined}
+                  data-feedback={cancelFeedback.phase ?? undefined}
+                  disabled={
+                    locked || operation.state === 'cancelled' || (cancelArmed && !cancelReady)
+                  }
+                  onClick={() => {
+                    if (cancelArmed) void perform(() => cancelFeedback.run(onCancel));
+                    else {
+                      setCancelReady(false);
+                      armCancel(true);
+                    }
+                  }}
+                >
+                  <SaveFeedbackContent feedback={cancelFeedback} fog progressLabel="正在取消…">
+                    {operation.state === 'cancelled' ? (
+                      '已取消'
+                    ) : (
+                      <FogSwap
+                        view={String(cancelArmed)}
+                        inline
+                        compact
+                        onSettled={() => setCancelReady(true)}
+                      >
+                        {cancelArmed ? '确认删除' : '取消操作'}
+                      </FogSwap>
+                    )}
+                  </SaveFeedbackContent>
+                </button>
+              </div>
             </div>
+          )}
+        </div>
+        {showCancelSave && (
+          <div className="assistant-operation-controls">
+            <button type="button" disabled={locked} onClick={() => armCancel(false)}>取消保存</button>
           </div>
         )}
-      </div>
-      {cancelArmed && activeDraft && !locked && (
-        <button type="button" className="assistant-keep-operation" onClick={() => armCancel(false)}>
-          保留预览
-        </button>
-      )}
+      </Crossfade>
     </MobileSheet>
   );
 }
