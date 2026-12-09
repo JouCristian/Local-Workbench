@@ -51,13 +51,14 @@ export function beginAssistantReply(
   threadId: string,
   requestId: string,
   text: string,
-): { store: AssistantStore; reply: AssistantReply } {
+): { store: AssistantStore; reply: AssistantReply; userId: string } {
   const thread = store.threads.find(({ id }) => id === threadId);
   const at = new Date().toISOString();
   const reply: AssistantReply = { id: requestId, at, role: 'assistant', text: '' };
+  const userId = crypto.randomUUID();
   const messages: AssistantMessage[] = [
     ...(thread?.messages ?? []),
-    { id: crypto.randomUUID(), at, role: 'user', text },
+    { id: userId, at, role: 'user', text },
     { ...reply, incomplete: 'interrupted' },
   ];
   return {
@@ -69,6 +70,7 @@ export function beginAssistantReply(
       ],
     },
     reply,
+    userId,
   };
 }
 

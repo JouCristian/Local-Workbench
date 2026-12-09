@@ -85,7 +85,7 @@
   background: var(--fill-press);
 }
 
-.assistant-scope-button[aria-pressed='true'] {
+.assistant-scope-on {
   color: var(--accent);
 }
 
@@ -152,11 +152,43 @@
   background: var(--bg-surface-elevated); font-size: 16px;
 }
 .assistant-operation-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.assistant-operation-action-row {
+  --operation-save: 1fr;
+  --operation-edit: 1fr;
+  --operation-cancel: 1fr;
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: minmax(0, var(--operation-save)) minmax(0, var(--operation-edit)) minmax(0, var(--operation-cancel));
+  transition: grid-template-columns 540ms var(--ease-ios-decel);
+}
+.assistant-operation-action-row[data-layout='rest'][data-has-save='false'] { --operation-save: 0fr; }
+.assistant-operation-action-row[data-layout='rest'][data-has-edit='false'] { --operation-edit: 0fr; }
+.assistant-operation-action-row[data-layout='save'] { --operation-edit: 0fr; --operation-cancel: 0fr; }
+.assistant-operation-action-row[data-layout='cancel'] { --operation-save: 0fr; --operation-edit: 0fr; }
+.assistant-operation-slot {
+  min-width: 0;
+  overflow: clip;
+  transition: opacity 310ms var(--ease-ios-in-out), filter 310ms var(--ease-ios-in-out), transform 310ms var(--ease-ios-in-out);
+}
+.assistant-operation-slot:not([inert]) { padding-inline: 2px; }
+.assistant-operation-slot[inert] { opacity: 0; transform: scale(.94); filter: blur(6px); }
+.assistant-operation-slot button { width: 100%; min-height: 48px; white-space: nowrap; }
+.assistant-operation-slot .me-avatar-action:disabled:not([data-feedback]) { cursor: default; }
+.assistant-operation-slot :is(.me-avatar-action-progress, .me-avatar-action-check) { pointer-events: none; }
+.assistant-keep-operation { min-height: 44px; color: var(--text-secondary); font-size: .8125rem; }
+
 .assistant-operation-controls button {
   min-height: 44px; flex: 1 1 auto; padding: 7px 12px; border: 0; border-radius: 10px;
   background-color: var(--bg-surface-elevated); color: var(--text-primary);
 }
+@media (max-width: 390px) {
+  .assistant-operation-controls .assistant-operation-slot button { padding-inline: 6px; font-size: .875rem; }
+}
 .assistant-operation-controls .me-avatar-action { color: var(--accent); background-color: var(--accent-soft); }
+.assistant-operation-controls .me-avatar-action[data-cancel-action]:not([data-destructive]) {
+  color: var(--text-primary);
+  background-color: var(--bg-surface-elevated);
+}
 .assistant-operation-controls .me-avatar-action[data-destructive]:not([data-feedback='drawing']) {
   --save-idle-surface: color-mix(in srgb, #ff453a 14%, var(--bg-surface));
   color: #ff453a; background-color: var(--save-idle-surface);
@@ -553,6 +585,22 @@
   white-space: pre-wrap;
 }
 
+.assistant-user[data-shared-message],
+.assistant-reply[data-shared-reply] { visibility: hidden; }
+.assistant-sent-morph {
+  position: fixed;
+  z-index: 10;
+  overflow: clip;
+  pointer-events: none;
+  isolation: isolate;
+}
+.assistant-sent-morph > span {
+  position: absolute;
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .assistant-reply {
   display: grid;
   gap: 15px;
@@ -818,8 +866,17 @@
   --primary: var(--accent);
   --primary-tint: var(--accent-soft);
   --motion-ease: var(--ease-ios-in-out);
+  align-self: center;
+  overflow: clip;
+  border-radius: calc(var(--vp-size) / 2);
+  contain: paint;
 }
 
+.assistant-composer .assistant-send { align-self: center; }
+.assistant-composer .voice-pill__capsule { clip-path: none; transition: background-color 320ms var(--ease-ios-decel); }
+.assistant-composer .voice-pill-slot[data-voice-phase='starting'] .voice-pill__time { opacity: 0; }
+.assistant-composer .voice-pill-slot[data-voice-phase='starting'] .voice-pill { opacity: 1; cursor: wait; }
+.assistant-composer .voice-pill-slot[data-voice-phase='starting'] .voice-pill__mic { opacity: 0; transform: scale(.7); }
 .assistant-composer .voice-pill__cancel { width: 29px; }
 :root[data-reduced-motion] .assistant-composer :is(.voice-pill-slot, .voice-pill-slot *) {
   transition-duration: 0s;
@@ -1060,14 +1117,18 @@
 }
 
 /* Filter both surfaces directly so blur also crosses the native dialog top layers on WebKit. */
-:root:has(.assistant-delete-dialog[open])
-  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+:root:has(.assistant-delete-dialog[open][data-confirm-kind='conversation'])
+  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']),
+:root:has(.assistant-delete-dialog[open][data-confirm-kind='agenda'])
+  :is(.app-frame[data-screen='schedule'], .workbench-sheet[data-kind='agenda-detail']) {
   filter: blur(8px);
   transition: filter 380ms var(--ease-ios-decel);
 }
 
-:root:has(.assistant-delete-dialog[open][data-closing])
-  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+:root:has(.assistant-delete-dialog[open][data-closing][data-confirm-kind='conversation'])
+  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']),
+:root:has(.assistant-delete-dialog[open][data-closing][data-confirm-kind='agenda'])
+  :is(.app-frame[data-screen='schedule'], .workbench-sheet[data-kind='agenda-detail']) {
   filter: blur(0);
   transition: filter 310ms var(--ease-ios-in-out);
 }
@@ -1182,7 +1243,7 @@
     --delete-panel-blur: 0px;
   }
   :root:has(.assistant-delete-dialog[open])
-    :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+    :is(.app-frame[data-screen='assistant'], .app-frame[data-screen='schedule'], .workbench-sheet[data-kind='assistant-history'], .workbench-sheet[data-kind='agenda-detail']) {
     filter: none;
     transition: none;
   }
@@ -1203,6 +1264,8 @@
   }
 
   .assistant-icon-button,
+  .assistant-operation-action-row,
+  .assistant-operation-slot,
   .assistant-model-picker,
   .assistant-suggestions button,
   .assistant-action-buttons button,
@@ -1219,10 +1282,13 @@
 }
 
 :root:is([data-reduced-motion], [data-page-transition='off']):has(.assistant-delete-dialog[open])
-  :is(.app-frame[data-screen='assistant'], .workbench-sheet[data-kind='assistant-history']) {
+  :is(.app-frame[data-screen='assistant'], .app-frame[data-screen='schedule'], .workbench-sheet[data-kind='assistant-history'], .workbench-sheet[data-kind='agenda-detail']) {
   filter: none;
   transition: none;
 }
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.assistant-operation-action-row, .assistant-operation-slot) { transition: none; }
 :root:is([data-reduced-motion], [data-page-transition='off']) .assistant-message[data-enter] {
   animation: none;
 }

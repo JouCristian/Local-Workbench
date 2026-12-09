@@ -775,12 +775,14 @@
   overflow-wrap: anywhere;
 }
 .agenda-delete {
+  --save-idle-surface: var(--fill-press);
   min-height: 44px;
   border: 0;
   border-radius: 10px;
   background: var(--fill-press);
   color: #fc6b66;
 }
+.agenda-delete[aria-label='已删除'] { color: var(--text-secondary); }
 :root[data-theme='light'] .agenda-delete {
   color: #a81e24;
 }

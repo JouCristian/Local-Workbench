@@ -124,6 +124,10 @@ img {
   border-radius: 8px;
 }
 
+.fog-swap { position: relative; display: grid; }
+.fog-swap-previous { position: absolute; inset: 0 0 auto; pointer-events: none; }
+.fog-swap-current { min-width: 0; }
+
 :root[data-mobile-mode] :is(input:not([type='checkbox']), textarea, select) {
   font-size: max(16px, 1rem);
 }

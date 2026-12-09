@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 
 const followDistance = 64;
 export const assistantScrollSyncEvent = 'workbench:assistant-scroll-sync';
+export const assistantFollowLatestEvent = 'workbench:assistant-follow-latest';
 
 interface ReadingPosition {
   following: boolean;
@@ -76,14 +77,22 @@ export function useAssistantScroll(active: boolean, threadId: string | undefined
 
     area.toggleAttribute('data-follow-latest', Boolean(threadId) && position.following);
     restore();
+    const follow = () => {
+      position = { following: true };
+      if (threadId) positions.current.set(threadId, position);
+      area.toggleAttribute('data-follow-latest', Boolean(threadId));
+      restore();
+    };
     const observer = new ResizeObserver(restore);
     observer.observe(area);
     observer.observe(pane);
     area.addEventListener('scroll', onScroll, { passive: true });
     area.addEventListener(assistantScrollSyncEvent, restore);
+    area.addEventListener(assistantFollowLatestEvent, follow);
     return () => {
       area.removeEventListener('scroll', onScroll);
       area.removeEventListener(assistantScrollSyncEvent, restore);
+      area.removeEventListener(assistantFollowLatestEvent, follow);
       observer.disconnect();
     };
   }, [active, threadId]);

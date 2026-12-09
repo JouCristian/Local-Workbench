@@ -228,9 +228,13 @@ export async function checkLiveAssistant(browser, origin, options) {
       window.MediaRecorder = Recording;
       window.AudioContext = CaptureContext;
       window.__voiceStops = 0;
+      const permission = new Promise((resolve) => { window.__allowVoice = resolve; });
       Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,
-        value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => window.__voiceStops++ }] }) },
+        value: { getUserMedia: async () => {
+          await permission;
+          return { getTracks: () => [{ stop: () => window.__voiceStops++ }] };
+        } },
       });
       const send = window.fetch.bind(window);
       window.fetch = async (url, options) => {
@@ -256,7 +260,24 @@ export async function checkLiveAssistant(browser, origin, options) {
     });
     await field.fill('前后');
     await field.evaluate((input) => input.setSelectionRange(1, 1));
+    const beforeVoice = await button('发送消息').boundingBox();
     await button('开始语音输入').tap();
+    const microphone = page.locator('.voice-pill-slot[data-voice-phase="starting"]');
+    await microphone.waitFor();
+    assert.equal(await microphone.locator('.voice-pill__time').textContent(), '');
+    assert.equal(await microphone.getAttribute('data-expanded'), 'false');
+    await page.evaluate(() => window.__allowVoice());
+    const recordingPill = page.locator('.voice-pill-slot[data-voice-phase="recording"]');
+    await recordingPill.waitFor();
+    const openingVoice = await recordingPill.evaluate((pill) => {
+      const motion = pill.getAnimations().find(({ transitionProperty }) => transitionProperty === 'width');
+      if (!motion) return null;
+      const frames = motion.effect.getKeyframes();
+      return [parseFloat(frames[0].width), parseFloat(frames.at(-1).width)];
+    });
+    assert(openingVoice && openingVoice[0] < openingVoice[1], 'mobile capsule expands when recording begins');
+    const duringVoice = await button('发送消息').boundingBox();
+    assert(Math.abs(beforeVoice.x - duringVoice.x) < 1, 'the send button stays on the right');
     await button('停止录音并识别').waitFor();
     await button('取消语音输入').tap();
     assert.equal(await field.inputValue(), '前后');

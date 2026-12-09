@@ -29,12 +29,26 @@ export default function VoicePill({
   const wave = useRef<HTMLCanvasElement>(null);
   const sample = useRef(level);
   sample.current = level;
-  const recording = phase === 'recording',
-    expanded = phase !== 'idle';
+  const recording = phase === 'recording';
+  const active = phase !== 'idle';
+  const expanded = active && (!mobile || phase !== 'starting');
   useEffect(() => {
     if (!recording) return;
     const canvas = wave.current!;
     const history: number[] = [];
+    let width = 0, height = 0, dpr = 1;
+    const ink = getComputedStyle(canvas).color;
+    const ctx = canvas.getContext('2d');
+    const resize = () => {
+      dpr = Math.min(2, devicePixelRatio || 1);
+      width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+      height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(canvas);
+    resize();
     let raf = 0,
       last = 0,
       env = 0;
@@ -44,16 +58,10 @@ export default function VoicePill({
         env += (Math.max(0, Math.min(1, sample.current)) - env) * 0.35;
         history.push(env);
         if (history.length > 80) history.shift();
-        const dpr = Math.min(2, devicePixelRatio || 1),
-          rect = canvas.getBoundingClientRect();
-        const w = Math.max(1, Math.round(rect.width * dpr)),
-          h = Math.max(1, Math.round(rect.height * dpr));
-        if (canvas.width !== w) canvas.width = w;
-        if (canvas.height !== h) canvas.height = h;
-        const ctx = canvas.getContext('2d');
+        const w = width, h = height;
         if (ctx) {
           ctx.clearRect(0, 0, w, h);
-          ctx.fillStyle = getComputedStyle(canvas).color;
+          ctx.fillStyle = ink;
           const bw = 2 * dpr,
             step = 3 * dpr;
           for (let i = 0; i < history.length; i++) {
@@ -73,7 +81,7 @@ export default function VoicePill({
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => { observer.disconnect(); cancelAnimationFrame(raf); };
   }, [recording, reduced]);
   const seconds = Math.floor(elapsed / 1000);
   const label = recording
@@ -90,7 +98,7 @@ export default function VoicePill({
         className="voice-pill"
         data-state={phase}
         aria-label={label}
-        aria-keyshortcuts={expanded ? 'Enter Escape' : 'Control+Shift+Space'}
+        aria-keyshortcuts={active ? 'Enter Escape' : 'Control+Shift+Space'}
         aria-pressed={recording}
         aria-busy={phase === 'starting' || phase === 'recognizing'}
         disabled={disabled || phase === 'starting' || phase === 'recognizing'}
@@ -111,7 +119,7 @@ export default function VoicePill({
           {phase === 'recognizing'
             ? '识别中'
             : phase === 'starting'
-              ? '准备中'
+              ? (mobile ? '' : '准备中')
               : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`}
         </span>
         <span className="voice-pill__glyph" aria-hidden="true">
@@ -133,7 +141,7 @@ export default function VoicePill({
         <X size={13} />
       </button>
       <span className="voice-pill__status" role="status" aria-live="polite">
-        {expanded ? label : ''}
+        {active ? label : ''}
       </span>
     </div>
   );

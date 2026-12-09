@@ -62,6 +62,7 @@ export async function streamDeepSeek(
   onDelta: (delta: string) => void,
   maxTokens = 3072,
   tools?: DeepSeekTool[],
+  toolChoice: 'auto' | 'required' = 'auto',
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -138,7 +139,7 @@ export async function streamDeepSeek(
         thinking: { type: 'disabled' },
         stream: true,
         max_tokens: maxTokens,
-        ...(tools?.length ? { tools, tool_choice: 'auto', parallel_tool_calls: false } : {}),
+        ...(tools?.length ? { tools, tool_choice: toolChoice, parallel_tool_calls: false } : {}),
       }),
       signal: controller.signal,
     });

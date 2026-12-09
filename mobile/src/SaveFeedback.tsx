@@ -36,11 +36,13 @@ export function SaveFeedbackContent({
   children,
   progressLabel = '正在保存…',
   onFinished,
+  fog = false,
 }: {
   feedback: ReturnType<typeof useSaveFeedback>;
   children: ReactNode;
   progressLabel?: string;
   onFinished?: () => void;
+  fog?: boolean;
 }) {
   const { phase, drawn, reset } = feedback;
   const mark = useRef<HTMLSpanElement>(null);
@@ -66,16 +68,16 @@ export function SaveFeedbackContent({
       reduced
         ? [{ opacity: 1 }, { opacity: 0 }]
         : [
-            { opacity: 1, filter: 'blur(0px)' },
+            { opacity: 1, filter: 'blur(0px)', transform: fog ? 'scale(1)' : undefined },
             { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
-            { opacity: 0, filter: 'blur(7px)' },
+            { opacity: 0, filter: 'blur(7px)', transform: fog ? 'scale(.94)' : undefined },
           ],
       { duration: fade, delay: hold, easing, fill: 'both' },
     );
     const enter = text.animate(
       [
-        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)' },
-        { opacity: 1, filter: 'none' },
+        { opacity: 0, filter: reduced ? 'none' : 'blur(3px)', transform: fog && !reduced ? 'scale(.95)' : undefined },
+        { opacity: 1, filter: 'none', transform: fog && !reduced ? 'scale(1)' : undefined },
       ],
       { duration: enterDuration, delay: hold + fade, easing, fill: 'both' },
     );
@@ -98,7 +100,7 @@ export function SaveFeedbackContent({
       enter.cancel();
       surface.cancel();
     };
-  }, [phase, reset]);
+  }, [phase, reset, fog]);
 
   return (
     <>

@@ -1201,8 +1201,15 @@ try {
   await detail.getByText('已完成', { exact: true }).waitFor();
   await detail.getByRole('button', { name: '重新打开任务' }).waitFor();
   await detail.getByRole('button', { name: '删除', exact: true }).click();
-  await detail.getByRole('button', { name: '确认删除任务和关联日程' }).click();
-  await detail.waitFor({ state: 'detached' });
+  const deleteTask = page.getByRole('alertdialog', { name: /删除这条/ });
+  await deleteTask.getByText(/相关日程也会删除/).waitFor();
+  assert.equal(stored().tasks.length, 1);
+  await deleteTask.getByRole('button', { name: '确认删除', exact: true }).click();
+  const deletedTask = detail.getByRole('button', { name: '已删除', exact: true });
+  await deletedTask.waitFor();
+  assert(await deletedTask.isDisabled());
+  await detail.getByRole('button', { name: '关闭详情' }).click();
+  await detail.waitFor({ state: 'hidden' });
   assert.equal(stored().tasks.length, 0);
   assert.equal(stored().schedules.length, 0);
   assert.equal(stored().events.length, 1);

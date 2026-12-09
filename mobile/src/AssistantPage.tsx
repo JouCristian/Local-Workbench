@@ -23,9 +23,11 @@ import {
   SquarePen,
 } from 'lucide-react';
 import { MobileSheet } from './MobileSheet';
+import { FogSwap } from './FogSwap';
+import { captureSendOrigin, morphSentMessage, type SendOrigin } from './assistant-send-motion';
 import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
-import { useAssistantScroll } from './assistant-scroll';
+import { assistantFollowLatestEvent, useAssistantScroll } from './assistant-scroll';
 import { AssistantOrb } from './AssistantOrb';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantHistory } from './AssistantHistory';
@@ -91,18 +93,23 @@ const ChatMessage = memo(function ChatMessage({
   animate,
   progress,
   cards,
+  morphing,
+  holdReply,
 }: {
   message: AssistantMessage;
   animate: boolean;
   progress?: AssistantProgress;
   cards?: ReactNode;
+  morphing?: boolean;
+  holdReply?: boolean;
 }) {
   if (message.role === 'user') {
     return (
       <article
         className="assistant-message assistant-user"
         data-message-id={message.id}
-        data-enter={animate || undefined}
+        data-enter={(animate && !morphing) || undefined}
+        data-shared-message={morphing || undefined}
         aria-label="你的消息"
       >
         <time dateTime={message.at}>{timestamps.format(new Date(message.at))}</time>
@@ -114,15 +121,16 @@ const ChatMessage = memo(function ChatMessage({
     <article
       className="assistant-message assistant-reply"
       data-message-id={message.id}
-      data-enter={animate || undefined}
+      data-enter={(animate && !holdReply) || undefined}
+      data-shared-reply={holdReply || undefined}
       aria-label="DeepSeek 回复"
       aria-busy={Boolean(progress)}
     >
       <div className="assistant-reply-text">
         <Sparkles aria-hidden="true" />
         <div className="assistant-reply-bubble">
-          {progress?.phase === 'waiting' ? (
-            <p className="assistant-reply-status">{progress.label ?? '正在等待 DeepSeek…'}</p>
+          {holdReply || progress?.phase === 'waiting' ? (
+            <p className="assistant-reply-status">{progress?.label ?? '正在等待 DeepSeek…'}</p>
           ) : (progress?.text ?? message.text) ? (
             <Suspense
               fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
@@ -130,7 +138,7 @@ const ChatMessage = memo(function ChatMessage({
               <AssistantMarkdown text={progress?.text ?? message.text} />
             </Suspense>
           ) : null}
-          {!progress && message.incomplete && (
+          {!holdReply && !progress && message.incomplete && (
             <p className="assistant-reply-status">
               {message.incomplete === 'failed'
                 ? Object.hasOwn(deepSeekFailureText, message.failure ?? '')
@@ -139,7 +147,7 @@ const ChatMessage = memo(function ChatMessage({
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
-          {cards}
+          {!holdReply && cards}
         </div>
       </div>
     </article>
@@ -181,6 +189,8 @@ export function AssistantPage({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
   const [animatedReply, setAnimatedReply] = useState<string | null>(null);
+  const [sentMorph, setSentMorph] = useState<{ id: string; reply: string; origin: SendOrigin } | null>(null);
+  const sharedMessage = useRef<string | undefined>(undefined);
   const [notice, setNotice] = useState('');
   const runs = useRef(new Map<string, AssistantRun>());
   const starting = useRef<string | null>(null);
@@ -216,10 +226,23 @@ export function AssistantPage({
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
   useLayoutEffect(() => {
+    if (!sentMorph || !active) return;
+    const area = readingArea.current;
+    const destination = area?.querySelector<HTMLElement>(`.content-fade-layer > .assistant-chat [data-message-id="${CSS.escape(sentMorph.id)}"] > p`);
+    const form = composer.current?.form;
+    const settle = () => setSentMorph((value) => value === sentMorph ? null : value);
+    if (!area || !destination || !form) { settle(); return; }
+    if (destination.getBoundingClientRect().bottom > area.getBoundingClientRect().bottom) {
+      area.dispatchEvent(new Event(assistantFollowLatestEvent));
+    }
+    return morphSentMessage(sentMorph.origin, destination, form, settle);
+  }, [active, readingArea, sentMorph]);
+  useLayoutEffect(() => {
     if (!active) {
       setHistoryOpen(false);
       setScopeOpen(false);
       setOpenedOperation(null);
+      setSentMorph(null);
     }
   }, [active]);
 
@@ -346,6 +369,7 @@ export function AssistantPage({
   function select(id: string | null) {
     composer.current?.blur();
     setOpenedOperation(null);
+    setSentMorph(null);
     setAnimatedReply(null);
     setHistoryOpen(false);
     update((current) => ({ ...current, activeId: id }));
@@ -493,7 +517,7 @@ export function AssistantPage({
     });
   }
 
-  function send(text: string) {
+  function send(text: string, fromComposer = false) {
     const value = text.trim();
     if (!active || document.hidden || !value || starting.current || voice.busy) return;
     if (value.length > 12_000) { setNotice('消息过长，请分段发送。'); return; }
@@ -504,13 +528,14 @@ export function AssistantPage({
     const threadId = session?.id ?? crypto.randomUUID();
     if (runs.current.has(threadId)) return;
     const run: AssistantRun = { id: crypto.randomUUID(), text: '' };
+    const origin = fromComposer ? captureSendOrigin(composer.current) : null;
     runs.current.set(threadId, run);
     starting.current = threadId;
     setAnimatedReply(run.id);
-    setDrafts((current) => ({ ...current, [draftKey]: '' }));
     setHistoryOpen(false);
     let context: DeepSeekMessage[] = [];
     let prior: AssistantStore['threads'][number] | undefined;
+    let userId: string | undefined;
     update(
       (current) => {
         if (runs.current.get(threadId) !== run) return current;
@@ -520,6 +545,7 @@ export function AssistantPage({
         context = deepSeekContext(previous, value, readWorkspace);
         const started = beginAssistantReply(current, threadId, run.id, value);
         run.reply = started.reply;
+        userId = started.userId;
         return started.store;
       },
       false,
@@ -531,6 +557,9 @@ export function AssistantPage({
           setNotice('这条对话已删除，请新建对话。');
           return;
         }
+        setDrafts((current) => current[draftKey] === draft ? { ...current, [draftKey]: '' } : current);
+        sharedMessage.current = origin ? userId : undefined;
+        setSentMorph(origin && userId ? { id: userId, reply: run.id, origin } : null);
         setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '' } }));
         streamReply(threadId, run, deepSeek, context, prior?.memory, prior?.operations);
       },
@@ -545,7 +574,7 @@ export function AssistantPage({
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeRun && session) complete(session.id, activeRun, 'stopped');
-    else if (!composing.current) send(draft);
+    else if (!composing.current) send(draft, true);
   }
 
   function persistOperation(threadId: string, before: MobileOperation, next: MobileOperation) {
@@ -624,7 +653,9 @@ export function AssistantPage({
           composer.current?.blur();
           setScopeOpen(true);
         }}>
-          {readWorkspace ? <DatabaseZap aria-hidden="true" /> : <Database aria-hidden="true" />}
+          <FogSwap view={String(readWorkspace)} inline compact>
+            {readWorkspace ? <DatabaseZap className="assistant-scope-on" aria-hidden="true" /> : <Database aria-hidden="true" />}
+          </FogSwap>
         </button>
         <button
           type="button"
@@ -706,10 +737,13 @@ export function AssistantPage({
                       message={message}
                       animate={
                         animatedReply !== null &&
+                        sharedMessage.current !== message.id &&
                         (message.id === animatedReply ||
                           session.messages[index + 1]?.id === animatedReply)
                       }
                       progress={progress[message.id]}
+                      morphing={sentMorph?.id === message.id}
+                      holdReply={sentMorph?.reply === message.id}
                       cards={session.operations?.filter((op) => placements.get(op.id) === message.id).map((op) => (
                         <AssistantOperationCard key={op.id} operation={op} onOpen={() => {
                           composer.current?.blur();
@@ -841,10 +875,13 @@ export function AssistantPage({
                 )
                   return;
                 event.preventDefault();
-                send(draft);
+                send(draft, true);
               }}
             />
           </div>
+          <VoicePill mobile reduced={prefersReducedMotion()} phase={voice.phase} level={voice.level} elapsed={voice.elapsed}
+            disabled={!voiceEnabled} onStart={() => void voice.start({ text: draft, start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length })}
+            onStop={() => void voice.stop()} onCancel={voice.cancel} />
           <button
             className="assistant-send"
             type="submit"
@@ -857,9 +894,6 @@ export function AssistantPage({
           >
             {activeRun ? <Square aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
           </button>
-          <VoicePill mobile reduced={prefersReducedMotion()} phase={voice.phase} level={voice.level} elapsed={voice.elapsed}
-            disabled={!voiceEnabled} onStart={() => void voice.start({ text: draft, start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length })}
-            onStop={() => void voice.stop()} onCancel={voice.cancel} />
         </form>
       </div>
 
@@ -877,7 +911,7 @@ export function AssistantPage({
       {active && session && operation && <AssistantOperationDetails key={operation.id} operation={operation} data={workspace.data}
         onClose={() => setOpenedOperation(null)} onConfirm={() => confirmOperation(session.id, operation)}
         onVerify={() => verifyOperation(session.id, operation)} onChange={(actions) => reviseOperation(session.id, operation, actions)}
-        onCancel={() => void persistOperation(session.id, operation, { ...operation, state: 'cancelled', revision: operation.revision + 1 }).catch((error) => setNotice(error.message))} />}
+        onCancel={() => persistOperation(session.id, operation, { ...operation, state: 'cancelled', revision: operation.revision + 1 })} />}
 
       {active && historyOpen && (
         <MobileSheet

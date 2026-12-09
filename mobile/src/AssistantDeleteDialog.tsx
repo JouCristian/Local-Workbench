@@ -3,9 +3,15 @@ import { createPortal } from 'react-dom';
 
 export function AssistantDeleteDialog({
   title,
+  description = '删除本机记录后无法恢复。',
+  headingText = '删除这条对话？',
+  kind = 'conversation',
   onSettled,
 }: {
   title: string;
+  description?: string;
+  headingText?: string;
+  kind?: 'conversation' | 'agenda';
   onSettled: (confirm: boolean) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -42,6 +48,7 @@ export function AssistantDeleteDialog({
       aria-labelledby={titleId}
       aria-describedby={descriptionId}
       data-closing={closing || undefined}
+      data-confirm-kind={kind}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -61,10 +68,10 @@ export function AssistantDeleteDialog({
         }}
       >
         <h2 id={titleId} ref={heading} tabIndex={-1}>
-          删除这条对话？
+          {headingText}
         </h2>
         <p className="assistant-delete-title">{title}</p>
-        <p id={descriptionId}>删除本机记录后无法恢复。</p>
+        <p id={descriptionId}>{description}</p>
         <div className="assistant-action-buttons">
           <button type="button" disabled={closing} onClick={() => dismiss(false)}>
             取消

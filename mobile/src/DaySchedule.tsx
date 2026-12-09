@@ -27,6 +27,7 @@ import { AgendaWeek } from './AgendaWeek';
 import { calendarMotionReduced } from './use-calendar-pager';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { MobileSheet } from './MobileSheet';
+import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { dateLabel, dateMarks, scheduleTone } from './SchedulePage';
 import type { EditorTarget } from './ScheduleEditor';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -140,9 +141,10 @@ export function SchedulePage({
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const [deleting, setBusy] = useState(false);
   const feedback = useSaveFeedback();
-  const busy = deleting || feedback.phase !== null;
+  const deleteFeedback = useSaveFeedback();
+  const [deleted, setDeleted] = useState(false);
+  const busy = feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -323,6 +325,7 @@ export function SchedulePage({
   function showDetail(entry: Entry) {
     setError('');
     setConfirmDelete(false);
+    setDeleted(false);
     setOpen(entry);
   }
 
@@ -346,19 +349,19 @@ export function SchedulePage({
   const project = task && data.projects.find(({ id }) => id === task.project_id);
   const stage = task && data.stages.find(({ id }) => id === task.stage_id);
 
-  async function runChange(change: WorkspaceChange, close?: () => void) {
+  async function deleteEntry(change: WorkspaceChange) {
     if (!commit || writePending.current) return;
     writePending.current = true;
-    setBusy(true);
     setError('');
     try {
-      await commit([change]);
-      close?.();
-      setNotice('已同步到云端');
+      await deleteFeedback.run(async () => {
+        await commit([change]);
+        setDeleted(true);
+        setNotice('已同步到云端');
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '操作未完成，请重试。');
     } finally {
-      setBusy(false);
       writePending.current = false;
     }
   }
@@ -653,6 +656,7 @@ export function SchedulePage({
       {active && open && detail && (
         <MobileSheet
           title={detail.title}
+          kind="agenda-detail"
           subtitle={demo ? '演示数据' : entryNames[open.kind]}
           onDismiss={() => setOpen(null)}
           dismissDisabled={busy}
@@ -733,7 +737,7 @@ export function SchedulePage({
                       {item.title} · {formatDate(item.start_date)}–{formatDate(item.end_date)}
                     </button>
                   ))}
-              {('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
+              {!deleted && ('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
                 <button
                   type="button"
                   className="workbench-detail-button me-avatar-action"
@@ -801,7 +805,7 @@ export function SchedulePage({
                   </SaveFeedbackContent>
                 </button>
               )}
-              {canWrite && (
+              {canWrite && !deleted && (
                 <button
                   type="button"
                   className="workbench-detail-button"
@@ -831,26 +835,19 @@ export function SchedulePage({
                   新建阶段
                 </button>
               )}
-              {canWrite && open.kind !== 'project' && (
+              {(canWrite || deleted) && open.kind !== 'project' && (
                 <button
                   type="button"
-                  className="agenda-delete"
-                  disabled={busy}
-                  onClick={() => {
-                    if (!confirmDelete) {
-                      setConfirmDelete(true);
-                      return;
-                    }
-                    const table =
-                      'period' in detail ? 'schedules' : isTask(detail) ? 'tasks' : 'events';
-                    void runChange({ table, id: detail.id, expected: detail.updated_at }, close);
-                  }}
+                  className="agenda-delete me-avatar-action"
+                  data-fog-feedback=""
+                  data-feedback={deleteFeedback.phase ?? undefined}
+                  disabled={busy || deleted}
+                  aria-label={deleted && !deleteFeedback.phase ? '已删除' : undefined}
+                  onClick={() => setConfirmDelete(true)}
                 >
-                  {confirmDelete
-                    ? isTask(detail)
-                      ? '确认删除任务和关联日程'
-                      : '确认删除'
-                    : '删除'}
+                  <SaveFeedbackContent feedback={deleteFeedback} fog progressLabel="正在删除…">
+                    {deleted ? '已删除' : '删除'}
+                  </SaveFeedbackContent>
                 </button>
               )}
               {error && (
@@ -862,6 +859,18 @@ export function SchedulePage({
           )}
         </MobileSheet>
       )}
+      {active && confirmDelete && detail && open && <AssistantDeleteDialog
+        kind="agenda"
+        title={detail.title}
+        headingText={`删除这条${entryNames[open.kind]}？`}
+        description={isTask(detail) ? '相关日程也会删除。删除后无法恢复。' : '删除后无法恢复。'}
+        onSettled={(confirmed) => {
+          setConfirmDelete(false);
+          if (!confirmed) return;
+          const table = 'period' in detail ? 'schedules' : isTask(detail) ? 'tasks' : 'events';
+          void deleteEntry({ table, id: detail.id, expected: detail.updated_at });
+        }}
+      />}
     </section>
   );
 }

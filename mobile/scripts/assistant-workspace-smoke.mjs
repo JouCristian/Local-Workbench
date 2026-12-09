@@ -26,12 +26,16 @@ export async function checkWorkspaceAssistant(
   { snapshot, loseReceipt, restoreReceipt, advanceRevision },
 ) {
   let modelFailure;
+  let sentStaleMode = false;
   const requests = [];
   await page.route(endpoint, async (route) => {
     const input = route.request().postDataJSON();
     requests.push(input);
     const { messages, tools } = input;
-    const prompt = messages.findLast((message) => message.role === 'user').content;
+    const prompt = messages.findLast(
+      (message) =>
+        message.role === 'user' && !message.content.startsWith('应用确认工作台读取已开启'),
+    ).content;
     const last = messages.at(-1);
     let body;
     try {
@@ -46,8 +50,14 @@ export async function checkWorkspaceAssistant(
         }
       } else if (prompt === '查询休息日并记住目标') {
         assert(tools.some((item) => item.function.name === 'query_records'));
-        if (last.role !== 'tool') body = call('read', 'query_records', { table: 'events' });
-        else if (last.tool_call_id === 'read') {
+        assert(messages[0].content.includes('read_local=true'));
+        if (!sentStaleMode) {
+          sentStaleMode = true;
+          body = text('工作台读取模式当前处于关闭状态。');
+        } else if (last.role !== 'tool') {
+          assert.equal(input.tool_choice, 'required');
+          body = call('read', 'query_records', { table: 'events' });
+        } else if (last.tool_call_id === 'read') {
           const result = JSON.parse(last.content).result;
           assert.equal(result.records[0].title, '手机新增休息日');
           assert.equal(Object.hasOwn(result.records[0], 'notes'), false);
@@ -92,7 +102,7 @@ export async function checkWorkspaceAssistant(
   }
   const mode = button('工作台读取模式');
   assert.equal(await mode.getAttribute('aria-pressed'), 'false');
-  const offShape = await mode.locator('svg').getAttribute('class');
+  const offShape = await mode.locator('.fog-swap-current svg').getAttribute('class');
   async function setMode(enabled) {
     await mode.click();
     const sheet = page.getByRole('dialog', { name: '工作台读取模式' });
@@ -104,8 +114,12 @@ export async function checkWorkspaceAssistant(
   }
   await send('读取关闭时测试', '关闭时无法查询工作台。');
   await setMode(true);
-  assert.notEqual(await mode.locator('svg').getAttribute('class'), offShape);
+  assert.notEqual(await mode.locator('.fog-swap-current svg').getAttribute('class'), offShape);
   await send('查询休息日并记住目标', '查到手机新增休息日。');
+  assert.equal(
+    await page.getByText('工作台读取模式当前处于关闭状态。', { exact: true }).count(),
+    0,
+  );
 
   async function preview(title) {
     await send(title, '请确认操作卡。');
@@ -116,18 +130,33 @@ export async function checkWorkspaceAssistant(
   const detail = await preview('准备任务并核对回执');
   assert.equal(snapshot().revision, initial, 'the agent cannot publish a draft');
   await detail.getByRole('button', { name: '编辑草稿' }).click();
+  const resize = await detail.locator('.workbench-sheet-panel').evaluate((panel) => {
+    const animation = panel.getAnimations().find(({ id }) => id === 'sheet-resize');
+    if (!animation) return null;
+    const frames = animation.effect.getKeyframes();
+    return { before: parseFloat(frames[0].height), after: parseFloat(frames.at(-1).height) };
+  });
+  assert(resize && resize.after > resize.before, 'the edit form stretches the existing sheet');
   await detail.getByLabel('标题').fill('从操作卡确认的新任务');
   await detail.getByRole('button', { name: '更新预览' }).click();
   await detail.getByText(/新建任务.*从操作卡确认的新任务/).waitFor();
   assert.equal(snapshot().revision, initial, 'editing the preview does not write business data');
   loseReceipt();
   await detail.getByRole('button', { name: '确认并保存', exact: true }).click();
-  await detail.getByRole('button', { name: '核对保存状态' }).waitFor({ timeout: 25000 }).catch(async (error) => {
-    throw new Error(`丢失回执模拟：revision=${snapshot().revision}，${await detail.textContent({ timeout: 2000 })}`, { cause: error });
-  });
+  await detail.locator('.assistant-operation-action-row[data-layout="save"]').waitFor();
+  await detail
+    .getByRole('button', { name: '核对保存状态' })
+    .waitFor({ timeout: 25000 })
+    .catch(async (error) => {
+      throw new Error(
+        `丢失回执模拟：revision=${snapshot().revision}，${await detail.textContent({ timeout: 2000 })}`,
+        { cause: error },
+      );
+    });
   restoreReceipt();
   await detail.getByRole('button', { name: '核对保存状态' }).click();
   await detail.getByText('云端已确认保存。', { exact: true }).waitFor();
+  assert(await detail.getByRole('button', { name: '已完成', exact: true }).isDisabled());
   assert.equal(
     snapshot().revision,
     initial + 1,
@@ -146,7 +175,13 @@ export async function checkWorkspaceAssistant(
   await conflict.getByRole('button', { name: '重新生成预览' }).waitFor();
   assert.equal(snapshot().revision, initial + 2);
   await conflict.getByRole('button', { name: '取消操作' }).click();
-  await conflict.getByText('已取消', { exact: true }).waitFor();
+  const confirmCancel = conflict.getByRole('button', { name: '确认删除', exact: true });
+  await confirmCancel.waitFor();
+  assert.equal(snapshot().revision, initial + 2);
+  await confirmCancel.click();
+  const cancelled = conflict.getByRole('button', { name: '已取消', exact: true });
+  await cancelled.waitFor();
+  assert(await cancelled.isDisabled());
   await conflict.getByRole('button', { name: '关闭详情' }).click();
   await conflict.waitFor({ state: 'hidden' });
   await setMode(false);

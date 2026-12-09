@@ -110,6 +110,7 @@ const readTools = [
   ),
 ];
 const operationTools = [
+  tool('keep_operations', '普通闲聊、无需读取及无需改动时使用。询问实际工作台、安排或任务记录时，先调用查询工具。', z.object({}).strict()),
   tool(
     'prepare_operation',
     `准备确认卡，禁止直接写入。支持五类记录的新建、修改、删除，项目和任务可归档恢复。变更仅提交字段补丁。支持 key 或 ref 做同组关系。表字段：${JSON.stringify(businessFields)}。日程 period 为 anytime/morning/afternoon/evening/exact，事件 kind 为 event/rest；任务 status 为 todo/doing/done，priority 为 low/medium/high。准确的日期使用YYYY-MM-DD，时刻使用HH:mm。`,
@@ -304,15 +305,21 @@ export async function runAssistantAgent({
   const now = new Date();
   const today = localDate(now);
   const nowTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const mode = read
+    ? '本轮应用开关已开启，read_local=true。对工作台实际记录的提问必须使用 query_records 或 get_workload。历史中关于读取关闭的描述已失效。查询失败时说明本轮查询失败，不能说开关关闭。'
+    : '本轮应用开关已关闭，read_local=false。可根据用户给出的内容准备独立新建预览。';
   const messages: DeepSeekMessage[] = [
     {
       role: 'system',
-      content: `${system}\n${JSON.stringify({ today, nowTime, read, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, memory: read ? memory : { intent: memory.intent }, operations: [...operations.values()].slice(-12).map(summary) })}`,
+      content: `${system}\n${mode}\n${JSON.stringify({ today, nowTime, read_local: read, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, memory: read ? memory : { intent: memory.intent }, operations: [...operations.values()].slice(-12).map(summary) })}`,
     },
     ...history,
   ];
   const definitions = read ? [...readTools, ...operationTools] : operationTools;
   let source: ReturnType<NonNullable<WorkspaceView['inspect']>> | undefined;
+  let queried = false;
+  let repairMode = false;
+  let forceQuery = false;
   async function inspect() {
     if (!read || !workspace.inspect)
       throw new Error('当前没有可读取的云端工作台，请登录并检查网络。');
@@ -346,6 +353,7 @@ export async function runAssistantAgent({
         const args = queryInput.parse(raw);
         onTool(`正在查询${tableNames[args.table]}`);
         const result = query((await inspect()).data, args, today, nowTime);
+        queried = true;
         memory.recent = [
           ...(memory.recent ?? []),
           { table: args.table, ids: result.records.map(({ id }) => id) },
@@ -354,7 +362,13 @@ export async function runAssistantAgent({
       }
       case 'get_workload':
         onTool('正在分析日程负荷');
-        return workload((await inspect()).data, dateRange.parse(raw));
+        {
+          const result = workload((await inspect()).data, dateRange.parse(raw));
+          queried = true;
+          return result;
+        }
+      case 'keep_operations':
+        return { operation: 'none', read_local: read };
       case 'calculate_dates':
         onTool('正在核对日期');
         return datesInput.parse(raw).items.map(({ date, add_days }) => ({
@@ -440,26 +454,45 @@ export async function runAssistantAgent({
     }
   }
   for (let round = 0; round < 8; round++) {
+    const repairing = forceQuery;
+    forceQuery = false;
+    const available = round === 7 ? [] : repairing ? readTools : definitions;
     const reply = await streamDeepSeek(
       session,
       messages,
       signal,
-      onDelta,
+      read && !queried && !changes.size ? () => {} : onDelta,
       4096,
-      round === 7 ? [] : definitions,
+      available,
+      read && (round === 0 || repairing) ? 'required' : 'auto',
     );
-    if (!reply.tool_calls)
+    if (!reply.tool_calls) {
+      let text = reply.content!;
+      const wrongMode = /(?:读取|访问)[^。！？\n]{0,28}(?:关闭状态|处于关闭|目前关闭|当前关闭|已关闭|未开启|尚未开启|未打开)|(?:没有|尚未|未曾)开启[^。！？\n]{0,18}(?:工作台读取|读取工作台)/u.test(text);
+      if (read && wrongMode) {
+        if (!repairMode && !queried && workspace.inspect && round < 6) {
+          repairMode = true;
+          forceQuery = true;
+          onTool('正在核对工作台数据');
+          messages.push({ role: 'user', content: '应用确认工作台读取已开启。请按我的上一条要求使用真实查询结果回答。' });
+          continue;
+        }
+        text = queried
+          ? '工作台读取已开启，本轮查询已返回结果，但模型未能据此完成回答。'
+          : '工作台读取已开启，本轮未能取得相关记录。请检查网络后重试。';
+      }
       return {
-        text: reply.content!,
+        text,
         memory,
         changes: [...changes.values()],
         presented: [...presented],
       };
+    }
     const call = reply.tool_calls[0];
     messages.push(reply);
     try {
       signal.throwIfAborted();
-      if (!definitions.some(({ function: fn }) => fn.name === call.function.name))
+      if (!available.some(({ function: fn }) => fn.name === call.function.name))
         throw new Error('当前模式未开放此工具。');
       const result = await execute(call.function.name, JSON.parse(call.function.arguments));
       messages.push({

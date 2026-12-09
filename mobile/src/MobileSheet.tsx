@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type React
 import { createPortal } from 'react-dom';
 import { ChevronLeft, X } from 'lucide-react';
 import { Crossfade } from './Crossfade';
+import { FogSwap } from './FogSwap';
+import { prefersReducedMotion } from './preferences';
 
 export function MobileSheet({
   title,
@@ -11,6 +13,7 @@ export function MobileSheet({
   kind,
   swipeToClose = false,
   dismissDisabled = false,
+  sizeKey,
   onBack,
   onDismiss,
 }: {
@@ -18,9 +21,10 @@ export function MobileSheet({
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
   withinTodos?: boolean;
-  kind?: 'auth-legal' | 'assistant-history';
+  kind?: 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'assistant-operation';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
+  sizeKey?: string;
   onBack?: () => void;
   onDismiss: () => void;
 }) {
@@ -34,6 +38,8 @@ export function MobileSheet({
     null,
   );
   const [closing, setClosing] = useState(false);
+  const height = useRef(0);
+  const resizing = useRef<Animation | null>(null);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -45,6 +51,32 @@ export function MobileSheet({
     }
     heading.focus({ preventScroll: true });
   }, [title]);
+
+  useLayoutEffect(() => {
+    const node = panel.current;
+    if (!node || sizeKey === undefined) return;
+    const previous = resizing.current ? node.getBoundingClientRect().height : height.current;
+    resizing.current?.cancel();
+    resizing.current = null;
+    const target = node.getBoundingClientRect().height;
+    height.current = target;
+    if (previous && Math.abs(previous - target) > 1 && !closing && !prefersReducedMotion() &&
+      document.documentElement.dataset.pageTransition !== 'off') {
+      const motion = node.animate([{ height: `${previous}px` }, { height: `${target}px` }], {
+        id: 'sheet-resize', duration: 540, easing: 'cubic-bezier(.22,1,.36,1)',
+      });
+      resizing.current = motion;
+      void motion.finished.then(() => {
+        if (resizing.current === motion) resizing.current = null;
+      }, () => {});
+    }
+    const observer = new ResizeObserver(() => {
+      if (!resizing.current) height.current = node.getBoundingClientRect().height;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [sizeKey, closing]);
+  useLayoutEffect(() => () => resizing.current?.cancel(), []);
 
   function dismiss(after?: () => void) {
     if (dismissDisabled || closing || !panel.current) return;
@@ -151,7 +183,7 @@ export function MobileSheet({
         )}
         <header className="workbench-sheet-heading">
           <div className="workbench-sheet-title">
-            {subtitle && <p>{subtitle}</p>}
+            {subtitle && <p>{sizeKey === undefined ? subtitle : <FogSwap view={subtitle} inline compact>{subtitle}</FogSwap>}</p>}
             <h2 id={titleId} ref={titleHeading} tabIndex={-1}>
               {withinTodos ? (
                 <Crossfade view={title} inline>

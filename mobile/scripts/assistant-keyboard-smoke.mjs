@@ -674,19 +674,23 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     );
     assert.deepEqual(exitOrder, [140, 70, 0], 'suggestions evaporate from bottom to top');
     assert.equal(await area.evaluate((reading) => getComputedStyle(reading).overflowY), 'clip');
-    const middle = await page.evaluate(() => {
+    // WebKit can expose the suggestion dismissal before ResizeObserver positions the welcome pose.
+    const sampleWelcomeMotion = await page.waitForFunction(() => {
       const orb = document.querySelector('.assistant-orb');
       const labels = document.querySelector('.assistant-welcome-labels');
-      for (const element of [orb, labels]) {
-        const motion = element
-          .getAnimations()
-          .find(({ effect }) => effect.getKeyframes().some(({ transform }) => Boolean(transform)));
-        if (!motion) throw new Error('Welcome pose has no keyboard animation');
+      const motions = [orb, labels].map((element) =>
+        element?.getAnimations().find(({ effect }) =>
+          effect.getKeyframes().some(({ transform }) => Boolean(transform)),
+        ),
+      );
+      if (motions.some((motion) => !motion)) return false;
+      for (const motion of motions) {
         motion.pause();
         motion.currentTime = Number(motion.effect.getTiming().duration) * 0.45;
       }
       return { width: orb.getBoundingClientRect().width, top: labels.getBoundingClientRect().top };
     });
+    const middle = await sampleWelcomeMotion.jsonValue();
     assert(
       middle.width < beforeWelcomeKeyboard.width && middle.top < beforeWelcomeKeyboard.top,
       `welcome title and orb move during keyboard opening (${standalone ? 'standalone' : 'browser'}): ${JSON.stringify({ beforeWelcomeKeyboard, middle })}`,
@@ -751,8 +755,39 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       visualViewport.dispatchEvent(new Event('resize'));
     }, startHeight - 240);
     await page.locator('[data-assistant-keyboard]').waitFor();
-    await field.fill('帮我梳理一个学习计划');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const message = '帮我梳理一个学习计划\n请把下周的待办逐项划入上午、下午和晚上的时间段，并保留休息间隔。';
+    await field.fill(message);
+    const beforeSend = await field.boundingBox();
     await page.getByRole('button', { name: '发送消息' }).tap();
+    const flying = page.locator('.assistant-sent-morph');
+    await flying.waitFor({ state: 'attached' });
+    const shared = await flying.evaluate((bubble) => {
+      const animation = bubble.getAnimations().find(({ id }) => id === 'assistant-send-shared-bubble');
+      const { duration, easing } = animation.effect.getTiming();
+      animation.pause();
+      animation.currentTime = 0;
+      const from = bubble.getBoundingClientRect().toJSON();
+      animation.currentTime = 280;
+      const middle = bubble.getBoundingClientRect().toJSON();
+      const hiddenTarget = getComputedStyle(document.querySelector('.assistant-user[data-shared-message]')).visibility;
+      const hiddenReply = getComputedStyle(document.querySelector('.assistant-reply[data-shared-reply]')).visibility;
+      const composerMotion = document.querySelector('.assistant-composer').getAnimations().some(({ id }) => id === 'assistant-send-composer');
+      animation.play();
+      return { duration, easing, from, middle, hiddenTarget, hiddenReply, composerMotion };
+    });
+    near(shared.from.left, beforeSend.x, 'flight starts at the text field left edge');
+    near(shared.from.top, beforeSend.y, 'flight starts at the text field top edge');
+    assert(shared.middle.top < shared.from.top && shared.middle.width !== shared.from.width);
+    assert.equal(shared.duration, 760);
+    assert.equal(shared.easing, 'cubic-bezier(0.22, 1, 0.36, 1)');
+    assert.equal(shared.hiddenTarget, 'hidden');
+    assert.equal(shared.hiddenReply, 'hidden');
+    assert(shared.composerMotion);
+    await flying.waitFor({ state: 'detached' });
+    const delivered = area.getByRole('article', { name: '你的消息' });
+    assert.equal(await delivered.locator('p').textContent(), message);
+    assert.equal(await delivered.getAttribute('data-enter'), null);
     await area.getByText('测试回复', { exact: true }).waitFor();
     const firstSend = await page.evaluate(() => ({
       focused: document.activeElement === document.querySelector('.assistant-composer textarea'),
