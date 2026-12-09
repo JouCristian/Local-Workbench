@@ -81,26 +81,8 @@
   stroke-width: 1.7;
 }
 
-.assistant-icon-button .fog-swap {
-  width: 21px;
-  height: 21px;
-  isolation: isolate;
-}
-
-.assistant-icon-button .fog-swap > span {
-  position: absolute;
-  inset: 0;
-  transform-origin: 50% 50%;
-}
-
-.assistant-scope-button svg { display: block; }
-
 .assistant-icon-button:active {
   background: var(--fill-press);
-}
-
-.assistant-scope-on {
-  color: var(--accent);
 }
 
 @media (max-width: 370px) {
@@ -108,7 +90,6 @@
   .assistant-model-provider { display: none; }
 }
 
-.assistant-scope-options,
 .assistant-operation-items {
   display: grid;
   gap: 8px;
@@ -117,7 +98,6 @@
   list-style: none;
 }
 
-.assistant-scope-options button,
 .assistant-operation-card {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr);
@@ -132,14 +112,9 @@
   cursor: pointer;
 }
 
-.assistant-scope-options button[aria-pressed='true'] { background: var(--accent-soft); }
-.assistant-scope-options button svg,
 .assistant-operation-card > svg:first-child { width: 20px; height: 20px; color: var(--accent); }
-.assistant-scope-options strong,
-.assistant-scope-options small,
 .assistant-operation-card strong,
 .assistant-operation-card small { display: block; }
-.assistant-scope-options small,
 .assistant-operation-card small { color: var(--text-secondary); }
 .assistant-operation-card {
   width: 100%;

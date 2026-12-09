@@ -16,8 +16,6 @@ import {
   ArrowUp,
   ChevronDown,
   Clock3,
-  Database,
-  DatabaseZap,
   FileText,
   ImagePlus,
   Paperclip,
@@ -178,8 +176,6 @@ interface AssistantPageProps {
   model: DeepSeekModel;
   onModelChange: (model: DeepSeekModel) => void;
   workspace: WorkspaceView;
-  readWorkspace: boolean;
-  onReadWorkspace: (enabled: boolean) => void;
 }
 
 export function AssistantPage({
@@ -192,8 +188,6 @@ export function AssistantPage({
   model,
   onModelChange,
   workspace,
-  readWorkspace,
-  onReadWorkspace,
 }: AssistantPageProps) {
   const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
   const [store, setStore] = useState<AssistantStore>(
@@ -201,7 +195,7 @@ export function AssistantPage({
   );
   const latest = useRef(store);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [scopeOpen, setScopeOpen] = useState(false);
+  const canReadWorkspace = Boolean(workspace.inspect);
   const [openedOperation, setOpenedOperation] = useState<string | null>(null);
   const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -266,7 +260,6 @@ export function AssistantPage({
   useLayoutEffect(() => {
     if (!active) {
       setHistoryOpen(false);
-      setScopeOpen(false);
       setAttachmentMenu(false);
       setOpenedOperation(null);
       setSentMorph(null);
@@ -494,7 +487,7 @@ export function AssistantPage({
         ] },
       ] : context;
       return runAssistantAgent({
-        session: settings, history, read: readWorkspace, workspace, memory, operations,
+        session: settings, history, workspace, memory, operations,
         signal: controller.signal, onDelta,
         onTool: (label) => {
           if (!current()) return;
@@ -514,7 +507,7 @@ export function AssistantPage({
           at: run.reply.at,
           role: 'assistant',
           text: result.text,
-          workspaceContext: readWorkspace || undefined,
+          workspaceContext: canReadWorkspace || undefined,
         };
         complete(threadId, run);
       },
@@ -564,7 +557,7 @@ export function AssistantPage({
     runs.current.set(session.id, run);
     setNotice('');
     setProgress((state) => ({ ...state, [reply.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined } }));
-    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, readWorkspace), session.memory, session.operations, files, prompt.text);
+    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, canReadWorkspace), session.memory, session.operations, files, prompt.text);
   }
 
   function addFiles(input: HTMLInputElement, kind: AttachmentKind, close: () => void) {
@@ -643,7 +636,7 @@ export function AssistantPage({
         const previous = current.threads.find(({ id }) => id === threadId);
         if (session && !previous) return current;
         prior = previous;
-        context = deepSeekContext(previous, value, readWorkspace);
+        context = deepSeekContext(previous, value, canReadWorkspace);
         const started = beginAssistantReply(current, threadId, run.id, value, files.length ? files.map(({ file }) => file.name) : undefined);
         run.reply = started.reply;
         userId = started.userId;
@@ -754,19 +747,6 @@ export function AssistantPage({
         </label>
       </div>
       <div className="assistant-toolbar-actions">
-        <button type="button" className="assistant-icon-button assistant-scope-button" aria-label="工作台读取模式" aria-pressed={readWorkspace} onClick={() => {
-          composer.current?.blur();
-          setScopeOpen(true);
-        }}>
-          <FogSwap view={String(readWorkspace)} inline compact>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round"
-              className={readWorkspace ? 'assistant-scope-on' : undefined} aria-hidden="true">
-              <ellipse cx="12" cy="5" rx="9" ry="3" />
-              <path d="M3 5v14a9 3 0 0 0 18 0V5" />
-              {readWorkspace ? <path d="m9 14 2 2 4-4" /> : <path d="M3 12a9 3 0 0 0 18 0" />}
-            </svg>
-          </FogSwap>
-        </button>
         <button
           type="button"
           className="assistant-icon-button"
@@ -1030,20 +1010,6 @@ export function AssistantPage({
           </div>}
         </MobileSheet>
       )}
-
-      {active && scopeOpen && <MobileSheet title="工作台读取模式" subtitle={null} swipeToClose onDismiss={() => setScopeOpen(false)}>
-        {(close) => <div className="assistant-scope-options">
-          <button type="button" aria-pressed={readWorkspace} onClick={() => close(() => onReadWorkspace(true))}>
-            <DatabaseZap aria-hidden="true" /><span><strong>读工作台数据</strong><small>相关查询结果会按需发送给 DeepSeek。</small></span>
-          </button>
-          <button type="button" aria-pressed={!readWorkspace} onClick={() => {
-            if (readWorkspace) interruptAll();
-            close(() => onReadWorkspace(false));
-          }}>
-            <Database aria-hidden="true" /><span><strong>不读工作台数据</strong><small>使用你在对话中提供的信息。</small></span>
-          </button>
-        </div>}
-      </MobileSheet>}
 
       {active && session && operation && <AssistantOperationDetails key={operation.id} operation={operation} data={workspace.data}
         onClose={() => setOpenedOperation(null)} onConfirm={() => confirmOperation(session.id, operation)}

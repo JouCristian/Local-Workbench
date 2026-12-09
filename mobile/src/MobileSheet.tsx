@@ -1,7 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, X } from 'lucide-react';
-import { Crossfade } from './Crossfade';
 import { FogSwap } from './FogSwap';
 import { prefersReducedMotion } from './preferences';
 
@@ -9,23 +8,23 @@ export function MobileSheet({
   title,
   subtitle = '演示数据',
   children,
-  withinTodos = false,
   kind,
   swipeToClose = false,
   dismissDisabled = false,
   sizeKey,
   onBack,
+  backLabel = '返回待办',
   onDismiss,
 }: {
   title: string;
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
-  withinTodos?: boolean;
   kind?: 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   sizeKey?: string;
   onBack?: () => void;
+  backLabel?: string;
   onDismiss: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -169,7 +168,6 @@ export function MobileSheet({
       <div
         ref={panel}
         className="workbench-sheet-panel"
-        data-todo-flow={withinTodos || undefined}
         onAnimationEnd={(event) => {
           if (!closing || event.currentTarget !== event.target) return;
           dialog.current?.close();
@@ -194,22 +192,17 @@ export function MobileSheet({
           <div className="workbench-sheet-title">
             {subtitle && <p>{sizeKey === undefined ? subtitle : <FogSwap view={subtitle} inline compact>{subtitle}</FogSwap>}</p>}
             <h2 id={titleId} ref={titleHeading} tabIndex={-1}>
-              {withinTodos ? (
-                <Crossfade view={title} inline>
-                  {title}
-                </Crossfade>
-              ) : (
-                title
-              )}
+              {title}
             </h2>
           </div>
           <div className="workbench-sheet-actions">
             {onBack && (
               <button
                 type="button"
-                aria-label="返回待办"
+                aria-label={backLabel}
                 className="workbench-sheet-action"
-                onClick={onBack}
+                disabled={dismissDisabled}
+                onClick={() => dismiss(onBack)}
               >
                 <span>
                   <ChevronLeft aria-hidden="true" />
@@ -229,13 +222,7 @@ export function MobileSheet({
             </button>
           </div>
         </header>
-        {withinTodos ? (
-          <Crossfade view={title} className="workbench-sheet-fade">
-            <div className="workbench-sheet-content">{content}</div>
-          </Crossfade>
-        ) : (
-          <div className="workbench-sheet-content">{content}</div>
-        )}
+        <div className="workbench-sheet-content">{content}</div>
       </div>
     </dialog>,
     document.body,

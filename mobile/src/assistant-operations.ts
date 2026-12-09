@@ -128,7 +128,7 @@ export function prepareOperation(
   const aliases = new Map<string, string>();
   const ids = actions.map(({ action, id, ref, key }) => {
     if (action !== 'create') {
-      if (!snapshot || !id) throw new Error('修改已有记录需要开启工作台读取并查询目标。');
+      if (!snapshot || !id) throw new Error('修改已有记录前需要查询工作台中的目标。');
       return id;
     }
     if (id) throw new Error('新建记录由程序分配标识。');
@@ -219,7 +219,7 @@ export function prepareOperation(
       if (!businessFields[table].includes(field)) throw new Error(`该记录不支持字段 ${field}。`);
       const related = value && relationFields.includes(field);
       if (related && !snapshot && !aliases.has(value))
-        throw new Error('关联已有记录需要开启工作台读取。');
+        throw new Error('关联已有记录前需要查询工作台。');
       next[field] = related ? (aliases.get(value) ?? value) : value;
     }
     if (action === 'archive' || action === 'restore')

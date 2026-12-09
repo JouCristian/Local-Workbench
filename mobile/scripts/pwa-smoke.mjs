@@ -189,7 +189,8 @@ try {
   await page.mouse.up();
   await openSchedule.tap();
   await sheet.getByRole('heading', { name: '整理活动素材' }).waitFor();
-  assert.equal(await page.locator('.app-frame').getAttribute('data-screen'), 'schedule');
+  assert.equal(await page.locator('.app-frame').getAttribute('data-screen'), 'today');
+  assert.equal(await sheet.getAttribute('data-kind'), 'agenda-detail');
   assert.equal(await page.locator('main[data-transition]').count(), 0);
   assert.match(await sheet.textContent(), /15:00.*16:00/);
   await page.locator('.workbench-sheet').tap({ position: { x: 16, y: 16 } });
@@ -201,6 +202,7 @@ try {
   await page.getByRole('button', { name: /完成宣讲会新闻稿 学生活动/ }).tap();
   await sheet.getByRole('heading', { name: '完成宣讲会新闻稿' }).waitFor();
   await sheet.getByRole('button', { name: '标记为完成' }).tap();
+  await sheet.getByRole('button', { name: '标记为待办' }).waitFor();
   await page.keyboard.press('Escape');
   await sheet.waitFor({ state: 'hidden' });
   assert.equal(await taskCheck.getAttribute('aria-pressed'), 'true');
@@ -216,14 +218,7 @@ try {
   assert.equal(await sheet.getByRole('listitem').count(), 5);
   await sheet.getByRole('button', { name: /整理签到记录 学生活动/ }).tap();
   await sheet.getByRole('heading', { name: '整理签到记录' }).waitFor();
-  assert.deepEqual(
-    await sheet
-      .locator('.workbench-sheet-fade .content-fade-layer')
-      .evaluateAll((layers) =>
-        layers.map((layer) => layer.getAnimations()[0].effect.getTiming().duration),
-      ),
-    [300, 300],
-  );
+  assert.equal(await sheet.getAttribute('data-kind'), 'agenda-detail');
   await sheet.getByRole('button', { name: '返回待办' }).tap();
   await sheet.getByRole('heading', { name: '今日待办' }).waitFor();
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
@@ -231,7 +226,7 @@ try {
 
   await page.getByRole('button', { name: /提交活动总结/ }).tap();
   await sheet.getByRole('heading', { name: '提交活动总结' }).waitFor();
-  assert.match(await sheet.textContent(), /截止于.+18:00/);
+  assert.match(await sheet.textContent(), /截止.+18:00/);
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
   await sheet.waitFor({ state: 'hidden' });
 
@@ -244,7 +239,11 @@ try {
   const workbenchTop = (await screenStack.boundingBox()).y;
   await page.getByRole('banner').getByRole('link', { name: '打开个人资料' }).tap();
   await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
-  await page.getByRole('link', { name: '我的', exact: true }).tap();
+  assert.equal(new URL(page.url()).hash, '#/me/profile?from=today');
+  const profileBack = page.locator('.nav-back').getByText('工作台', { exact: true });
+  await profileBack.tap();
+  await heading('今天').waitFor();
+  await tab('我的').tap();
   await heading('我的').waitFor();
   await page.locator('main:not([data-transition])').waitFor();
   assert.deepEqual(await tab('我的').locator('.tab-icon-interior').evaluateAll((lines) => lines.map((line) => getComputedStyle(line).stroke)), ['rgb(255, 255, 255)', 'rgb(255, 255, 255)']);
@@ -475,12 +474,13 @@ try {
   await settleWeek();
   await currentScreen.getByRole('link', { name: /11月29日/ }).tap();
   await page.waitForURL('**date=2026-11-29');
-  assert.equal(
-    await currentScreen
-      .locator('.agenda-capsule')
-      .evaluate((mark) => mark.getAnimations()[0]?.effect.getKeyframes()[0].transform),
-    'translateX(700%)',
-  );
+  await page.waitForFunction(() => {
+    const selectedWeek = document.querySelector('.screen[data-current] .schedule-week-grid:not([inert])');
+    const selected = selectedWeek?.querySelector('[aria-current="date"]');
+    const marker = selectedWeek?.querySelector('.agenda-capsule');
+    if (!selected?.getAttribute('href')?.endsWith('date=2026-11-29')) return false;
+    return marker?.getAnimations()[0]?.effect.getKeyframes()[0].transform === 'translateX(700%)';
+  });
   await page.getByRole('link', { name: '今天', exact: true }).tap();
   await page.waitForURL(`**${today}`);
 
@@ -1007,7 +1007,9 @@ try {
   const taskTitle = await standaloneSheet
     .getByRole('heading', { name: '整理签到记录' })
     .boundingBox();
-  assert(Math.abs(listTitle.x - taskTitle.x) < 1 && Math.abs(listTitle.y - taskTitle.y) < 1);
+  assert(Math.abs(listTitle.x - taskTitle.x) < 1);
+  assert.equal(await standaloneSheet.getAttribute('data-kind'), 'agenda-detail');
+  assert.equal(await newPage.locator('.app-frame').getAttribute('data-screen'), 'today');
   await newPage.setViewportSize({ width: 844, height: 390 });
   await newPage.waitForFunction(() => {
     const bottom = (selector) => document.querySelector(selector).getBoundingClientRect().bottom;

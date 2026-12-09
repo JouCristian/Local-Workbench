@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
 import {
   dayDistance,
@@ -12,8 +12,10 @@ import type { Schedule, Task } from '../../src/domain/model';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
-import { tabLinks } from './navigation';
-import { demoDate } from './schedule-demo';
+import { workbenchProfileLink } from './navigation';
+import { AgendaDetail, type AgendaEntry } from './AgendaDetail';
+import type { EditorTarget } from './ScheduleEditor';
+import { demoDate, readScheduleCompletions } from './schedule-demo';
 import { readDemoTaskChanges, workbenchDemo } from './workbench-demo';
 import './workbench.css';
 
@@ -22,13 +24,11 @@ export function WorkbenchHeader({
   online,
   standalone,
   avatar,
-  onOpenProfile,
 }: {
   dateLabel: string;
   online: boolean;
   standalone: boolean;
   avatar?: string;
-  onOpenProfile: () => void;
 }) {
   return (
     <header className="top-nav workbench-top-nav">
@@ -45,10 +45,7 @@ export function WorkbenchHeader({
             <ArrowDownToLine aria-hidden="true" />
           </a>
         )}
-        <a href={tabLinks.me} className="workbench-avatar" aria-label="打开个人资料" onClick={(event) => {
-          event.preventDefault();
-          onOpenProfile();
-        }}>
+        <a href={workbenchProfileLink} className="workbench-avatar" aria-label="打开个人资料">
           <span>
             <UserRound aria-hidden="true" />
             {avatar && <img key={avatar} src={avatar} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
@@ -59,11 +56,7 @@ export function WorkbenchHeader({
   );
 }
 
-type Detail =
-  | { kind: 'todos' }
-  | { kind: 'deadline' }
-  | { kind: 'project' }
-  | { kind: 'task'; taskId: string; fromTodos: boolean };
+type WorkbenchList = 'todos' | 'deadlines';
 
 function TaskRow({
   task,
@@ -107,29 +100,52 @@ export function Workbench({
   active,
   demoUid,
   workspace,
-  onOpenSchedule,
+  onEdit,
+  onStages,
+  onPlans,
 }: {
   today: string;
   active: boolean;
   demoUid?: string;
   workspace: WorkspaceView;
-  onOpenSchedule: (item: Schedule) => void;
+  onEdit: (target: EditorTarget) => void;
+  onStages: (id: string) => void;
+  onPlans: (id: string) => void;
 }) {
   // Keep the sample separate from any desktop or account data.
   const storageKey = scopedDemoKey(`workbench:mobile-demo-tasks:${today}`, demoUid);
   const [taskChanges, setTaskChanges] = useState(() => readDemoTaskChanges(storageKey));
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [list, setList] = useState<WorkbenchList | null>(null);
+  const [entry, setEntry] = useState<{ record: AgendaEntry; back?: WorkbenchList }>();
+  const [notice, setNotice] = useState('');
   useLayoutEffect(() => {
-    if (!active) setDetail(null);
+    if (!active) {
+      setList(null);
+      setEntry(undefined);
+    }
   }, [active]);
   const demo = workspace.phase === 'demo';
   const sample = useMemo(() => workbenchDemo(today), [today]);
-  const data = demo ? sample.data : (workspace.data ?? emptyWorkspace);
+  const sampleDate = demo ? demoDate(today) : today;
+  const scheduleKey = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
+  const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(scheduleKey));
+  const data = useMemo(() => {
+    if (!demo) return workspace.data ?? emptyWorkspace;
+    return {
+      ...sample.data,
+      tasks: sample.data.tasks.map((task): Task => taskChanges.includes(task.id)
+        ? { ...task, status: task.status === 'done' ? 'todo' : 'done' }
+        : task),
+      schedules: sample.data.schedules.map((row) => Object.hasOwn(demoCompletions, row.id)
+        ? { ...row, completed_at: demoCompletions[row.id] }
+        : row),
+    };
+  }, [demo, workspace.data, sample, taskChanges, demoCompletions]);
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const todaySchedules = data.schedules.filter((item) => item.date === today);
   const upcoming = demo
-    ? sample.upcoming
+    ? todaySchedules.find(({ id, completed_at }) => id === sample.upcoming.id && !completed_at)
     : todaySchedules
         .filter(
           (item) =>
@@ -137,35 +153,26 @@ export function Workbench({
             (!item.end_time || item.end_time >= currentTime),
         )
         .sort(compareSchedules)[0];
-  const deadline = demo
-    ? sample.deadline
-    : data.tasks
-        .filter((item) => item.status !== 'done' && item.due_date)
-        .sort((a, b) =>
-          `${a.due_date} ${a.due_time ?? '23:59'}`.localeCompare(
-            `${b.due_date} ${b.due_time ?? '23:59'}`,
-          ),
-        )[0];
-  const project = demo
-    ? sample.project
-    : (data.projects.find((item) =>
-        data.tasks.some((task) => task.project_id === item.id && task.status === 'doing'),
-      ) ?? data.projects[0]);
-  const tasks = todayTasks(data.tasks, data.schedules, today).map(
-    (task): Task =>
-      !demo || !taskChanges.includes(task.id)
-        ? task
-        : { ...task, status: task.status === 'done' ? 'todo' : 'done' },
-  );
+  const deadlines = data.tasks
+    .filter((item) => item.status !== 'done' && item.due_date)
+    .sort((a, b) => `${a.due_date} ${a.due_time ?? '23:59'}`
+      .localeCompare(`${b.due_date} ${b.due_time ?? '23:59'}`));
+  const projectsInProgress = new Set(data.tasks.filter(({ status }) => status === 'doing').map(({ project_id }) => project_id));
+  const projects = demo ? [sample.project] : [...data.projects]
+    .sort((a, b) => Number(projectsInProgress.has(b.id)) - Number(projectsInProgress.has(a.id)));
+  const tasksByProject = new Map<string, Task[]>();
+  for (const task of (workspace.allData ?? data).tasks) {
+    if (!task.project_id) continue;
+    const group = tasksByProject.get(task.project_id) ?? [];
+    group.push(task);
+    tasksByProject.set(task.project_id, group);
+  }
+  const tasks = todayTasks(data.tasks, data.schedules, today);
   const completed = tasks.filter(({ status }) => status === 'done').length;
-  const dueToday = data.tasks.filter((item) => item.due_date === today && item.status !== 'done').length;
-  const projectTasks = project
-    ? data.tasks.filter(({ project_id }) => project_id === project.id)
-    : [];
-  const projectProgress = progress(projectTasks);
-  const dueDate = deadline?.due_date ?? today;
-  const daysUntilDue = dayDistance(dueDate, today);
+  const dueToday = deadlines.filter((item) => item.due_date === today).length;
   const time = upcoming ? scheduleTime(upcoming) : '';
+  const canWrite = workspace.phase === 'ready' ? workspace.commit : undefined;
+  const showEntry = (record: AgendaEntry, back?: WorkbenchList) => setEntry({ record, back });
 
   function taskContext(task: Task) {
     return [
@@ -188,83 +195,38 @@ export function Workbench({
     }
   }
 
-  function taskRows(items: Task[], fromTodos: boolean) {
+  function taskRows(items: Task[], onOpen: (item: Task) => void) {
     return items.map((task) => (
-      <TaskRow
-        key={task.id}
-        task={task}
-        context={taskContext(task)}
+      <TaskRow key={task.id} task={task} context={taskContext(task)}
         onToggle={demo ? () => toggleTask(task.id) : undefined}
-        onOpen={() => setDetail({ kind: 'task', taskId: task.id, fromTodos })}
-      />
+        onOpen={() => onOpen(task)} />
     ));
   }
 
-  let sheet: { title: string; content: ReactNode } | undefined;
-  if (detail?.kind === 'todos') {
-    sheet = {
-      title: '今日待办',
-      content: <ul className="workbench-task-list">{taskRows(tasks, true)}</ul>,
-    };
-  } else if (detail?.kind === 'task' || detail?.kind === 'deadline') {
-    const task =
-      detail.kind === 'deadline' ? deadline : tasks.find(({ id }) => id === detail.taskId);
-    if (task) {
-      const canToggle = demo && detail.kind === 'task';
-      sheet = {
-        title: task.title,
-        content: (
-          <>
-            <p className="workbench-detail-meta">{taskContext(task)}</p>
-            {task.due_date && (
-              <p>
-                截止于 {formatDate(task.due_date, true)}
-                {task.due_time && ` · ${task.due_time}`}
-              </p>
-            )}
-            {task.notes && <p>{task.notes}</p>}
-            {canToggle && (
-              <button
-                type="button"
-                className="workbench-detail-button"
-                onClick={() => toggleTask(task.id)}
-              >
-                {task.status === 'done' ? '标记为待办' : '标记为完成'}
-              </button>
-            )}
-          </>
-        ),
-      };
-    }
-  } else if (detail?.kind === 'project' && project) {
-    sheet = {
-      title: project.title,
-      content: (
-        <>
-          <p>{project.notes}</p>
-          <p className="workbench-detail-meta">
-            {projectTasks.filter(({ status }) => status === 'done').length} / {projectTasks.length}{' '}
-            个任务已完成 · {projectProgress}%
-          </p>
-          <progress
-            className="workbench-progress"
-            aria-label="项目进度"
-            max={100}
-            value={projectProgress}
-          />
-          <ul className="workbench-project-tasks" aria-label="接下来的项目任务">
-            {projectTasks
-              .filter(({ status }) => status !== 'done')
-              .map(({ id, title, status }) => (
-                <li key={id}>
-                  <span>{title}</span>
-                  <span>{status === 'doing' ? '进行中' : '待办'}</span>
-                </li>
-              ))}
-          </ul>
-        </>
-      ),
-    };
+  function deadlineRow(item: Task, onOpen: () => void) {
+    const date = item.due_date!;
+    const days = dayDistance(date, today);
+    return (
+      <button key={item.id} type="button" className="workbench-deadline workbench-open" onClick={onOpen}>
+        <time dateTime={date} aria-label={formatDate(date)} className="workbench-date-badge">
+          <span>{Number(date.slice(5, 7))} /</span><b>{date.slice(-2)}</b>
+        </time>
+        <span className="workbench-row-copy">
+          <strong>{item.title}</strong>
+          <span className="workbench-row-note">
+            {days < 0 ? `已逾期 ${-days} 天` : days === 0 ? '今日截止' : `还剩 ${days} 天`}
+            {item.due_time && ` · ${item.due_time}`}
+          </span>
+        </span>
+        <ChevronRight aria-hidden="true" />
+      </button>
+    );
+  }
+
+  function toggleDemoSchedule(record: Schedule) {
+    const next = { ...demoCompletions, [record.id]: record.completed_at ?? null };
+    setDemoCompletions(next);
+    try { localStorage.setItem(scheduleKey, JSON.stringify(next)); } catch { /* Keep this visit usable. */ }
   }
 
   return (
@@ -292,7 +254,7 @@ export function Workbench({
           <button
             type="button"
             className="workbench-next workbench-open"
-            onClick={() => onOpenSchedule(demo ? { ...upcoming, date: demoDate(today) } : upcoming)}
+            onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
           >
             <span className="workbench-next-copy">
               <span className="workbench-row-note">{time}</span>
@@ -313,91 +275,67 @@ export function Workbench({
             <button
               type="button"
               className="workbench-view-all"
-              onClick={() => setDetail({ kind: 'todos' })}
+              onClick={() => setList('todos')}
             >
               查看全部 <ChevronRight aria-hidden="true" />
             </button>
           )}
         </div>
         {tasks.length ? (
-          <ul className="workbench-task-list">{taskRows(tasks.slice(0, 2), false)}</ul>
+          <ul className="workbench-task-list">{taskRows(tasks.slice(0, 2), (item) => showEntry({ kind: 'deadline', item }))}</ul>
         ) : (
           <p className="workbench-empty">今天没有待办</p>
         )}
       </section>
 
       <section className="workbench-section" aria-labelledby="workbench-deadline-heading">
-        <h2 id="workbench-deadline-heading">即将截止</h2>
-        {deadline ? (
-          <button
-            type="button"
-            className="workbench-deadline workbench-open"
-            onClick={() => setDetail({ kind: 'deadline' })}
-          >
-            <time
-              dateTime={dueDate}
-              aria-label={formatDate(dueDate)}
-              className="workbench-date-badge"
-            >
-              <span>{Number(dueDate.slice(5, 7))} /</span>
-              <b>{dueDate.slice(-2)}</b>
-            </time>
-            <span className="workbench-row-copy">
-              <strong>{deadline.title}</strong>
-              <span className="workbench-row-note">
-                {daysUntilDue < 0
-                  ? `已逾期 ${-daysUntilDue} 天`
-                  : daysUntilDue === 0
-                    ? '今日截止'
-                    : `还剩 ${daysUntilDue} 天`}
-              </span>
-            </span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-        ) : (
-          <p className="workbench-empty">暂无截止任务</p>
-        )}
+        <div className="workbench-section-heading">
+          <h2 id="workbench-deadline-heading">即将截止</h2>
+          {deadlines.length > 1 && <button type="button" className="workbench-view-all"
+            aria-label="查看全部截止任务" onClick={() => setList('deadlines')}>
+            查看全部 <ChevronRight aria-hidden="true" />
+          </button>}
+        </div>
+        {deadlines[0] ? deadlineRow(deadlines[0], () => showEntry({ kind: 'deadline', item: deadlines[0] }))
+          : <p className="workbench-empty">暂无截止任务</p>}
       </section>
 
       <section className="workbench-section" aria-labelledby="workbench-project-heading">
         <h2 id="workbench-project-heading">正在推进</h2>
-        {project ? (
-          <div className="workbench-project">
-            <button
-              type="button"
-              className="workbench-open workbench-project-button"
-              onClick={() => setDetail({ kind: 'project' })}
-            >
-              <strong>{project.title}</strong>
-              <span className="workbench-row-note">{projectProgress}%</span>
-              <ChevronRight aria-hidden="true" />
-            </button>
-            <progress
-              className="workbench-progress"
-              aria-label={`${project.title}进度`}
-              max={100}
-              value={projectProgress}
-            />
-          </div>
-        ) : (
-          <p className="workbench-empty">还没有项目</p>
-        )}
+        {projects.length ? projects.map((project) => {
+          const percent = progress(tasksByProject.get(project.id) ?? []);
+          return (
+            <div className="workbench-project" key={project.id}>
+              <button type="button" className="workbench-open workbench-project-button"
+                onClick={() => showEntry({ kind: 'project', item: project })}>
+                <strong>{project.title}</strong><span className="workbench-row-note">{percent}%</span>
+                <ChevronRight aria-hidden="true" />
+              </button>
+              <progress className="workbench-progress" aria-label={`${project.title}进度`} max={100} value={percent} />
+            </div>
+          );
+        }) : <p className="workbench-empty">还没有项目</p>}
       </section>
+      {notice && <p className="workbench-detail-meta" role="status">{notice}</p>}
 
-      {active && sheet && (
-        <MobileSheet
-          title={sheet.title}
-          withinTodos={detail?.kind === 'todos' || (detail?.kind === 'task' && detail.fromTodos)}
-          onBack={
-            detail?.kind === 'task' && detail.fromTodos
-              ? () => setDetail({ kind: 'todos' })
-              : undefined
-          }
-          onDismiss={() => setDetail(null)}
-        >
-          {sheet.content}
+      {active && list && (
+        <MobileSheet title={list === 'todos' ? '今日待办' : '即将截止'} subtitle={demo ? '演示数据' : null}
+          swipeToClose onDismiss={() => setList(null)}>
+          {(close) => {
+            const view = list;
+            const openTask = (item: Task) => close(() => showEntry({ kind: 'deadline', item }, view));
+            return view === 'todos'
+              ? <ul className="workbench-task-list">{taskRows(tasks, openTask)}</ul>
+              : <div>{deadlines.map((item) => deadlineRow(item, () => openTask(item)))}</div>;
+          }}
         </MobileSheet>
       )}
+      {active && entry && <AgendaDetail key={entry.record.item.id} open={entry.record} data={data}
+        allData={workspace.allData} commit={canWrite} demo={demo} onDismiss={() => setEntry(undefined)}
+        onBack={entry.back ? () => setList(entry.back!) : undefined}
+        backLabel={entry.back === 'deadlines' ? '返回截止列表' : '返回待办'}
+        onEdit={onEdit} onStages={onStages} onPlans={onPlans} setNotice={setNotice}
+        toggleDemoSchedule={demo ? toggleDemoSchedule : undefined} toggleDemoTask={demo ? toggleTask : undefined} />}
     </div>
   );
 }

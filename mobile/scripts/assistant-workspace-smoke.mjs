@@ -35,21 +35,13 @@ export async function checkWorkspaceAssistant(
     const { messages, tools } = input;
     const prompt = messages.findLast(
       (message) =>
-        message.role === 'user' && !message.content.startsWith('应用确认工作台读取已开启'),
+        message.role === 'user' && !message.content.startsWith('应用确认当前账户的工作台可读取'),
     ).content;
     const last = messages.at(-1);
     let body;
     try {
       if (!tools) body = text('OK');
-      else if (prompt === '读取关闭时测试') {
-        assert(!tools.some((item) => item.function.name === 'query_records'));
-        if (last.role !== 'tool') body = call('blocked', 'query_records', { table: 'events' });
-        else {
-          assert.equal(JSON.parse(last.content).ok, false);
-          assert(!JSON.stringify(messages).includes('手机新增休息日'));
-          body = text('关闭时无法查询工作台。');
-        }
-      } else if (prompt === '查询休息日并记住目标') {
+      else if (prompt === '查询休息日并记住目标') {
         assert(tools.some((item) => item.function.name === 'query_records'));
         assert(messages[0].content.includes('read_local=true'));
         if (!sentStaleMode) {
@@ -98,7 +90,8 @@ export async function checkWorkspaceAssistant(
       } else {
         assert(!JSON.stringify(messages).includes('手机新增休息日'));
         assert(!JSON.stringify(messages).includes('本对话以梳理本周计划为目标'));
-        body = text('本轮不会读取工作台。');
+        assert(messages[0].content.includes('read_local=true'));
+        body = last.role !== 'tool' ? call('chat', 'keep_operations', {}) : text('你好，需要我帮你安排什么？');
       }
     } catch (error) {
       modelFailure = error;
@@ -121,29 +114,7 @@ export async function checkWorkspaceAssistant(
     await button('发送消息').waitFor();
     if (modelFailure) throw modelFailure;
   }
-  const mode = button('工作台读取模式');
-  assert.equal(await mode.getAttribute('aria-pressed'), 'false');
-  const offShape = await mode.locator('.fog-swap-current svg').getAttribute('class');
-  const modeCenter = () => mode.evaluate((button) => Array.from(button.querySelectorAll('svg'), (icon) => {
-    const { x, y, width, height } = icon.getBoundingClientRect();
-    return [x + width / 2, y + height / 2];
-  }));
-  const [initialCenter] = await modeCenter();
-  async function setMode(enabled) {
-    await mode.click();
-    const sheet = page.getByRole('dialog', { name: '工作台读取模式' });
-    await sheet
-      .getByRole('button', { name: enabled ? /^读工作台数据/ : /^不读工作台数据/ })
-      .click();
-    await sheet.waitFor({ state: 'hidden' });
-    await mode.and(page.locator(`[aria-pressed="${enabled}"]`)).waitFor();
-  }
-  await send('读取关闭时测试', '关闭时无法查询工作台。');
-  await setMode(true);
-  for (const center of await modeCenter()) {
-    assert(center.every((coordinate, index) => Math.abs(coordinate - initialCenter[index]) < .5));
-  }
-  assert.notEqual(await mode.locator('.fog-swap-current svg').getAttribute('class'), offShape);
+  assert.equal(await button('工作台读取模式').count(), 0);
   await send('查询休息日并记住目标', '查到手机新增休息日。');
   assert.equal(
     await page.getByText('工作台读取模式当前处于关闭状态。', { exact: true }).count(),
@@ -273,8 +244,9 @@ export async function checkWorkspaceAssistant(
   assert(await successful.getByRole('button', { name: '已完成', exact: true }).isDisabled());
   await successful.getByRole('button', { name: '关闭详情' }).click();
   await successful.waitFor({ state: 'hidden' });
-  await setMode(false);
-  await send('关闭后检查隐私', '本轮不会读取工作台。');
+  await button('新建对话').click();
+  await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
+  await send('你好', '你好，需要我帮你安排什么？');
   assert(requests.some(({ messages }) => messages.some(({ role }) => role === 'tool')));
   await page.unroute(endpoint);
 }

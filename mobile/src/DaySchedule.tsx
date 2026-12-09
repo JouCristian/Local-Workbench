@@ -18,17 +18,14 @@ import {
 import {
   periodLabels,
   statusLabels,
-  type CalendarEvent,
   type Schedule,
   type Task,
-  type Project,
 } from '../../src/domain/model';
 import { AgendaWeek } from './AgendaWeek';
 import { AgendaCollection } from './AgendaCollection';
 import { calendarMotionReduced } from './use-calendar-pager';
-import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
+import { AgendaDetail, type AgendaEntry as Entry } from './AgendaDetail';
 import { MobileSheet } from './MobileSheet';
-import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { dateLabel, dateMarks, scheduleTone } from './SchedulePage';
 import type { EditorTarget } from './ScheduleEditor';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
@@ -44,13 +41,6 @@ import {
   scheduleCardHeight,
   timelineHeight,
 } from './schedule-layout';
-import type { WorkspaceChange } from './workspace-edit';
-
-type Entry =
-  | { kind: 'schedule'; item: Schedule }
-  | { kind: 'deadline'; item: Task }
-  | { kind: 'project'; item: Project }
-  | { kind: 'event' | 'rest'; item: CalendarEvent };
 
 const groups = ['anytime', 'morning', 'afternoon', 'evening'] as const;
 const actions = [
@@ -66,10 +56,6 @@ const entryNames = {
   event: '固定事件',
   rest: '休息日',
 };
-function isTask(item: Entry['item']): item is Task {
-  return 'due_date' in item && 'priority' in item;
-}
-
 function useMinute(active: boolean) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -119,8 +105,8 @@ export function SchedulePage({
   restoredScroll,
   archiveOpen,
   onCloseArchive,
-  revealSchedule,
-  onRevealSchedule,
+  onStages,
+  onPlans,
 }: {
   date: string;
   today: string;
@@ -131,8 +117,8 @@ export function SchedulePage({
   restoredScroll?: number;
   archiveOpen: boolean;
   onCloseArchive: () => void;
-  revealSchedule?: Schedule;
-  onRevealSchedule: () => void;
+  onStages: (id: string, top: number) => void;
+  onPlans: (id: string, top: number) => void;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
@@ -151,16 +137,6 @@ export function SchedulePage({
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const feedback = useSaveFeedback();
-  const archiveFeedback = useSaveFeedback(true);
-  const deleteFeedback = useSaveFeedback(true);
-  const [deletedDetail, setDeletedDetail] = useState<Entry['item']>();
-  const [archiveAction, setArchiveAction] = useState<'archive' | 'restore'>();
-  const deleted = deletedDetail !== undefined;
-  const busy = archiveAction !== undefined || feedback.phase !== null || deleteFeedback.phase !== null;
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const positioned = useRef(new WeakMap<HTMLElement, number>());
@@ -186,7 +162,7 @@ export function SchedulePage({
 
   const visible = readDay(displayedDate);
   const next = displayedDate !== date ? readDay(date) : null;
-  const { schedules, events } = visible;
+  const { schedules } = visible;
   const scheduleCount = (next ?? visible).schedules.length;
   const deadlineCount = (next ?? visible).deadlines.length;
   const taskById = useMemo(() => new Map(data.tasks.map((task) => [task.id, task])), [data]);
@@ -336,85 +312,6 @@ export function SchedulePage({
     };
   }
 
-  function showDetail(entry: Entry) {
-    setError('');
-    setConfirmDelete(false);
-    setDeletedDetail(undefined);
-    setOpen(entry);
-  }
-
-  useLayoutEffect(() => {
-    if (!revealSchedule || revealSchedule.date !== displayedDate || !scroll.current) return;
-    const item = schedules.find(({ id }) => id === revealSchedule.id);
-    if (!item && workspace.phase === 'loading') return;
-    if (item) {
-      const panel = scroll.current;
-      const card = panel.querySelector(`[data-schedule-id="${CSS.escape(item.id)}"]`);
-      if (card) panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - 24;
-      showDetail({ kind: 'schedule', item });
-    }
-    onRevealSchedule();
-  }, [revealSchedule, displayedDate, schedules, workspace.phase, onRevealSchedule]);
-
-  const archiveTarget = open?.kind === 'deadline'
-    ? allData.tasks.find(({ id }) => id === open.item.id)
-    : open?.kind === 'project'
-      ? allData.projects.find(({ id }) => id === open.item.id)
-      : undefined;
-  const liveDetail = open?.kind === 'schedule'
-    ? schedules.find(({ id }) => id === open.item.id)
-    : open?.kind === 'event' || open?.kind === 'rest'
-      ? events.find(({ id }) => id === open.item.id)
-      : archiveTarget;
-  const detail = deletedDetail ?? liveDetail ?? open?.item;
-  const archived = archiveAction ? archiveAction === 'restore' : Boolean(archiveTarget?.archived_at);
-  const task =
-    detail &&
-    ('task_id' in detail
-      ? taskById.get(detail.task_id ?? '')
-      : isTask(detail)
-        ? detail
-        : undefined);
-  const project = task && allData.projects.find(({ id }) => id === task.project_id);
-  const stage = task && allData.stages.find(({ id }) => id === task.stage_id);
-
-  async function changeArchive() {
-    if (!commit || !archiveTarget || busy || writePending.current) return;
-    writePending.current = true;
-    setArchiveAction(archived ? 'restore' : 'archive');
-    setError('');
-    try {
-      const now = new Date().toISOString();
-      const fields = { archived_at: archived ? null : now, updated_at: now };
-      const change: WorkspaceChange = isTask(archiveTarget)
-        ? { table: 'tasks', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } }
-        : { table: 'projects', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } };
-      await archiveFeedback.run(() => commit([change]));
-    } catch (cause) {
-      setArchiveAction(undefined);
-      setError(cause instanceof Error ? cause.message : '归档状态更新失败，请重试。');
-    } finally {
-      writePending.current = false;
-    }
-  }
-
-  async function deleteEntry(change: WorkspaceChange, receipt: Entry['item']) {
-    if (!commit || writePending.current) return;
-    writePending.current = true;
-    setError('');
-    try {
-      await deleteFeedback.run(async () => {
-        await commit([change]);
-        setDeletedDetail(receipt);
-        setNotice('已同步到云端');
-      });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '操作未完成，请重试。');
-    } finally {
-      writePending.current = false;
-    }
-  }
-
   function untimed(entry: Exclude<Entry, { kind: 'project' }>) {
     const { item, kind } = entry;
     const tone =
@@ -428,9 +325,8 @@ export function SchedulePage({
         key={item.id}
         type="button"
         className="agenda-untimed"
-        data-schedule-id={kind === 'schedule' ? item.id : undefined}
         data-tone={tone}
-        onClick={() => showDetail(entry)}
+        onClick={() => setOpen(entry)}
       >
         <strong>{item.title}</strong>
         <span>
@@ -547,7 +443,6 @@ export function SchedulePage({
                     type="button"
                     key={entry.item.id}
                     className="agenda-entry"
-                    data-schedule-id={entry.kind === 'schedule' ? entry.item.id : undefined}
                     data-tone={tone}
                     data-compact={height < minimum || undefined}
                     data-kind={entry.kind}
@@ -561,7 +456,7 @@ export function SchedulePage({
                         '--agenda-entry-height': `${height}px`,
                       } as CSSProperties
                     }
-                    onClick={() => showDetail(entry)}
+                    onClick={() => setOpen(entry)}
                   >
                     <span className="agenda-entry-duration" aria-hidden="true" />
                     <strong>
@@ -681,248 +576,23 @@ export function SchedulePage({
               archived={archiveOpen}
               tasks={archiveOpen ? allData.tasks.filter((item) => item.archived_at) : data.tasks}
               projects={archiveOpen ? allData.projects.filter((item) => item.archived_at) : data.projects}
-              onTask={(item) => close(() => showDetail({ kind: 'deadline', item }))}
-              onProject={(item) => close(() => showDetail({ kind: 'project', item }))}
+              onTask={(item) => close(() => setOpen({ kind: 'deadline', item }))}
+              onProject={(item) => close(() => setOpen({ kind: 'project', item }))}
             />
           )}
         </MobileSheet>
       )}
 
-      {active && open && detail && (
-        <MobileSheet
-          title={detail.title}
-          kind="agenda-detail"
-          sizeKey={`${deleted}:${error}`}
-          subtitle={demo ? '演示数据' : entryNames[open.kind]}
-          onDismiss={() => {
-            setOpen(null);
-            setArchiveAction(undefined);
-          }}
-          dismissDisabled={busy}
-          swipeToClose
-        >
-          {(close) => (
-            <div className="agenda-detail">
-              <dl className="schedule-detail">
-                {'period' in detail && (
-                  <>
-                    <div>
-                      <dt>时间</dt>
-                      <dd>
-                        {formatDate(detail.date)} · {scheduleTime(detail)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>执行状态</dt>
-                      <dd>{detail.completed_at ? '已执行' : '未执行'}</dd>
-                    </div>
-                  </>
-                )}
-                {isTask(detail) && (
-                  <>
-                    <div>
-                      <dt>截止</dt>
-                      <dd>
-                        {detail.due_date ? formatDate(detail.due_date) : '未设'} {detail.due_time}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>任务状态</dt>
-                      <dd>{statusLabels[detail.status]}</dd>
-                    </div>
-                  </>
-                )}
-                {'kind' in detail && (
-                  <div>
-                    <dt>日期</dt>
-                    <dd>{formatDate(detail.date)} · 全天</dd>
-                  </div>
-                )}
-                {task && open.kind === 'schedule' && (
-                  <div>
-                    <dt>关联任务</dt>
-                    <dd>
-                      {task.title} · {statusLabels[task.status]}
-                    </dd>
-                  </div>
-                )}
-                {project && (
-                  <div>
-                    <dt>项目</dt>
-                    <dd>{project.title}</dd>
-                  </div>
-                )}
-                {stage && (
-                  <div>
-                    <dt>阶段</dt>
-                    <dd>{stage.title}</dd>
-                  </div>
-                )}
-              </dl>
-              {detail.notes && <p className="agenda-notes">{detail.notes}</p>}
-              {!archived && open.kind === 'project' &&
-                data.stages
-                  .filter((item) => item.project_id === detail.id)
-                  .map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="workbench-detail-button"
-                      disabled={!canWrite || busy}
-                      onClick={() =>
-                        close(() => openEditor({ table: 'stages', item, projectId: detail.id }))
-                      }
-                    >
-                      {item.title} · {formatDate(item.start_date)}–{formatDate(item.end_date)}
-                    </button>
-                  ))}
-              {!deleted && !archived && ('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
-                <button
-                  type="button"
-                  className="workbench-detail-button me-avatar-action"
-                  disabled={busy}
-                  data-feedback={feedback.phase ?? undefined}
-                  aria-label={
-                    feedback.phase === 'saving'
-                      ? '正在保存…'
-                      : feedback.phase
-                        ? '已保存'
-                        : undefined
-                  }
-                  onClick={() => {
-                    setError('');
-                    const currentTime = new Date().toISOString();
-                    void feedback
-                      .run(async () => {
-                        if ('period' in detail) {
-                          const record = {
-                            ...detail,
-                            completed_at: detail.completed_at ? null : currentTime,
-                            updated_at: currentTime,
-                          };
-                          if (demo) {
-                            const next = { ...demoCompletions, [detail.id]: record.completed_at };
-                            setDemoCompletions(next);
-                            try {
-                              localStorage.setItem(key, JSON.stringify(next));
-                            } catch {
-                              // Keep the change for the current visit.
-                            }
-                          } else {
-                            await commit!([
-                              { table: 'schedules', expected: detail.updated_at, record },
-                            ]);
-                          }
-                        } else if (isTask(detail)) {
-                          await commit!([
-                            {
-                              table: 'tasks',
-                              expected: detail.updated_at,
-                              record: {
-                                ...detail,
-                                status: detail.status === 'done' ? 'todo' : 'done',
-                                updated_at: currentTime,
-                              },
-                            },
-                          ]);
-                        }
-                        if (!demo) setNotice('已同步到云端');
-                      })
-                      .catch((cause: unknown) =>
-                        setError(cause instanceof Error ? cause.message : '操作未完成，请重试。'),
-                      );
-                  }}
-                >
-                  <SaveFeedbackContent feedback={feedback}>
-                    {'period' in detail
-                      ? detail.completed_at
-                        ? '改为未执行'
-                        : '标记日程已执行'
-                      : isTask(detail) && detail.status === 'done'
-                        ? '重新打开任务'
-                        : '完成任务'}
-                  </SaveFeedbackContent>
-                </button>
-              )}
-              {canWrite && !deleted && !archived && (
-                <button
-                  type="button"
-                  className="workbench-detail-button"
-                  disabled={busy}
-                  onClick={() => {
-                    const target: EditorTarget =
-                      'period' in detail
-                        ? { table: 'schedules', item: detail }
-                        : isTask(detail)
-                          ? { table: 'tasks', item: detail }
-                          : 'kind' in detail
-                            ? { table: 'events', item: detail }
-                            : { table: 'projects', item: detail };
-                    close(() => openEditor(target));
-                  }}
-                >
-                  编辑{entryNames[open.kind]}
-                </button>
-              )}
-              {open.kind === 'project' && canWrite && !archived && (
-                <button
-                  type="button"
-                  className="workbench-detail-button"
-                  disabled={busy}
-                  onClick={() => close(() => openEditor({ table: 'stages', projectId: detail.id }))}
-                >
-                  新建阶段
-                </button>
-              )}
-              {!deleted && ((canWrite && archiveTarget) || archiveAction) && (
-                <button type="button" className="workbench-detail-button me-avatar-action" data-fog-feedback=""
-                  data-feedback={archiveFeedback.phase ?? undefined} disabled={busy}
-                  aria-label={archiveFeedback.phase === 'saving' ? '正在保存…' : archiveAction ? archived ? '已取消归档' : '已归档' : undefined}
-                  onClick={() => void changeArchive()}>
-                  <SaveFeedbackContent feedback={archiveFeedback} fog onFinished={() => {
-                    close(() => setNotice(archived ? '已取消归档' : '已归档'));
-                  }}>
-                    {archiveAction ? archived ? '已取消归档' : '已归档' : archived ? '取消归档' : `归档${entryNames[open.kind]}`}
-                  </SaveFeedbackContent>
-                </button>
-              )}
-              {(canWrite || deleted) && !archived && open.kind !== 'project' && (
-                <button
-                  type="button"
-                  className="agenda-delete me-avatar-action"
-                  data-fog-feedback=""
-                  data-feedback={deleteFeedback.phase ?? undefined}
-                  data-deleted={deleted || undefined}
-                  disabled={busy || deleted}
-                  aria-label={deleted && !deleteFeedback.phase ? '已删除' : undefined}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  <SaveFeedbackContent feedback={deleteFeedback} fog progressLabel="正在删除…">
-                    {deleted ? '已删除' : '删除'}
-                  </SaveFeedbackContent>
-                </button>
-              )}
-              {error && (
-                <p role="alert" className="schedule-editor-error">
-                  {error}
-                </p>
-              )}
-            </div>
-          )}
-        </MobileSheet>
-      )}
-      {active && confirmDelete && detail && open && <AssistantDeleteDialog
-        kind="agenda"
-        title={detail.title}
-        headingText={`删除这条${entryNames[open.kind]}？`}
-        description={isTask(detail) ? '相关日程也会删除。删除后无法恢复。' : '删除后无法恢复。'}
-        onSettled={(confirmed) => {
-          setConfirmDelete(false);
-          if (!confirmed) return;
-          const table = 'period' in detail ? 'schedules' : isTask(detail) ? 'tasks' : 'events';
-          void deleteEntry({ table, id: detail.id, expected: detail.updated_at }, detail);
-        }}
-      />}
+      {active && open && <AgendaDetail key={open.item.id} open={open}
+        data={demo ? { ...data, schedules } : data} allData={allData}
+        commit={canWrite ? commit : undefined} demo={demo} onDismiss={() => setOpen(null)}
+        onEdit={openEditor} onStages={(id) => onStages(id, scroll.current?.scrollTop ?? 0)}
+        onPlans={(id) => onPlans(id, scroll.current?.scrollTop ?? 0)} setNotice={setNotice}
+        toggleDemoSchedule={demo ? (record) => {
+          const next = { ...demoCompletions, [record.id]: record.completed_at ?? null };
+          setDemoCompletions(next);
+          try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Keep this visit usable. */ }
+        } : undefined} />}
     </section>
   );
 }

@@ -6,7 +6,7 @@ import type { WorkspaceChange } from './workspace-edit';
 
 export type EditorTable = Extract<Table, 'schedules' | 'tasks' | 'projects' | 'events' | 'stages'>;
 export type EditorTarget = {
-  [K in EditorTable]: { table: K; item?: Tables[K]; projectId?: string; time?: string };
+  [K in EditorTable]: { table: K; item?: Tables[K]; projectId?: string; stageId?: string; time?: string };
 }[EditorTable];
 
 const nouns: Record<EditorTable, string> = {
@@ -352,7 +352,8 @@ export function ScheduleEditor({
                     key={projectId}
                     aria-label="阶段"
                     name="stage_id"
-                    defaultValue={projectId === task?.project_id ? (task.stage_id ?? '') : ''}
+                    defaultValue={projectId === (task?.project_id ?? target.projectId)
+                      ? (task?.stage_id ?? target.stageId ?? '') : ''}
                   >
                     <option value="">未指定</option>
                     {data.stages

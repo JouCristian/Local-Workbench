@@ -9,18 +9,20 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { calendarDate, formatDate } from '../../src/domain/dates';
-import type { Schedule } from '../../src/domain/model';
 import logo from '../../src-tauri/icons/source.svg';
 import {
   activeTabForScreen,
   getScreenTransition,
   isMeSubscreen,
+  isWorkbenchSubscreen,
   meLinks,
   readLocation,
   scheduleLink,
   tabLinks,
+  workbenchLink,
   type Screen,
   type ScreenTransition,
+  type WorkbenchSubscreen,
 } from './navigation';
 import {
   openInstallPrompt,
@@ -38,6 +40,8 @@ import { useScreenMotion } from './screen-motion';
 import { ScheduleHeader, ScheduleMonth } from './SchedulePage';
 import { SchedulePage } from './DaySchedule';
 import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './ScheduleEditor';
+import { ProjectStages } from './ProjectStages';
+import { TaskPlans } from './TaskPlans';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
 import { type DeepSeekModel } from './assistant-deepseek';
@@ -70,6 +74,8 @@ const screenTitle: Record<Screen, string> = {
   schedule: '日程',
   month: '月历',
   'schedule-editor': '日程编辑',
+  'project-stages': '编辑阶段',
+  'task-schedules': '关联日程',
   assistant: 'AI 助手',
   me: '我的',
   'me-profile': '个人资料',
@@ -82,7 +88,6 @@ const screenTitle: Record<Screen, string> = {
 };
 
 type Route = ReturnType<typeof readLocation>;
-type HomeDestination = { screen: 'me'; href: string } | { screen: 'schedule'; href: string; item: Schedule };
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -205,7 +210,6 @@ function WorkspaceShell({
   const [deepSeekKey, setDeepSeekKey] = useState<string | null>();
   const [deepSeekModel, setDeepSeekModel] = useState(() => readDeepSeekModel(credentialScope));
   const assistantThread = useRef<string | null>(null);
-  const [assistantRead, setAssistantRead] = useState(false);
   const deepSeek = deepSeekKey ? { key: deepSeekKey, model: deepSeekModel } : null;
   useLayoutEffect(() => {
     let current = true;
@@ -226,7 +230,6 @@ function WorkspaceShell({
   const [scrolled, setScrolled] = useState(false);
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
-  const [homeDestination, setHomeDestination] = useState<HomeDestination>();
   const monthDay = useRef<string | undefined>(undefined);
   const [editTarget, setEditTarget] = useState<EditorTarget>();
   const [editorBusy, setEditorBusy] = useState(false);
@@ -275,43 +278,47 @@ function WorkspaceShell({
   } else if (
     current.date !== route.date ||
     current.installFrom !== installFrom ||
-    current.fromAssistant !== route.fromAssistant
+    current.fromAssistant !== route.fromAssistant ||
+    current.fromWorkbench !== route.fromWorkbench ||
+    current.projectId !== route.projectId ||
+    current.taskId !== route.taskId
   ) {
     setRouteTransition({ ...routeTransition, current: route });
   }
 
   const editingSchedule = screen === 'schedule-editor';
+  const editingWorkspace = editingSchedule || screen === 'task-schedules';
   const layered = previous !== null && (kind === 'push' || kind === 'pop');
   const hideTabBar = hidesDock(route);
   const backHref = backLink(route);
 
-  useLayoutEffect(() => {
-    if (!homeDestination) return;
-    if (location.hash !== homeDestination.href) {
-      setHomeDestination(undefined);
-    } else if (!previous && current.screen === 'me' && homeDestination.screen === 'me') {
-      setHomeDestination(undefined);
-      location.hash = meLinks['me-profile'];
-    }
-  }, [current.screen, homeDestination, previous]);
+  function workbenchRoute(page: Route, target: WorkbenchSubscreen, projectId?: string, taskId?: string) {
+    const origin = page.screen === 'today' || page.fromWorkbench ? 'today' : 'schedule';
+    return workbenchLink(target, page.date, origin, projectId ?? page.projectId, taskId);
+  }
 
-  function openFromHome(destination: HomeDestination) {
-    setHomeDestination(destination);
-    location.hash = destination.href;
+  function openEditor(page: Route, target: EditorTarget) {
+    setEditorBusy(false);
+    setEditTarget(target);
+    location.hash = workbenchRoute(page, 'schedule-editor');
   }
 
   function hidesDock(page: Route) {
     return (
-      page.screen === 'schedule-editor' ||
+      isWorkbenchSubscreen(page.screen) ||
       isMeSubscreen(page.screen) ||
       (page.screen === 'install' && page.installFrom !== 'today')
     );
   }
 
   function backLink(page: Route) {
-    if (page.screen === 'month' || page.screen === 'schedule-editor')
-      return scheduleLink(page.date);
+    if (page.screen === 'month') return scheduleLink(page.date);
+    if (isWorkbenchSubscreen(page.screen)) {
+      if (page.screen !== 'project-stages' && page.projectId) return workbenchRoute(page, 'project-stages');
+      return page.fromWorkbench ? tabLinks.today : scheduleLink(page.date);
+    }
     if (page.fromAssistant) return tabLinks.assistant;
+    if (page.screen === 'me-profile' && page.fromWorkbench) return tabLinks.today;
     if (isMeSubscreen(page.screen)) return tabLinks.me;
     if (page.screen !== 'install') return undefined;
     if (page.installFrom === 'device') return meLinks['me-device'];
@@ -327,7 +334,8 @@ function WorkspaceShell({
       setMonthLayer(null);
       setArchiveOpen(false);
     }
-    if (screen !== 'schedule' && screen !== 'schedule-editor') scheduleScroll.current = null;
+    if (screen !== 'schedule' && !isWorkbenchSubscreen(screen)) scheduleScroll.current = null;
+    if (screen !== 'schedule-editor' && screen !== 'task-schedules') setEditorBusy(false);
   }, [screen]);
 
   function renderScreen(page: Route, active: boolean) {
@@ -340,7 +348,9 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
-            onOpenSchedule={(item) => openFromHome({ screen: 'schedule', href: scheduleLink(item.date), item })}
+            onEdit={(target) => openEditor(page, target)}
+            onStages={(id) => { location.hash = workbenchRoute(page, 'project-stages', id); }}
+            onPlans={(id) => { location.hash = workbenchRoute(page, 'task-schedules', undefined, id); }}
           />
         );
       case 'schedule':
@@ -354,17 +364,20 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
-            revealSchedule={active && !previous && homeDestination?.screen === 'schedule' &&
-              location.hash === homeDestination.href ? homeDestination.item : undefined}
-            onRevealSchedule={() => setHomeDestination(undefined)}
+            onStages={(id, top) => {
+              scheduleScroll.current = { date: page.date, top };
+              location.hash = workbenchRoute(page, 'project-stages', id);
+            }}
+            onPlans={(id, top) => {
+              scheduleScroll.current = { date: page.date, top };
+              location.hash = workbenchRoute(page, 'task-schedules', undefined, id);
+            }}
             restoredScroll={
               scheduleScroll.current?.date === page.date ? scheduleScroll.current.top : undefined
             }
             onEdit={(target, top) => {
               scheduleScroll.current = { date: page.date, top };
-              setEditorBusy(false);
-              setEditTarget(target);
-              location.hash = `#/schedule/edit?date=${page.date}`;
+              openEditor(page, target);
             }}
           />
         );
@@ -381,13 +394,24 @@ function WorkspaceShell({
               await workspace.commit(changes);
             }}
             onSaved={(day) => {
-              if (day === page.date) history.back();
+              if (page.projectId || page.fromWorkbench || day === page.date) history.back();
               else location.replace(scheduleLink(day));
             }}
           />
-        ) : (
-          <p>请从日程页面打开编辑表单。</p>
-        );
+        ) : <p>请从工作台或日程重新打开编辑表单。</p>;
+      case 'project-stages':
+        return <ProjectStages key={page.projectId} projectId={page.projectId} workspace={workspace} active={active}
+          onEdit={(target) => openEditor(page, target)}
+          onPlans={(id) => { location.hash = workbenchRoute(page, 'task-schedules', undefined, id); }} />;
+      case 'task-schedules': {
+        const task = workspace.data?.tasks.find(({ id }) => id === page.taskId);
+        return task ? <TaskPlans key={task.id} task={task} date={page.date}
+          schedules={(workspace.allData ?? workspace.data ?? emptyWorkspace).schedules}
+          commit={workspace.phase === 'ready' ? workspace.commit : undefined} setBusy={setEditorBusy}
+          onSaved={() => history.back()} active={active} /> : <p role="status">
+            {workspace.phase === 'loading' ? '正在加载任务…' : '当前任务不可用。'}
+          </p>;
+      }
       case 'month':
         return <ScheduleMonth date={page.date} today={today} workspace={workspace} />;
       case 'assistant':
@@ -403,8 +427,6 @@ function WorkspaceShell({
             model={deepSeekModel}
             onModelChange={changeModel}
             workspace={workspace}
-            readWorkspace={assistantRead}
-            onReadWorkspace={setAssistantRead}
           />
         );
       case 'me':
@@ -452,6 +474,7 @@ function WorkspaceShell({
     const { screen, installFrom } = page;
     const meSubpage = isMeSubscreen(screen);
     const editingSchedule = screen === 'schedule-editor';
+    const workspaceSubpage = isWorkbenchSubscreen(screen);
     const editorTitle = editTarget
       ? scheduleEditorTitle(editTarget)
       : screenTitle['schedule-editor'];
@@ -459,14 +482,15 @@ function WorkspaceShell({
     const headerScrolled = active ? scrolled : routeTransition.previousScrolled;
     const backLabel = page.fromAssistant
       ? 'AI 助手'
+      : page.fromWorkbench && (page.screen === 'project-stages' || !page.projectId)
+        ? '工作台'
       : meSubpage
         ? '我的'
         : screen === 'install' && installFrom === 'device'
           ? '安装与设备'
           : '返回';
     return screen === 'today' ? (
-      <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} avatar={avatar}
-        onOpenProfile={() => openFromHome({ screen: 'me', href: tabLinks.me })} />
+      <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} avatar={avatar} />
     ) : screen === 'schedule' ? (
       <ScheduleHeader
         onOpenArchive={() => setArchiveOpen(true)}
@@ -487,15 +511,16 @@ function WorkspaceShell({
       <header
         className="top-nav"
         data-scrolled={headerScrolled || undefined}
-        data-subpage={meSubpage || editingSchedule || undefined}
+        data-subpage={meSubpage || workspaceSubpage || undefined}
       >
         <div className="top-nav-left">
           {backHref ? (
             <a
               href={backHref}
               className="nav-back"
-              aria-disabled={(editingSchedule && editorBusy) || undefined}
+              aria-disabled={(workspaceSubpage && editorBusy) || undefined}
               onClick={(event) => {
+                if (workspaceSubpage && editorBusy) { event.preventDefault(); return; }
                 if (!editingSchedule || !editTarget) return;
                 event.preventDefault();
                 if (!editorBusy) history.back();
@@ -511,7 +536,7 @@ function WorkspaceShell({
             </a>
           )}
         </div>
-        {meSubpage || editingSchedule ? (
+        {meSubpage || workspaceSubpage ? (
           <h1 className="top-nav-title">{editingSchedule ? editorTitle : screenTitle[screen]}</h1>
         ) : (
           <span className="top-nav-title" aria-hidden="true">
@@ -532,7 +557,7 @@ function WorkspaceShell({
 
   function renderDock(page: Route) {
     if (hidesDock(page)) return null;
-    const selected = activeTabForScreen(page.screen, page.installFrom, page.fromAssistant);
+    const selected = activeTabForScreen(page);
     return (
       <nav
         className="tab-bar"
@@ -610,6 +635,7 @@ function WorkspaceShell({
           const dx = touch.clientX - start.x;
           const dy = Math.abs(touch.clientY - start.y);
           if (dx >= 64 && dx > dy * 1.5) {
+            if (editingWorkspace && editorBusy) return;
             if (editingSchedule && editTarget) {
               if (!editorBusy) history.back();
             } else location.hash = backHref;
