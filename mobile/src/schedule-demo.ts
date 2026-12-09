@@ -53,6 +53,7 @@ export function scheduleDemo(date: string): Data {
   const morningDone = calendarDate(date);
   morningDone.setHours(10, 30, 0, 0);
   const schedules: Schedule[] = [
+    upcoming,
     {
       ...upcoming,
       ...createRecord(101, '整理宣讲会资料'),

@@ -171,6 +171,7 @@ try {
   const sheet = page.getByRole('dialog');
   const openSchedule = page.getByRole('button', { name: /整理活动素材/ });
   await page.locator('main:not([data-transition])').waitFor();
+  assert.equal(await tab('工作台').locator('.tab-icon-interior').evaluate((line) => getComputedStyle(line).stroke), 'rgb(255, 255, 255)');
   const scheduleColor = await openSchedule.evaluate(
     (button) => getComputedStyle(button).backgroundColor,
   );
@@ -188,9 +189,13 @@ try {
   await page.mouse.up();
   await openSchedule.tap();
   await sheet.getByRole('heading', { name: '整理活动素材' }).waitFor();
+  assert.equal(await page.locator('.app-frame').getAttribute('data-screen'), 'schedule');
+  assert.equal(await page.locator('main[data-transition]').count(), 0);
   assert.match(await sheet.textContent(), /15:00.*16:00/);
   await page.locator('.workbench-sheet').tap({ position: { x: 16, y: 16 } });
   await sheet.waitFor({ state: 'hidden' });
+  await tab('工作台').tap();
+  await heading('今天').waitFor();
 
   const taskCheck = page.getByRole('button', { name: '标记完成：完成宣讲会新闻稿' });
   await page.getByRole('button', { name: /完成宣讲会新闻稿 学生活动/ }).tap();
@@ -237,8 +242,12 @@ try {
   await sheet.waitFor({ state: 'hidden' });
 
   const workbenchTop = (await screenStack.boundingBox()).y;
-  await page.getByRole('banner').getByRole('link', { name: '我的' }).tap();
+  await page.getByRole('banner').getByRole('link', { name: '打开个人资料' }).tap();
+  await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
+  await page.getByRole('link', { name: '我的', exact: true }).tap();
   await heading('我的').waitFor();
+  await page.locator('main:not([data-transition])').waitFor();
+  assert.deepEqual(await tab('我的').locator('.tab-icon-interior').evaluateAll((lines) => lines.map((line) => getComputedStyle(line).stroke)), ['rgb(255, 255, 255)', 'rgb(255, 255, 255)']);
   assert.equal((await screenStack.boundingBox()).y, workbenchTop);
   await tab('日程').tap();
   await heading('日程').waitFor();
@@ -246,7 +255,7 @@ try {
   const today = await todayLink.getAttribute('href');
   await todayLink.tap();
   await heading('日程').waitFor();
-  assert(await currentScreen.getByText('3 项日程 · 1 项截止', { exact: true }).isVisible());
+  assert(await currentScreen.getByText('4 项日程 · 1 项截止', { exact: true }).isVisible());
   const currentTime = currentScreen.locator('.schedule-now time');
   assert.equal(await currentTime.textContent(), '15:46');
   const running = currentScreen.getByRole('button', { name: /撰写活动宣传报道/ });

@@ -8,11 +8,12 @@ import {
   scheduleTime,
   todayTasks,
 } from '../../src/domain/dates';
-import type { Task } from '../../src/domain/model';
+import type { Schedule, Task } from '../../src/domain/model';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
 import { tabLinks } from './navigation';
+import { demoDate } from './schedule-demo';
 import { readDemoTaskChanges, workbenchDemo } from './workbench-demo';
 import './workbench.css';
 
@@ -20,10 +21,14 @@ export function WorkbenchHeader({
   dateLabel,
   online,
   standalone,
+  avatar,
+  onOpenProfile,
 }: {
   dateLabel: string;
   online: boolean;
   standalone: boolean;
+  avatar?: string;
+  onOpenProfile: () => void;
 }) {
   return (
     <header className="top-nav workbench-top-nav">
@@ -40,9 +45,13 @@ export function WorkbenchHeader({
             <ArrowDownToLine aria-hidden="true" />
           </a>
         )}
-        <a href={tabLinks.me} className="workbench-avatar" aria-label="我的">
+        <a href={tabLinks.me} className="workbench-avatar" aria-label="打开个人资料" onClick={(event) => {
+          event.preventDefault();
+          onOpenProfile();
+        }}>
           <span>
             <UserRound aria-hidden="true" />
+            {avatar && <img key={avatar} src={avatar} alt="" onError={(event) => { event.currentTarget.hidden = true; }} />}
           </span>
         </a>
       </div>
@@ -52,7 +61,6 @@ export function WorkbenchHeader({
 
 type Detail =
   | { kind: 'todos' }
-  | { kind: 'schedule' }
   | { kind: 'deadline' }
   | { kind: 'project' }
   | { kind: 'task'; taskId: string; fromTodos: boolean };
@@ -99,11 +107,13 @@ export function Workbench({
   active,
   demoUid,
   workspace,
+  onOpenSchedule,
 }: {
   today: string;
   active: boolean;
   demoUid?: string;
   workspace: WorkspaceView;
+  onOpenSchedule: (item: Schedule) => void;
 }) {
   // Keep the sample separate from any desktop or account data.
   const storageKey = scopedDemoKey(`workbench:mobile-demo-tasks:${today}`, demoUid);
@@ -117,12 +127,12 @@ export function Workbench({
   const data = demo ? sample.data : (workspace.data ?? emptyWorkspace);
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const todaySchedules = data.schedules.filter((item) => item.date === today);
   const upcoming = demo
     ? sample.upcoming
-    : data.schedules
+    : todaySchedules
         .filter(
           (item) =>
-            item.date === today &&
             !item.completed_at &&
             (!item.end_time || item.end_time >= currentTime),
         )
@@ -148,6 +158,7 @@ export function Workbench({
         : { ...task, status: task.status === 'done' ? 'todo' : 'done' },
   );
   const completed = tasks.filter(({ status }) => status === 'done').length;
+  const dueToday = data.tasks.filter((item) => item.due_date === today && item.status !== 'done').length;
   const projectTasks = project
     ? data.tasks.filter(({ project_id }) => project_id === project.id)
     : [];
@@ -194,18 +205,6 @@ export function Workbench({
     sheet = {
       title: '今日待办',
       content: <ul className="workbench-task-list">{taskRows(tasks, true)}</ul>,
-    };
-  } else if (detail?.kind === 'schedule' && upcoming) {
-    sheet = {
-      title: upcoming.title,
-      content: (
-        <>
-          <p className="workbench-detail-meta">
-            {formatDate(upcoming.date)} · {time}
-          </p>
-          <p>{upcoming.notes}</p>
-        </>
-      ),
     };
   } else if (detail?.kind === 'task' || detail?.kind === 'deadline') {
     const task =
@@ -272,15 +271,20 @@ export function Workbench({
     <div className="workbench-home">
       <header className="workbench-today">
         <h1>今天</h1>
-        <div>
-          <p aria-live="polite">
-            {completed} / {tasks.length} 已完成
-          </p>
-          <p className="workbench-demo-label" role="status">
-            {workspaceLabel(workspace)}
-          </p>
-        </div>
+        <p className="workbench-demo-label" role="status">{workspaceLabel(workspace)}</p>
       </header>
+
+      <div className="workbench-overview" aria-label="今日概览">
+        <dl className="workbench-overview-counts">
+          <div><dt>日程</dt><dd>{todaySchedules.length}</dd></div>
+          <div><dt>待完成</dt><dd>{tasks.length - completed}</dd></div>
+          <div><dt>今日截止</dt><dd>{dueToday}</dd></div>
+        </dl>
+        {tasks.length > 0 && <div className="workbench-overview-progress">
+          <progress className="workbench-progress" aria-label="今日待办完成进度" max={100} value={progress(tasks)} />
+          <span aria-live="polite">{completed} / {tasks.length} 已完成</span>
+        </div>}
+      </div>
 
       <section className="workbench-section" aria-labelledby="workbench-next-heading">
         <h2 id="workbench-next-heading">接下来</h2>
@@ -288,7 +292,7 @@ export function Workbench({
           <button
             type="button"
             className="workbench-next workbench-open"
-            onClick={() => setDetail({ kind: 'schedule' })}
+            onClick={() => onOpenSchedule(demo ? { ...upcoming, date: demoDate(today) } : upcoming)}
           >
             <span className="workbench-next-copy">
               <span className="workbench-row-note">{time}</span>
@@ -298,7 +302,7 @@ export function Workbench({
             <ChevronRight aria-hidden="true" />
           </button>
         ) : (
-          <p className="workbench-row-note">今天没有待执行的日程。</p>
+          <p className="workbench-empty">今天没有待执行的日程</p>
         )}
       </section>
 
@@ -318,7 +322,7 @@ export function Workbench({
         {tasks.length ? (
           <ul className="workbench-task-list">{taskRows(tasks.slice(0, 2), false)}</ul>
         ) : (
-          <p className="workbench-row-note">今天没有待办。</p>
+          <p className="workbench-empty">今天没有待办</p>
         )}
       </section>
 
@@ -351,7 +355,7 @@ export function Workbench({
             <ChevronRight aria-hidden="true" />
           </button>
         ) : (
-          <p className="workbench-row-note">暂无截止任务。</p>
+          <p className="workbench-empty">暂无截止任务</p>
         )}
       </section>
 
@@ -376,7 +380,7 @@ export function Workbench({
             />
           </div>
         ) : (
-          <p className="workbench-row-note">暂无进行中的项目。</p>
+          <p className="workbench-empty">还没有项目</p>
         )}
       </section>
 

@@ -119,6 +119,8 @@ export function SchedulePage({
   restoredScroll,
   archiveOpen,
   onCloseArchive,
+  revealSchedule,
+  onRevealSchedule,
 }: {
   date: string;
   today: string;
@@ -129,6 +131,8 @@ export function SchedulePage({
   restoredScroll?: number;
   archiveOpen: boolean;
   onCloseArchive: () => void;
+  revealSchedule?: Schedule;
+  onRevealSchedule: () => void;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
@@ -149,11 +153,12 @@ export function SchedulePage({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const feedback = useSaveFeedback();
+  const archiveFeedback = useSaveFeedback(true);
   const deleteFeedback = useSaveFeedback(true);
   const [deletedDetail, setDeletedDetail] = useState<Entry['item']>();
-  const [archiving, setArchiving] = useState(false);
+  const [archiveAction, setArchiveAction] = useState<'archive' | 'restore'>();
   const deleted = deletedDetail !== undefined;
-  const busy = archiving || feedback.phase !== null || deleteFeedback.phase !== null;
+  const busy = archiveAction !== undefined || feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -338,6 +343,19 @@ export function SchedulePage({
     setOpen(entry);
   }
 
+  useLayoutEffect(() => {
+    if (!revealSchedule || revealSchedule.date !== displayedDate || !scroll.current) return;
+    const item = schedules.find(({ id }) => id === revealSchedule.id);
+    if (!item && workspace.phase === 'loading') return;
+    if (item) {
+      const panel = scroll.current;
+      const card = panel.querySelector(`[data-schedule-id="${CSS.escape(item.id)}"]`);
+      if (card) panel.scrollTop += card.getBoundingClientRect().top - panel.getBoundingClientRect().top - 24;
+      showDetail({ kind: 'schedule', item });
+    }
+    onRevealSchedule();
+  }, [revealSchedule, displayedDate, schedules, workspace.phase, onRevealSchedule]);
+
   const archiveTarget = open?.kind === 'deadline'
     ? allData.tasks.find(({ id }) => id === open.item.id)
     : open?.kind === 'project'
@@ -349,7 +367,7 @@ export function SchedulePage({
       ? events.find(({ id }) => id === open.item.id)
       : archiveTarget;
   const detail = deletedDetail ?? liveDetail ?? open?.item;
-  const archived = Boolean(archiveTarget?.archived_at);
+  const archived = archiveAction ? archiveAction === 'restore' : Boolean(archiveTarget?.archived_at);
   const task =
     detail &&
     ('task_id' in detail
@@ -360,10 +378,10 @@ export function SchedulePage({
   const project = task && allData.projects.find(({ id }) => id === task.project_id);
   const stage = task && allData.stages.find(({ id }) => id === task.stage_id);
 
-  async function changeArchive(close: () => void) {
-    if (!commit || !archiveTarget || writePending.current) return;
+  async function changeArchive() {
+    if (!commit || !archiveTarget || busy || writePending.current) return;
     writePending.current = true;
-    setArchiving(true);
+    setArchiveAction(archived ? 'restore' : 'archive');
     setError('');
     try {
       const now = new Date().toISOString();
@@ -371,14 +389,12 @@ export function SchedulePage({
       const change: WorkspaceChange = isTask(archiveTarget)
         ? { table: 'tasks', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } }
         : { table: 'projects', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } };
-      await commit([change]);
-      setNotice(archived ? '已取消归档' : '已归档');
-      close();
+      await archiveFeedback.run(() => commit([change]));
     } catch (cause) {
+      setArchiveAction(undefined);
       setError(cause instanceof Error ? cause.message : '归档状态更新失败，请重试。');
     } finally {
       writePending.current = false;
-      setArchiving(false);
     }
   }
 
@@ -412,6 +428,7 @@ export function SchedulePage({
         key={item.id}
         type="button"
         className="agenda-untimed"
+        data-schedule-id={kind === 'schedule' ? item.id : undefined}
         data-tone={tone}
         onClick={() => showDetail(entry)}
       >
@@ -530,6 +547,7 @@ export function SchedulePage({
                     type="button"
                     key={entry.item.id}
                     className="agenda-entry"
+                    data-schedule-id={entry.kind === 'schedule' ? entry.item.id : undefined}
                     data-tone={tone}
                     data-compact={height < minimum || undefined}
                     data-kind={entry.kind}
@@ -676,7 +694,10 @@ export function SchedulePage({
           kind="agenda-detail"
           sizeKey={`${deleted}:${error}`}
           subtitle={demo ? '演示数据' : entryNames[open.kind]}
-          onDismiss={() => setOpen(null)}
+          onDismiss={() => {
+            setOpen(null);
+            setArchiveAction(undefined);
+          }}
           dismissDisabled={busy}
           swipeToClose
         >
@@ -853,9 +874,16 @@ export function SchedulePage({
                   新建阶段
                 </button>
               )}
-              {canWrite && !deleted && archiveTarget && (
-                <button type="button" className="workbench-detail-button" disabled={busy} onClick={() => void changeArchive(close)}>
-                  {archiving ? '正在保存…' : archived ? '取消归档' : `归档${entryNames[open.kind]}`}
+              {!deleted && ((canWrite && archiveTarget) || archiveAction) && (
+                <button type="button" className="workbench-detail-button me-avatar-action" data-fog-feedback=""
+                  data-feedback={archiveFeedback.phase ?? undefined} disabled={busy}
+                  aria-label={archiveFeedback.phase === 'saving' ? '正在保存…' : archiveAction ? archived ? '已取消归档' : '已归档' : undefined}
+                  onClick={() => void changeArchive()}>
+                  <SaveFeedbackContent feedback={archiveFeedback} fog onFinished={() => {
+                    close(() => setNotice(archived ? '已取消归档' : '已归档'));
+                  }}>
+                    {archiveAction ? archived ? '已取消归档' : '已归档' : archived ? '取消归档' : `归档${entryNames[open.kind]}`}
+                  </SaveFeedbackContent>
                 </button>
               )}
               {(canWrite || deleted) && !archived && open.kind !== 'project' && (

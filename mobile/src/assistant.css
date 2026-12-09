@@ -93,6 +93,8 @@
   transform-origin: 50% 50%;
 }
 
+.assistant-scope-button svg { display: block; }
+
 .assistant-icon-button:active {
   background: var(--fill-press);
 }

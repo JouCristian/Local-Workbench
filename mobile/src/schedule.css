@@ -897,10 +897,6 @@
   padding-block-start: 3px;
 }
 
-.schedule-editor-form label:has(input[type='date']) {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-}
 .schedule-editor-form :is(input, select, textarea) {
   display: block;
   box-sizing: border-box;
@@ -926,8 +922,8 @@
 }
 .schedule-native-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
-  overflow: clip;
   border: 1px solid var(--border-hairline);
   border-radius: 9px;
   background: var(--bg-surface-elevated);
@@ -935,8 +931,8 @@
 :is(.schedule-editor-form, .assistant-operation-items) .schedule-native-field input {
   -webkit-appearance: none;
   appearance: none;
-  inline-size: 0;
-  min-inline-size: 100%;
+  inline-size: 100%;
+  min-inline-size: 0;
   max-inline-size: 100%;
   margin: 0;
   padding-inline: 9px;

@@ -87,8 +87,8 @@ export function MobileSheet({
     }
   }, [sizeKey, closing]);
 
-  function dismiss(after?: () => void) {
-    if (dismissDisabled || closing || !panel.current) return;
+  function dismiss(after?: () => void, afterAction = false) {
+    if ((!afterAction && dismissDisabled) || closing || !panel.current) return;
     afterClose.current = after;
     const { transform, opacity } = getComputedStyle(panel.current);
     panel.current.style.setProperty('--workbench-exit-transform', transform);
@@ -148,7 +148,7 @@ export function MobileSheet({
     }
   }
 
-  const content = typeof children === 'function' ? children(dismiss) : children;
+  const content = typeof children === 'function' ? children((after) => dismiss(after, true)) : children;
   return createPortal(
     <dialog
       ref={dialog}

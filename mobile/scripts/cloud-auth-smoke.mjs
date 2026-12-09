@@ -1025,6 +1025,12 @@ try {
 
   const tab = (name) =>
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
+  const homeAvatar = page.getByRole('link', { name: '打开个人资料' });
+  assert.equal(await homeAvatar.locator('img').getAttribute('src'), profiles.get(alice.id).avatar_url);
+  await homeAvatar.click();
+  await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/me/profile');
+  await page.getByRole('link', { name: '我的', exact: true }).click();
   workspaceRevision++;
   workspaceTitle = 'Windows 已更新任务';
   await tab('日程').click();
@@ -1152,6 +1158,9 @@ try {
   await saveAgenda(editor);
   assert.equal(stored().tasks[0].stage_id, stored().stages[0].id);
   editor = await createAgenda('新建日程');
+  const dateField = await editor.locator('label:has(input[name="date"]) .schedule-native-field').boundingBox();
+  const periodField = await editor.getByLabel('时段').boundingBox();
+  assert(Math.abs(dateField.x - periodField.x) < 1 && Math.abs(dateField.width - periodField.width) < 1);
   await editor.getByLabel('名称', { exact: true }).fill('手机创建工作日程');
   await editor.getByLabel('时段').selectOption('exact');
   await editor.getByLabel('开始时间').fill('08:00');
@@ -1189,6 +1198,8 @@ try {
   await deadlineCard.click();
   const taskDetail = agendaDialog('移动端截止任务');
   await taskDetail.getByRole('button', { name: '归档任务' }).click();
+  await taskDetail.locator('button[data-feedback="saving"]').waitFor();
+  await taskDetail.locator('button[data-feedback="drawing"] .auth-stroke').waitFor();
   await taskDetail.waitFor({ state: 'hidden' });
   assert(stored().tasks[0].archived_at);
   assert.equal(stored().schedules.length, 1);

@@ -759,7 +759,12 @@ export function AssistantPage({
           setScopeOpen(true);
         }}>
           <FogSwap view={String(readWorkspace)} inline compact>
-            {readWorkspace ? <DatabaseZap className="assistant-scope-on" aria-hidden="true" /> : <Database aria-hidden="true" />}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round"
+              className={readWorkspace ? 'assistant-scope-on' : undefined} aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+              {readWorkspace ? <path d="m9 14 2 2 4-4" /> : <path d="M3 12a9 3 0 0 0 18 0" />}
+            </svg>
           </FogSwap>
         </button>
         <button

@@ -796,13 +796,11 @@ img {
 }
 .tab-link[aria-current] .tab-icon-fill { clip-path: inset(0); }
 .tab-icon-fill > * { stroke: none; }
-.tab-link[data-tab='today'] .tab-icon-fill path:last-child,
 .tab-link[data-tab='schedule'] .tab-icon-fill rect,
 .tab-link[data-tab='assistant'] .tab-icon-fill path:first-child,
-.tab-link[data-tab='me'] .tab-icon-fill circle:last-child { fill: currentColor; }
-.tab-link[data-tab='today'] .tab-icon-fill path:first-child,
+.tab-icon-fill .tab-icon-silhouette { fill: currentColor; }
 .tab-link[data-tab='schedule'] .tab-icon-fill path:nth-of-type(n+3),
-.tab-link[data-tab='me'] .tab-icon-fill :is(path, circle:first-of-type) { stroke: var(--bg-chrome); }
+.tab-icon-fill .tab-icon-interior { stroke: #fff; }
 
 .tab-label {
   font-size: 0.65625rem;

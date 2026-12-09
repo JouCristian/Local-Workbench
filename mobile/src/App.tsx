@@ -9,6 +9,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { calendarDate, formatDate } from '../../src/domain/dates';
+import type { Schedule } from '../../src/domain/model';
 import logo from '../../src-tauri/icons/source.svg';
 import {
   activeTabForScreen,
@@ -41,7 +42,7 @@ import { AgendaMonthDrawer } from './AgendaMonthDrawer';
 import { AssistantPage } from './AssistantPage';
 import { type DeepSeekModel } from './assistant-deepseek';
 import { readDeepSeekCredential, readDeepSeekModel, rememberDeepSeekModel, writeDeepSeekCredential } from './assistant-credential';
-import { hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
+import { cloudAvatar, hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
 import { emptyWorkspace, useCloudWorkspace, type WorkspaceView } from './cloud-workspace';
 import {
   AboutPage,
@@ -81,6 +82,7 @@ const screenTitle: Record<Screen, string> = {
 };
 
 type Route = ReturnType<typeof readLocation>;
+type HomeDestination = { screen: 'me'; href: string } | { screen: 'schedule'; href: string; item: Schedule };
 
 function Header({ title, subtitle }: { title: string; subtitle?: string }) {
   return (
@@ -194,6 +196,7 @@ function WorkspaceShell({
   const online = useOnline();
   const cloud = useCloudAccount().state;
   const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
+  const avatar = cloud.status === 'ready' ? cloudAvatar(cloud.profile.avatar_url, cloud.profile.avatar_image) : undefined;
   const syncedWorkspace = useCloudWorkspace(demoUid, `${screen}:${route.date}`, online);
   const workspace: WorkspaceView =
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
@@ -223,6 +226,7 @@ function WorkspaceShell({
   const [scrolled, setScrolled] = useState(false);
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [homeDestination, setHomeDestination] = useState<HomeDestination>();
   const monthDay = useRef<string | undefined>(undefined);
   const [editTarget, setEditTarget] = useState<EditorTarget>();
   const [editorBusy, setEditorBusy] = useState(false);
@@ -281,6 +285,21 @@ function WorkspaceShell({
   const hideTabBar = hidesDock(route);
   const backHref = backLink(route);
 
+  useLayoutEffect(() => {
+    if (!homeDestination) return;
+    if (location.hash !== homeDestination.href) {
+      setHomeDestination(undefined);
+    } else if (!previous && current.screen === 'me' && homeDestination.screen === 'me') {
+      setHomeDestination(undefined);
+      location.hash = meLinks['me-profile'];
+    }
+  }, [current.screen, homeDestination, previous]);
+
+  function openFromHome(destination: HomeDestination) {
+    setHomeDestination(destination);
+    location.hash = destination.href;
+  }
+
   function hidesDock(page: Route) {
     return (
       page.screen === 'schedule-editor' ||
@@ -321,6 +340,7 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
+            onOpenSchedule={(item) => openFromHome({ screen: 'schedule', href: scheduleLink(item.date), item })}
           />
         );
       case 'schedule':
@@ -334,6 +354,9 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
+            revealSchedule={active && !previous && homeDestination?.screen === 'schedule' &&
+              location.hash === homeDestination.href ? homeDestination.item : undefined}
+            onRevealSchedule={() => setHomeDestination(undefined)}
             restoredScroll={
               scheduleScroll.current?.date === page.date ? scheduleScroll.current.top : undefined
             }
@@ -442,7 +465,8 @@ function WorkspaceShell({
           ? '安装与设备'
           : '返回';
     return screen === 'today' ? (
-      <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
+      <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} avatar={avatar}
+        onOpenProfile={() => openFromHome({ screen: 'me', href: tabLinks.me })} />
     ) : screen === 'schedule' ? (
       <ScheduleHeader
         onOpenArchive={() => setArchiveOpen(true)}
@@ -534,7 +558,18 @@ function WorkspaceShell({
               >
                 <span className="tab-icon" aria-hidden="true">
                   <Icon strokeWidth={1.7} />
-                  <Icon className="tab-icon-fill" strokeWidth={1.7} />
+                  {id === 'today' || id === 'me' ? (
+                    <svg className="tab-icon-fill" viewBox="0 0 24 24" fill="none" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+                      {id === 'today' ? <>
+                        <path className="tab-icon-silhouette" d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                        <path className="tab-icon-interior" d="M9 19v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6" />
+                      </> : <>
+                        <circle className="tab-icon-silhouette" cx="12" cy="12" r="10" />
+                        <circle className="tab-icon-interior" cx="12" cy="10" r="3.6" />
+                        <path className="tab-icon-interior" d="M6.4 18.5a6 6 0 0 1 11.2 0" />
+                      </>}
+                    </svg>
+                  ) : <Icon className="tab-icon-fill" strokeWidth={1.7} />}
                 </span>
                 <span className="tab-label">{label}</span>
               </a>
