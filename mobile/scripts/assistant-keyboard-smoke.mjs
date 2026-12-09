@@ -658,7 +658,44 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
         window.assistantKeyboardTest.pageTop = null;
         visualViewport.dispatchEvent(new Event('resize'));
       }, height);
-    await resizeWelcome(startHeight - 260);
+    // Measure in the same browser task as the simulated resize. WebKit can finish its
+    // transform before Playwright returns from inspecting the suggestion animations.
+    const middle = await page.evaluate(async (height) => {
+      const orb = document.querySelector('.assistant-orb');
+      const labels = document.querySelector('.assistant-welcome-labels');
+      const pending = new Set([orb, labels]);
+      const samples = new Map();
+      const nativeAnimate = Element.prototype.animate;
+      for (const element of pending) {
+        element.animate = function (frames, timing) {
+          const motion = nativeAnimate.call(this, frames, timing);
+          if (!Array.isArray(frames) || !frames.some(({ transform }) => transform)) return motion;
+          pending.delete(this);
+          samples.set(this, motion);
+          return motion;
+        };
+      }
+      try {
+        Object.assign(window.assistantKeyboardTest, { height, offsetTop: 0, pageTop: null });
+        visualViewport.dispatchEvent(new Event('resize'));
+        const deadline = performance.now() + 2000;
+        while (pending.size && performance.now() < deadline) {
+          await new Promise(requestAnimationFrame);
+        }
+        if (pending.size) {
+          const missing = [...pending].map((element) => element.className).join(', ');
+          throw new Error(`Missing welcome keyboard animation on ${missing}`);
+        }
+        for (const motion of samples.values()) {
+          motion.pause();
+          motion.currentTime = Number(motion.effect.getTiming().duration) * 0.45;
+        }
+        return { width: orb.getBoundingClientRect().width, top: labels.getBoundingClientRect().top };
+      } finally {
+        delete orb.animate;
+        delete labels.animate;
+      }
+    }, startHeight - 260);
     await area.locator('.assistant-suggestions[data-disappearing]').waitFor();
     assert.equal(await area.locator('.assistant-suggestions').evaluate((group) =>
       group.getAnimations({ subtree: true }).some(({ id }) => id.startsWith('assistant-suggestion-refresh-')),
@@ -674,23 +711,6 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     );
     assert.deepEqual(exitOrder, [140, 70, 0], 'suggestions evaporate from bottom to top');
     assert.equal(await area.evaluate((reading) => getComputedStyle(reading).overflowY), 'clip');
-    // WebKit can expose the suggestion dismissal before ResizeObserver positions the welcome pose.
-    const sampleWelcomeMotion = await page.waitForFunction(() => {
-      const orb = document.querySelector('.assistant-orb');
-      const labels = document.querySelector('.assistant-welcome-labels');
-      const motions = [orb, labels].map((element) =>
-        element?.getAnimations().find(({ effect }) =>
-          effect.getKeyframes().some(({ transform }) => Boolean(transform)),
-        ),
-      );
-      if (motions.some((motion) => !motion)) return false;
-      for (const motion of motions) {
-        motion.pause();
-        motion.currentTime = Number(motion.effect.getTiming().duration) * 0.45;
-      }
-      return { width: orb.getBoundingClientRect().width, top: labels.getBoundingClientRect().top };
-    });
-    const middle = await sampleWelcomeMotion.jsonValue();
     assert(
       middle.width < beforeWelcomeKeyboard.width && middle.top < beforeWelcomeKeyboard.top,
       `welcome title and orb move during keyboard opening (${standalone ? 'standalone' : 'browser'}): ${JSON.stringify({ beforeWelcomeKeyboard, middle })}`,
