@@ -21,7 +21,7 @@ export function scheduleEditorTitle(target: EditorTarget) {
   return `${target.item ? '编辑' : '新建'}${nouns[target.table]}`;
 }
 
-function NativeScheduleInput(props: ComponentProps<'input'>) {
+export function NativeScheduleInput(props: ComponentProps<'input'>) {
   return (
     <span className="schedule-native-field">
       <input {...props} />

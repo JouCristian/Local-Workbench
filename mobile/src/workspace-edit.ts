@@ -41,6 +41,7 @@ export function applyWorkspaceChanges(data: Data, changes: WorkspaceChange[]): D
       assertNoDuplicate(next, table, change.record);
     if (
       change.table === 'tasks' &&
+      !change.record.archived_at &&
       change.record.project_id &&
       !activeData(next).projects.some(({ id }) => id === change.record.project_id)
     )

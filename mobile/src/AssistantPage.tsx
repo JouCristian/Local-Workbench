@@ -18,9 +18,14 @@ import {
   Clock3,
   Database,
   DatabaseZap,
+  FileText,
+  ImagePlus,
+  Paperclip,
+  Plus,
   Sparkles,
   Square,
   SquarePen,
+  X,
 } from 'lucide-react';
 import { MobileSheet } from './MobileSheet';
 import { FogSwap } from './FogSwap';
@@ -37,12 +42,7 @@ import { runAssistantAgent, type AssistantMemory } from './assistant-agent';
 import { operationChanges, prepareOperation, type MobileOperation, type OperationAction } from './assistant-operations';
 import { WorkspacePublishConflict, WorkspacePublishUnconfirmed } from './cloud-auth';
 import type { WorkspaceView } from './cloud-workspace';
-import { createMobileVoice, mobileVoiceAvailable } from './assistant-voice';
-import { useVoiceInput } from '../../src/components/assistant/useVoiceInput';
-import { useVoiceShortcuts } from '../../src/components/assistant/useVoiceShortcuts';
-import VoicePill from '../../src/vendor/voice-pill/VoicePill';
-import { insertTranscript } from '../../src/domain/voice';
-import { prefersReducedMotion } from './preferences';
+import { acceptedFiles, attachmentLimit, needsFlash, prepareAttachments, stageAttachment, type AttachmentKind, type MobileAttachment } from './assistant-attachments';
 import { assistantSettingsLink } from './navigation';
 import {
   DeepSeekFailure,
@@ -117,7 +117,10 @@ const ChatMessage = memo(function ChatMessage({
         aria-label="你的消息"
       >
         <time dateTime={message.at}>{timestamps.format(new Date(message.at))}</time>
-        <p>{message.text}</p>
+        {message.text && <p>{message.text}</p>}
+        {message.attachments?.length ? <ul className="assistant-attachment-names">
+          {message.attachments.map((name, index) => <li key={index}><Paperclip aria-hidden="true" /><span>{name}</span></li>)}
+        </ul> : null}
       </article>
     );
   }
@@ -202,6 +205,11 @@ export function AssistantPage({
   const [openedOperation, setOpenedOperation] = useState<string | null>(null);
   const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [attachmentMenu, setAttachmentMenu] = useState(false);
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, MobileAttachment[]>>({});
+  const retryFiles = useRef(new Map<string, { reply: string; items: MobileAttachment[] }>());
+  const imagePicker = useRef<HTMLInputElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
   const [animatedReply, setAnimatedReply] = useState<string | null>(null);
   const [sentMorph, setSentMorph] = useState<{ id: string; reply: string; origin: SendOrigin } | null>(null);
@@ -219,6 +227,7 @@ export function AssistantPage({
   const session = store.threads.find(({ id }) => id === store.activeId);
   const draftKey = session?.id ?? 'welcome';
   const draft = drafts[draftKey] ?? '';
+  const attachments = attachmentDrafts[draftKey] ?? [];
   const activeRun = session && runs.current.get(session.id);
   const operation = session?.operations?.find(({ id }) => id === openedOperation);
   const cardsByMessage = useMemo(() => {
@@ -240,19 +249,6 @@ export function AssistantPage({
     composer.current?.blur();
     setOpenedOperation(id);
   }, []);
-  const voiceKey = deepSeek?.key;
-  const voiceTransport = useMemo(() => createMobileVoice(voiceKey), [voiceKey]);
-  const voiceEnabled = active && Boolean(voiceKey) && !activeRun && !historyOpen && !scopeOpen && !operation && mobileVoiceAvailable();
-  const voice = useVoiceInput({
-    transport: voiceTransport,
-    enabled: voiceEnabled,
-    contextKey: draftKey,
-    onTranscript: (text, anchor) => setDrafts((current) => ({
-      ...current,
-      [draftKey]: insertTranscript(current[draftKey] ?? '', anchor, text),
-    })),
-  });
-  useVoiceShortcuts({ enabled: voiceEnabled, voice, input: draft, composer, mobile: true });
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
   useLayoutEffect(() => {
@@ -271,6 +267,7 @@ export function AssistantPage({
     if (!active) {
       setHistoryOpen(false);
       setScopeOpen(false);
+      setAttachmentMenu(false);
       setOpenedOperation(null);
       setSentMorph(null);
     }
@@ -423,6 +420,7 @@ export function AssistantPage({
     clearTimeout(run.timer);
     run.controller?.abort();
     const reply = run.reply;
+    if (!incomplete && run.result) retryFiles.current.delete(threadId);
     if (reply) {
       const result: AssistantReply = incomplete
         ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text || reply.text, incomplete, failure }
@@ -471,6 +469,8 @@ export function AssistantPage({
     context: DeepSeekMessage[],
     memory?: AssistantMemory,
     operations?: MobileOperation[],
+    files: MobileAttachment[] = [],
+    prompt = '',
   ) {
     const controller = new AbortController();
     run.controller = controller;
@@ -485,17 +485,27 @@ export function AssistantPage({
           setProgress((value) => ({ ...value, [run.id]: { phase: 'output', text: run.text } }));
       }, 45);
     };
-    void runAssistantAgent({
-      session: settings, history: context, read: readWorkspace, workspace, memory, operations,
-      signal: controller.signal, onDelta,
-      onTool: (label) => {
-        if (!current()) return;
-        clearTimeout(run.timer);
-        run.timer = undefined;
-        run.text = '';
-        setProgress((value) => ({ ...value, [run.id]: { phase: 'waiting', text: '', label } }));
-      },
-    }).then(
+    async function respond() {
+      const history: DeepSeekMessage[] = files.length ? [
+        ...context.slice(0, -1),
+        { role: 'user', content: [
+          { type: 'text', text: prompt || '请查看我添加的附件。' },
+          ...await prepareAttachments(files, settings, controller.signal),
+        ] },
+      ] : context;
+      return runAssistantAgent({
+        session: settings, history, read: readWorkspace, workspace, memory, operations,
+        signal: controller.signal, onDelta,
+        onTool: (label) => {
+          if (!current()) return;
+          clearTimeout(run.timer);
+          run.timer = undefined;
+          run.text = '';
+          setProgress((value) => ({ ...value, [run.id]: { phase: 'waiting', text: '', label } }));
+        },
+      });
+    }
+    void respond().then(
       (result) => {
         if (!current() || !run.reply) return;
         run.result = result;
@@ -535,16 +545,41 @@ export function AssistantPage({
   }
 
   function retryReply() {
-    if (!active || !deepSeek || !session || voice.busy || document.hidden || starting.current || runs.current.has(session.id)) return;
+    if (!active || !deepSeek || !session || document.hidden || starting.current || runs.current.has(session.id)) return;
     const reply = session.messages.at(-1);
     const prompt = session.messages.at(-2);
     if (reply?.role !== 'assistant' || !reply.incomplete || prompt?.role !== 'user') return;
+    const saved = retryFiles.current.get(session.id);
+    const files = saved?.reply === reply.id ? saved.items : [];
+    if (prompt.attachments?.length && !files.length) {
+      setNotice('请重新添加附件后发送。');
+      return;
+    }
+    if (deepSeek.model !== 'deepseek-flash' && files.some(needsFlash)) {
+      setNotice('图片和 Office、PDF 文档需要 DeepSeek Flash。');
+      return;
+    }
     const before = { ...session, messages: session.messages.slice(0, -2) };
     const run: AssistantRun = { id: reply.id, text: '', reply };
     runs.current.set(session.id, run);
     setNotice('');
-    setProgress((state) => ({ ...state, [reply.id]: { phase: 'waiting', text: '' } }));
-    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, readWorkspace), session.memory, session.operations);
+    setProgress((state) => ({ ...state, [reply.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined } }));
+    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, readWorkspace), session.memory, session.operations, files, prompt.text);
+  }
+
+  function addFiles(input: HTMLInputElement, kind: AttachmentKind, close: () => void) {
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (!files.length) return;
+    try {
+      if (attachments.length + files.length > attachmentLimit) throw new Error('每条消息最多添加 4 个附件。');
+      const next = files.map((file) => stageAttachment(file, kind));
+      setAttachmentDrafts((state) => ({ ...state, [draftKey]: [...(state[draftKey] ?? []), ...next] }));
+      setNotice('');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : '无法添加附件。');
+    }
+    close();
   }
 
   function removeThread(id: string) {
@@ -559,6 +594,12 @@ export function AssistantPage({
         }),
         true,
         () => {
+          retryFiles.current.delete(id);
+          setAttachmentDrafts((current) => {
+            const next = { ...current };
+            delete next[id];
+            return next;
+          });
           if (!disposed.current)
             setDrafts((current) => {
               const next = { ...current };
@@ -574,16 +615,21 @@ export function AssistantPage({
 
   function send(text: string, fromComposer = false) {
     const value = text.trim();
-    if (!active || document.hidden || !value || starting.current || voice.busy || restoringKey) return;
+    const files = fromComposer ? attachments : [];
+    if (!active || document.hidden || (!value && !files.length) || starting.current || restoringKey) return;
     if (value.length > 12_000) { setNotice('消息过长，请分段发送。'); return; }
     if (!deepSeek) {
       setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
       return;
     }
+    if (deepSeek.model !== 'deepseek-flash' && files.some(needsFlash)) {
+      setNotice('图片和 Office、PDF 文档需要 DeepSeek Flash。请先切换模型。');
+      return;
+    }
     const threadId = session?.id ?? crypto.randomUUID();
     if (runs.current.has(threadId)) return;
     const run: AssistantRun = { id: crypto.randomUUID(), text: '' };
-    const origin = fromComposer ? captureSendOrigin(composer.current) : null;
+    const origin = fromComposer && value ? captureSendOrigin(composer.current) : null;
     runs.current.set(threadId, run);
     starting.current = threadId;
     setAnimatedReply(run.id);
@@ -598,7 +644,7 @@ export function AssistantPage({
         if (session && !previous) return current;
         prior = previous;
         context = deepSeekContext(previous, value, readWorkspace);
-        const started = beginAssistantReply(current, threadId, run.id, value);
+        const started = beginAssistantReply(current, threadId, run.id, value, files.length ? files.map(({ file }) => file.name) : undefined);
         run.reply = started.reply;
         userId = started.userId;
         return started.store;
@@ -613,10 +659,14 @@ export function AssistantPage({
           return;
         }
         setDrafts((current) => current[draftKey] === draft ? { ...current, [draftKey]: '' } : current);
+        if (files.length) {
+          retryFiles.current.set(threadId, { reply: run.id, items: files });
+          setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
+        } else retryFiles.current.delete(threadId);
         sharedMessage.current = origin ? userId : undefined;
         setSentMorph(origin && userId ? { id: userId, reply: run.id, origin } : null);
-        setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '' } }));
-        streamReply(threadId, run, deepSeek, context, prior?.memory, prior?.operations);
+        setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined } }));
+        streamReply(threadId, run, deepSeek, context, prior?.memory, prior?.operations, files, value);
       },
       () => {
         if (runs.current.get(threadId) !== run) return;
@@ -799,7 +849,7 @@ export function AssistantPage({
                       progress={progress[message.id]}
                       morphing={sentMorph?.id === message.id}
                       holdReply={sentMorph?.reply === message.id}
-                      onRetry={deepSeek && !activeRun && !voice.busy && index === session.messages.length - 1 &&
+                      onRetry={deepSeek && !activeRun && index === session.messages.length - 1 &&
                         message.role === 'assistant' && (message.incomplete === 'interrupted' ||
                           (message.incomplete === 'failed' && ['interrupted', 'offline', 'timeout', 'unavailable'].includes(message.failure ?? '')))
                         ? retryReply : undefined}
@@ -840,7 +890,19 @@ export function AssistantPage({
       </div>
 
       <div className="assistant-composer-area">
-        {voice.error && <p className="assistant-notice" role="status">{voice.error} <button type="button" onClick={voice.dismissError}>关闭</button></p>}
+        {attachments.length > 0 && (
+          <ul className="assistant-attachment-drafts" aria-label="待发送附件">
+            {attachments.map(({ id, file, kind }) => (
+              <li key={id}>
+                {kind === 'image' ? <ImagePlus aria-hidden="true" /> : <Paperclip aria-hidden="true" />}
+                <span>{file.name}</span>
+                <button type="button" aria-label={`移除 ${file.name}`} onClick={() => setAttachmentDrafts((state) => ({
+                  ...state, [draftKey]: (state[draftKey] ?? []).filter((item) => item.id !== id),
+                }))}><X aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ul>
+        )}
         {notice && (
           <p className="assistant-notice" role="status">
             {notice}
@@ -857,7 +919,7 @@ export function AssistantPage({
           onClick={(event) => {
             if (
               !(event.target instanceof Element) ||
-              event.target.closest('button, textarea, .voice-pill-slot') ||
+              event.target.closest('button, textarea') ||
               !composer.current ||
               document.activeElement === composer.current
             )
@@ -869,7 +931,7 @@ export function AssistantPage({
             if (
               event.touches.length !== 1 ||
               !(event.target instanceof Element) ||
-              event.target.closest('button, .voice-pill-slot') ||
+              event.target.closest('button') ||
               document.activeElement === composer.current
             ) {
               composerTap.current = null;
@@ -900,6 +962,10 @@ export function AssistantPage({
             composerTap.current = null;
           }}
         >
+          <button className="assistant-attach" type="button" aria-label="添加附件" aria-haspopup="dialog"
+            disabled={Boolean(activeRun)} onClick={() => { composer.current?.blur(); setAttachmentMenu(true); }}>
+            <Plus aria-hidden="true" />
+          </button>
           <div className="assistant-input" data-draft={draft}>
             <textarea
               aria-label="输入消息"
@@ -934,15 +1000,12 @@ export function AssistantPage({
               }}
             />
           </div>
-          <VoicePill mobile reduced={prefersReducedMotion()} phase={voice.phase} level={voice.level} elapsed={voice.elapsed}
-            disabled={!voiceEnabled} onStart={() => void voice.start({ text: draft, start: composer.current?.selectionStart ?? draft.length, end: composer.current?.selectionEnd ?? draft.length })}
-            onStop={() => void voice.stop()} onCancel={voice.cancel} />
           <button
             className="assistant-send"
             type="submit"
             aria-label={activeRun ? '停止生成' : '发送消息'}
             data-stopping={Boolean(activeRun) || undefined}
-            disabled={voice.busy || restoringKey || (!activeRun && !draft.trim())}
+            disabled={restoringKey || (!activeRun && !draft.trim() && !attachments.length)}
             onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}
@@ -952,12 +1015,26 @@ export function AssistantPage({
         </form>
       </div>
 
+      {active && attachmentMenu && (
+        <MobileSheet title="添加附件" subtitle={null} onDismiss={() => setAttachmentMenu(false)} swipeToClose>
+          {(close) => <div className="assistant-scope-options">
+            <input ref={imagePicker} type="file" accept="image/*" multiple hidden onChange={(event) => addFiles(event.currentTarget, 'image', close)} />
+            <input ref={filePicker} type="file" accept={acceptedFiles} multiple hidden onChange={(event) => addFiles(event.currentTarget, 'file', close)} />
+            <button type="button" onClick={() => imagePicker.current?.click()}><ImagePlus aria-hidden="true" /><strong>添加图片</strong></button>
+            <button type="button" onClick={() => filePicker.current?.click()}><FileText aria-hidden="true" /><strong>添加文件</strong></button>
+          </div>}
+        </MobileSheet>
+      )}
+
       {active && scopeOpen && <MobileSheet title="工作台读取模式" subtitle={null} swipeToClose onDismiss={() => setScopeOpen(false)}>
         {(close) => <div className="assistant-scope-options">
-          <button type="button" aria-pressed={readWorkspace} onClick={() => { onReadWorkspace(true); close(); }}>
+          <button type="button" aria-pressed={readWorkspace} onClick={() => close(() => onReadWorkspace(true))}>
             <DatabaseZap aria-hidden="true" /><span><strong>读工作台数据</strong><small>相关查询结果会按需发送给 DeepSeek。</small></span>
           </button>
-          <button type="button" aria-pressed={!readWorkspace} onClick={() => { if (readWorkspace) interruptAll(); onReadWorkspace(false); close(); }}>
+          <button type="button" aria-pressed={!readWorkspace} onClick={() => {
+            if (readWorkspace) interruptAll();
+            close(() => onReadWorkspace(false));
+          }}>
             <Database aria-hidden="true" /><span><strong>不读工作台数据</strong><small>使用你在对话中提供的信息。</small></span>
           </button>
         </div>}

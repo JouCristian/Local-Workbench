@@ -20,7 +20,6 @@ import {
   tabLinks,
   type Screen,
   type ScreenTransition,
-  type Tab,
 } from './navigation';
 import {
   openInstallPrompt,
@@ -223,6 +222,7 @@ function WorkspaceShell({
   }
   const [scrolled, setScrolled] = useState(false);
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const monthDay = useRef<string | undefined>(undefined);
   const [editTarget, setEditTarget] = useState<EditorTarget>();
   const [editorBusy, setEditorBusy] = useState(false);
@@ -235,14 +235,12 @@ function WorkspaceShell({
     previousScrolled: boolean;
     kind: ScreenTransition;
     foreground: Screen;
-    animateTab: boolean;
   }>({
     current: route,
     previous: null,
     previousScrolled: false,
     kind: 'fade',
     foreground: screen,
-    animateTab: false,
   });
 
   const { current, previous, kind } = routeTransition;
@@ -256,7 +254,6 @@ function WorkspaceShell({
     settleRoute,
     current.screen === 'month' || previous?.screen === 'month',
   );
-  const tab: Tab = activeTabForScreen(screen, installFrom, route.fromAssistant);
   if (current.screen !== screen) {
     const nextKind = getScreenTransition(current, route);
     setRouteTransition({
@@ -270,11 +267,6 @@ function WorkspaceShell({
           : nextKind === 'tab' && kind === 'tab' && previous?.screen === screen
             ? routeTransition.foreground
             : screen,
-      animateTab:
-        nextKind !== 'push' &&
-        nextKind !== 'pop' &&
-        (routeTransition.animateTab ||
-          activeTabForScreen(current.screen, current.installFrom, current.fromAssistant) !== tab),
     });
   } else if (
     current.date !== route.date ||
@@ -312,7 +304,10 @@ function WorkspaceShell({
     document.title = `${screenTitle[screen]} · Local Workbench`;
     setScrolled((currentScreenRef.current?.scrollTop ?? 0) > 14);
     refreshViewport();
-    if (screen !== 'schedule') setMonthLayer(null);
+    if (screen !== 'schedule') {
+      setMonthLayer(null);
+      setArchiveOpen(false);
+    }
     if (screen !== 'schedule' && screen !== 'schedule-editor') scheduleScroll.current = null;
   }, [screen]);
 
@@ -331,6 +326,8 @@ function WorkspaceShell({
       case 'schedule':
         return (
           <SchedulePage
+            archiveOpen={archiveOpen}
+            onCloseArchive={() => setArchiveOpen(false)}
             key={demoUid ?? 'demo'}
             date={page.date}
             today={today}
@@ -448,6 +445,7 @@ function WorkspaceShell({
       <WorkbenchHeader dateLabel={dateLabel(today)} online={online} standalone={standalone} />
     ) : screen === 'schedule' ? (
       <ScheduleHeader
+        onOpenArchive={() => setArchiveOpen(true)}
         date={page.date}
         today={today}
         online={online}
@@ -508,7 +506,7 @@ function WorkspaceShell({
     );
   }
 
-  function renderDock(page: Route, animate: boolean) {
+  function renderDock(page: Route) {
     if (hidesDock(page)) return null;
     const selected = activeTabForScreen(page.screen, page.installFrom, page.fromAssistant);
     return (
@@ -516,7 +514,6 @@ function WorkspaceShell({
         className="tab-bar"
         inert={monthLayer !== null}
         aria-label="主要导航"
-        data-animate-tab={animate || undefined}
       >
         <div
           className="tab-inner"
@@ -526,7 +523,7 @@ function WorkspaceShell({
         >
           <span className="tab-indicator" aria-hidden="true" />
           {navigation.map(({ id, label, Icon }) => {
-            const active = tab === id;
+            const active = selected === id;
             return (
               <a
                 key={id}
@@ -536,7 +533,8 @@ function WorkspaceShell({
                 aria-current={active ? 'page' : undefined}
               >
                 <span className="tab-icon" aria-hidden="true">
-                  <Icon strokeWidth={active ? 2.15 : 1.7} />
+                  <Icon strokeWidth={1.7} />
+                  <Icon className="tab-icon-fill" strokeWidth={1.7} />
                 </span>
                 <span className="tab-label">{label}</span>
               </a>
@@ -621,12 +619,12 @@ function WorkspaceShell({
                   {renderScreen(page, active)}
                 </div>
               </div>
-              {layered && renderDock(page, false)}
+              {layered && renderDock(page)}
             </div>
           );
         })}
       </main>
-      {!layered && renderDock(route, routeTransition.animateTab)}
+      {!layered && renderDock(route)}
       {screen === 'schedule' && monthLayer && (
         <AgendaMonthDrawer
           date={route.date}

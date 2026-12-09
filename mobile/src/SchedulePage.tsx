@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, CloudOff } from 'lucide-react';
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, CloudOff } from 'lucide-react';
 import { addDays, calendarDate, formatDate, localDate } from '../../src/domain/dates';
 import type { Data } from '../../src/domain/model';
 import { emptyWorkspace, type WorkspaceView } from './cloud-workspace';
@@ -22,12 +22,14 @@ export function ScheduleHeader({
   online,
   onOpenMonth,
   monthOpen,
+  onOpenArchive,
 }: {
   date: string;
   today: string;
   online: boolean;
   onOpenMonth: () => void;
   monthOpen: boolean;
+  onOpenArchive: () => void;
 }) {
   return (
     <header className="top-nav schedule-top-nav">
@@ -63,6 +65,9 @@ export function ScheduleHeader({
         >
           今天
         </a>
+        <button type="button" className="agenda-archive" aria-label="归档" aria-haspopup="dialog" onClick={onOpenArchive}>
+          <Archive aria-hidden="true" />
+        </button>
       </div>
     </header>
   );

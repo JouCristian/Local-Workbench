@@ -3,6 +3,7 @@ import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react';
 import { actionNames, changedFields, fieldNames, tableNames } from '../../src/domain/agent';
 import { periodLabels, priorityLabels, statusLabels, type Data } from '../../src/domain/model';
 import { MobileSheet } from './MobileSheet';
+import { NativeScheduleInput } from './ScheduleEditor';
 import { FogSwap } from './FogSwap';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { businessFields, type MobileOperation, type OperationAction } from './assistant-operations';
@@ -324,9 +325,7 @@ export function AssistantOperationDetails({
                                 onChange={(event) => set(event.target.value)}
                               />
                             ) : nativeType ? (
-                              <span className="schedule-native-field">
-                                <input type={nativeType} value={content ?? ''} onChange={(event) => set(event.target.value)} />
-                              </span>
+                              <NativeScheduleInput type={nativeType} value={content ?? ''} onChange={(event) => set(event.target.value)} />
                             ) : (
                               <input value={content ?? ''} onChange={(event) => set(event.target.value)} />
                             )}

@@ -56,6 +56,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       if (prompt === '等待后停止') await heldReply;
       const priorAttempts = requests.filter(({ input }) => input.messages.at(-1).content === prompt).length;
       const body =
+        Array.isArray(prompt) ? delta('已收到附件。') + stop :
         prompt === '测试流中断'
           ? priorAttempts === 1 ? delta('已接收的部分') : delta('重试后完成回复') + stop
           : prompt === '输出 Markdown'
@@ -202,95 +203,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await headerModel.selectOption('deepseek-flash');
     assert.equal(requests.length, validationRequests, 'header picker does not start an API request');
 
-    await page.evaluate(() => {
-      class Recording {
-        static isTypeSupported() { return true; }
-        mimeType = 'audio/mp4';
-        state = 'inactive';
-        start() { this.state = 'recording'; }
-        stop() {
-          this.state = 'inactive';
-          queueMicrotask(() => {
-            this.ondataavailable?.({ data: new Blob(['fixture audio']) });
-            this.onstop?.();
-          });
-        }
-      }
-      class CaptureContext {
-        state = 'running';
-        async resume() {}
-        async close() { this.state = 'closed'; }
-        createMediaStreamSource() { return { connect() {} }; }
-        createAnalyser() { return { fftSize: 512, getFloatTimeDomainData: (samples) => samples.fill(0.1) }; }
-        async decodeAudioData() {
-          return { length: 16000, sampleRate: 16000, numberOfChannels: 1, duration: 1, getChannelData: () => new Float32Array(16000).fill(0.1) };
-        }
-      }
-      window.MediaRecorder = Recording;
-      window.AudioContext = CaptureContext;
-      window.__voiceStops = 0;
-      const permission = new Promise((resolve) => { window.__allowVoice = resolve; });
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        value: { getUserMedia: async () => {
-          await permission;
-          return { getTracks: () => [{ stop: () => window.__voiceStops++ }] };
-        } },
-      });
-      const send = window.fetch.bind(window);
-      window.fetch = async (url, options) => {
-        if (String(url) === 'https://api.deepseek.com/v1/tools/asr') {
-          const bytes = await options.body.get('file').arrayBuffer();
-          window.__voiceFormat = {
-            riff: String.fromCharCode(...new Uint8Array(bytes, 0, 4)),
-            wave: String.fromCharCode(...new Uint8Array(bytes, 8, 4)),
-            sampleRate: new DataView(bytes).getUint32(24, true),
-          };
-        }
-        return send(url, options);
-      };
-    });
-    let voicePosts = 0;
-    await page.route('https://api.deepseek.com/v1/tools/asr', async (route) => {
-      voicePosts++;
-      const request = route.request();
-      assert.equal((await request.allHeaders()).authorization, `Bearer ${fixtureKey}`);
-      const body = request.postDataBuffer();
-      assert(body.includes('filename="voice.wav"'));
-      await route.fulfill({ json: { text: '语音转写结果', duration_ms: 1000 } });
-    });
-    await field.fill('前后');
-    await field.evaluate((input) => input.setSelectionRange(1, 1));
-    const beforeVoice = await button('发送消息').boundingBox();
-    await button('开始语音输入').tap();
-    const microphone = page.locator('.voice-pill-slot[data-voice-phase="starting"]');
-    await microphone.waitFor();
-    assert.equal(await microphone.locator('.voice-pill__time').textContent(), '');
-    assert.equal(await microphone.getAttribute('data-expanded'), 'false');
-    await page.evaluate(() => window.__allowVoice());
-    const recordingPill = page.locator('.voice-pill-slot[data-voice-phase="recording"]');
-    await recordingPill.waitFor();
-    const openingVoice = await recordingPill.evaluate((pill) => {
-      const motion = pill.getAnimations().find(({ transitionProperty }) => transitionProperty === 'width');
-      if (!motion) return null;
-      const frames = motion.effect.getKeyframes();
-      return [parseFloat(frames[0].width), parseFloat(frames.at(-1).width)];
-    });
-    assert(openingVoice && openingVoice[0] < openingVoice[1], 'mobile capsule expands when recording begins');
-    const duringVoice = await button('发送消息').boundingBox();
-    assert(Math.abs(beforeVoice.x - duringVoice.x) < 1, 'the send button stays on the right');
-    await button('停止录音并识别').waitFor();
-    await button('取消语音输入').tap();
-    assert.equal(await field.inputValue(), '前后');
-    assert.equal(voicePosts, 0);
-    await page.keyboard.press('Control+Shift+Space');
-    await button('停止录音并识别').waitFor();
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(() => document.querySelector('.assistant-composer textarea').value === '前语音转写结果后');
-    assert.equal(voicePosts, 1);
-    assert.deepEqual(await page.evaluate(() => window.__voiceFormat), { riff: 'RIFF', wave: 'WAVE', sampleRate: 16000 });
-    assert((await page.evaluate(() => window.__voiceStops)) >= 2);
-    assert.equal(requests.length, validationRequests, 'voice transcription never sends the draft automatically');
+    assert.equal(await button('开始语音输入').count(), 0);
 
     await send('第一条真实对话');
     await page
@@ -350,6 +263,41 @@ export async function checkLiveAssistant(browser, origin, options) {
     );
     assert.equal(await bubble.getByRole('link', { name: '危险链接' }).count(), 0);
     assert.deepEqual(imageRequests, [], 'model content cannot load embedded remote images');
+    const beforeFiles = requests.length;
+    let uploads = 0;
+    await page.route('https://api.deepseek.com/files', async (route) => {
+      const request = route.request();
+      uploads++;
+      assert.equal((await request.allHeaders()).authorization, `Bearer ${fixtureKey}`);
+      assert.match(request.postData(), /text_recognition/);
+      assert.match(request.postData(), /3600/);
+      await route.fulfill({ json: { id: 'file-api-fixture-document' } });
+    });
+    await headerModel.selectOption('deepseek-flash');
+    await button('添加附件').tap();
+    const attachmentSheet = page.getByRole('dialog', { name: '添加附件' });
+    await attachmentSheet.getByRole('button', { name: '添加图片' }).waitFor();
+    await attachmentSheet.locator('input[accept="image/*"]').setInputFiles({
+      name: '截图.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8kQAAAAASUVORK5CYII=', 'base64'),
+    });
+    await attachmentSheet.waitFor({ state: 'detached' });
+    await button('添加附件').tap();
+    await attachmentSheet.getByRole('button', { name: '添加文件' }).waitFor();
+    await attachmentSheet.locator('input:not([accept="image/*"])').setInputFiles([
+      { name: '计划.txt', mimeType: 'text/plain', buffer: Buffer.from('工作台文件内容') },
+      { name: '说明.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 fixture') },
+    ]);
+    await attachmentSheet.waitFor({ state: 'detached' });
+    assert.equal(uploads, 0);
+    assert.equal(requests.length, beforeFiles);
+    await button('发送消息').tap();
+    await page.getByText('已收到附件。', { exact: true }).waitFor();
+    assert.equal(uploads, 1);
+    const content = requests.at(-1).input.messages.at(-1).content;
+    assert(content.some((part) => part.type === 'image_url' && part.image_url.url.startsWith('data:image/png;base64,')));
+    assert(content.some((part) => part.type === 'text' && part.text.includes('工作台文件内容')));
+    assert(content.some((part) => part.type === 'file' && part.file_id === 'file-api-fixture-document'));
     await button('新建对话').tap();
     await page.getByRole('heading', { name: '今天想安排什么？' }).waitFor();
     await send('要删除的对话');
@@ -424,7 +372,11 @@ export async function checkLiveAssistant(browser, origin, options) {
       animation.currentTime = Number(animation.effect.getTiming().duration) / 2;
       const style = getComputedStyle(track);
       const matrix = new DOMMatrixReadOnly(style.transform);
-      const sample = { x: matrix.m41, y: matrix.m42, scale: matrix.a, filter: style.filter };
+      const followingTrack = track.parentElement.nextElementSibling.querySelector('.assistant-history-slide');
+      const sample = {
+        x: matrix.m41, y: matrix.m42, scale: matrix.a, filter: style.filter,
+        divider: style.boxShadow, followingDivider: getComputedStyle(followingTrack).boxShadow,
+      };
       animation.play();
       return sample;
     });
@@ -433,6 +385,9 @@ export async function checkLiveAssistant(browser, origin, options) {
         slide.scale < 1 && slide.scale > 0.94 && slide.filter.startsWith('blur('),
       'deleted row sinks, shrinks and blurs without horizontal movement',
     );
+    assert.match(slide.divider, /0px -1px/);
+    assert.match(slide.divider, /inset/);
+    assert.equal(slide.followingDivider, 'none');
     await row(secondId).waitFor({ state: 'detached' });
     assert(
       (await row(firstId).evaluate((element) => element.offsetTop)) < beforeReplacement,

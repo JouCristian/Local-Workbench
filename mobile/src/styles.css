@@ -784,9 +784,25 @@ img {
 }
 
 .tab-icon svg {
+  grid-area: 1 / 1;
   width: 25px;
   height: 25px;
 }
+
+.tab-icon-fill {
+  clip-path: inset(100% 0 0);
+  color: var(--accent);
+  transition: clip-path 320ms var(--ease-ios-decel);
+}
+.tab-link[aria-current] .tab-icon-fill { clip-path: inset(0); }
+.tab-icon-fill > * { stroke: none; }
+.tab-link[data-tab='today'] .tab-icon-fill path:last-child,
+.tab-link[data-tab='schedule'] .tab-icon-fill rect,
+.tab-link[data-tab='assistant'] .tab-icon-fill path:first-child,
+.tab-link[data-tab='me'] .tab-icon-fill circle:last-child { fill: currentColor; }
+.tab-link[data-tab='today'] .tab-icon-fill path:first-child,
+.tab-link[data-tab='schedule'] .tab-icon-fill path:nth-of-type(n+3),
+.tab-link[data-tab='me'] .tab-icon-fill :is(path, circle:first-of-type) { stroke: var(--bg-chrome); }
 
 .tab-label {
   font-size: 0.65625rem;
@@ -808,29 +824,7 @@ img {
   transition-duration: 60ms;
 }
 
-.tab-bar[data-animate-tab] .tab-link[aria-current] svg {
-  animation: tab-icon-select 360ms var(--ease-ios-in-out);
-}
-
-.tab-link[data-tab='schedule'] {
-  --tab-icon-turn: -9deg;
-}
-
-.tab-link[data-tab='assistant'] {
-  --tab-icon-turn: 16deg;
-}
-
-@keyframes tab-icon-select {
-  42% {
-    transform: translateY(-2px) rotate(var(--tab-icon-turn, 0deg)) scale(1.16);
-  }
-  74% {
-    transform: translateY(0) scale(0.97);
-  }
-  100% {
-    transform: none;
-  }
-}
+:root:is([data-reduced-motion], [data-page-transition='off']) .tab-icon-fill { transition: none; }
 
 /* Landscape / compact height */
 @media (max-height: 500px) {
@@ -872,7 +866,6 @@ img {
   }
 }
 
-:root[data-reduced-motion] .tab-bar[data-animate-tab] .tab-link[aria-current] svg,
 :root[data-reduced-motion] .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] .tab-bar {
   animation: none;
 }
@@ -897,7 +890,6 @@ img {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tab-bar[data-animate-tab] .tab-link[aria-current] svg,
   .app-frame[data-screen='assistant'][data-assistant-keyboard-motion] .tab-bar {
     animation: none;
   }
@@ -909,6 +901,7 @@ img {
   .page-heading,
   .tab-indicator,
   .tab-link,
+  .tab-icon-fill,
   .action-row,
   .quiet-link,
   .icon-link,

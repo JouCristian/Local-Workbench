@@ -623,9 +623,9 @@ try {
   ]);
   assert.equal(
     await tab('AI 助手')
-      .locator('svg')
-      .evaluate((svg) => getComputedStyle(svg).animationName),
-    'tab-icon-select',
+      .locator('.tab-icon-fill')
+      .evaluate((svg) => getComputedStyle(svg).transitionProperty),
+    'clip-path',
   );
   // Change direction before the indicator settles and let it reach the last selection.
   await tab('日程').tap();
@@ -800,7 +800,7 @@ try {
   assert.equal(await currentScreen.evaluate((screen) => screen.getAnimations().length), 0);
   assert.equal(
     await tab('工作台')
-      .locator('svg')
+      .locator('.tab-icon-fill')
       .evaluate((svg) => getComputedStyle(svg).animationName),
     'none',
   );

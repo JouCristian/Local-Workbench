@@ -3,6 +3,7 @@ import type { Schedule, Task } from '../../src/domain/model';
 export const minutesPerDay = 1440;
 export const pixelsPerHour = 72;
 export const hitHeight = 44;
+export const scheduleCardHeight = 48;
 export const clockMinutes = (value: string) =>
   Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
 export const clockLabel = (minute: number) =>
@@ -48,7 +49,10 @@ export function layoutDay(schedules: Schedule[], tasks: Task[]) {
     if (top >= groupEnd) closeGroup();
     let lane = bounds.findIndex((bottom) => bottom <= top);
     if (lane === -1) lane = bounds.length;
-    const bottom = top + Math.max(hitHeight, clockPixels(entry.end - entry.start));
+    const bottom = top + Math.max(
+      entry.kind === 'schedule' ? scheduleCardHeight : hitHeight,
+      clockPixels(entry.end - entry.start),
+    );
     bounds[lane] = bottom;
     groupEnd = Math.max(groupEnd, bottom);
     layout.push({ ...entry, lane, lanes: 1 });

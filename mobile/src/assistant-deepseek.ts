@@ -1,5 +1,5 @@
 export const deepSeekModels = [
-  { id: 'deepseek-flash', label: 'DeepSeek Flash', capability: '可识别图片（Windows）' },
+  { id: 'deepseek-flash', label: 'DeepSeek Flash', capability: '可识别图片' },
   { id: 'deepseek-v4-pro', label: 'DeepSeek Pro', capability: null },
 ] as const;
 export type DeepSeekModel = (typeof deepSeekModels)[number]['id'];
@@ -7,8 +7,13 @@ export type DeepSeekSession = { key: string; model: DeepSeekModel };
 export type DeepSeekToolCall = {
   id: string; type: 'function'; function: { name: string; arguments: string };
 };
+export type DeepSeekContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } }
+  | { type: 'file'; file_id: string };
 export type DeepSeekMessage =
-  | { role: 'user' | 'system'; content: string }
+  | { role: 'user'; content: string | DeepSeekContentPart[] }
+  | { role: 'system'; content: string }
   | { role: 'assistant'; content: string | null; tool_calls?: DeepSeekToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type DeepSeekTool = {
@@ -24,6 +29,7 @@ export const deepSeekFailureText = {
   offline: '无法连接 DeepSeek，请检查网络后重试。',
   timeout: '等待 DeepSeek 回复超时。',
   unavailable: 'DeepSeek 暂时无法完成请求。',
+  attachment: '无法读取附件。请检查格式，文本文件需使用 UTF-8 编码。',
   interrupted: 'DeepSeek 连接提前结束，已保留收到的内容。',
   length: '回复达到长度上限。',
   filtered: 'DeepSeek 结束了本次回复。',

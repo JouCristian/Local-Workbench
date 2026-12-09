@@ -24,6 +24,7 @@ import {
   type Project,
 } from '../../src/domain/model';
 import { AgendaWeek } from './AgendaWeek';
+import { AgendaCollection } from './AgendaCollection';
 import { calendarMotionReduced } from './use-calendar-pager';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { MobileSheet } from './MobileSheet';
@@ -40,6 +41,7 @@ import {
   hitHeight,
   layoutDay,
   minutesPerDay,
+  scheduleCardHeight,
   timelineHeight,
 } from './schedule-layout';
 import type { WorkspaceChange } from './workspace-edit';
@@ -115,6 +117,8 @@ export function SchedulePage({
   workspace,
   onEdit,
   restoredScroll,
+  archiveOpen,
+  onCloseArchive,
 }: {
   date: string;
   today: string;
@@ -123,11 +127,14 @@ export function SchedulePage({
   workspace: WorkspaceView;
   onEdit: (target: EditorTarget, scrollTop: number) => void;
   restoredScroll?: number;
+  archiveOpen: boolean;
+  onCloseArchive: () => void;
 }) {
   const [sampleDate] = useState(() => demoDate(today));
   const sample = useMemo(() => scheduleDemo(sampleDate), [sampleDate]);
   const demo = workspace.phase === 'demo';
   const data = demo ? sample : (workspace.data ?? emptyWorkspace);
+  const allData = workspace.allData ?? data;
   const commit = workspace.commit;
   const canWrite = !!commit && workspace.phase !== 'loading' && workspace.phase !== 'error';
   const marks = useMemo(() => dateMarks(data), [data]);
@@ -144,8 +151,9 @@ export function SchedulePage({
   const feedback = useSaveFeedback();
   const deleteFeedback = useSaveFeedback(true);
   const [deletedDetail, setDeletedDetail] = useState<Entry['item']>();
+  const [archiving, setArchiving] = useState(false);
   const deleted = deletedDetail !== undefined;
-  const busy = feedback.phase !== null || deleteFeedback.phase !== null;
+  const busy = archiving || feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
   const scroll = useRef<HTMLDivElement>(null);
@@ -330,16 +338,18 @@ export function SchedulePage({
     setOpen(entry);
   }
 
-  const liveDetail =
-    open &&
-    (open.kind === 'schedule'
-      ? schedules.find(({ id }) => id === open.item.id)
-      : open.kind === 'deadline'
-        ? taskById.get(open.item.id)
-        : open.kind === 'project'
-          ? data.projects.find(({ id }) => id === open.item.id)
-          : events.find(({ id }) => id === open.item.id));
+  const archiveTarget = open?.kind === 'deadline'
+    ? allData.tasks.find(({ id }) => id === open.item.id)
+    : open?.kind === 'project'
+      ? allData.projects.find(({ id }) => id === open.item.id)
+      : undefined;
+  const liveDetail = open?.kind === 'schedule'
+    ? schedules.find(({ id }) => id === open.item.id)
+    : open?.kind === 'event' || open?.kind === 'rest'
+      ? events.find(({ id }) => id === open.item.id)
+      : archiveTarget;
   const detail = deletedDetail ?? liveDetail ?? open?.item;
+  const archived = Boolean(archiveTarget?.archived_at);
   const task =
     detail &&
     ('task_id' in detail
@@ -347,8 +357,30 @@ export function SchedulePage({
       : isTask(detail)
         ? detail
         : undefined);
-  const project = task && data.projects.find(({ id }) => id === task.project_id);
-  const stage = task && data.stages.find(({ id }) => id === task.stage_id);
+  const project = task && allData.projects.find(({ id }) => id === task.project_id);
+  const stage = task && allData.stages.find(({ id }) => id === task.stage_id);
+
+  async function changeArchive(close: () => void) {
+    if (!commit || !archiveTarget || writePending.current) return;
+    writePending.current = true;
+    setArchiving(true);
+    setError('');
+    try {
+      const now = new Date().toISOString();
+      const fields = { archived_at: archived ? null : now, updated_at: now };
+      const change: WorkspaceChange = isTask(archiveTarget)
+        ? { table: 'tasks', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } }
+        : { table: 'projects', expected: archiveTarget.updated_at, record: { ...archiveTarget, ...fields } };
+      await commit([change]);
+      setNotice(archived ? '已取消归档' : '已归档');
+      close();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '归档状态更新失败，请重试。');
+    } finally {
+      writePending.current = false;
+      setArchiving(false);
+    }
+  }
 
   async function deleteEntry(change: WorkspaceChange, receipt: Entry['item']) {
     if (!commit || writePending.current) return;
@@ -477,6 +509,7 @@ export function SchedulePage({
                     ? deadlineTone(entry.item, today, nowLabel)
                     : scheduleTone(entry.item, related);
                 const height = clockPixels(entry.end - entry.start);
+                const minimum = entry.kind === 'schedule' ? scheduleCardHeight : hitHeight;
                 const status =
                   entry.kind === 'schedule' && entry.item.completed_at
                     ? '已执行'
@@ -498,13 +531,13 @@ export function SchedulePage({
                     key={entry.item.id}
                     className="agenda-entry"
                     data-tone={tone}
-                    data-compact={height < hitHeight || undefined}
+                    data-compact={height < minimum || undefined}
                     data-kind={entry.kind}
                     aria-label={`${entry.item.title}，${time}，${status}`}
                     style={
                       {
                         top: clockPixels(entry.start),
-                        height: Math.max(height, hitHeight),
+                        height: Math.max(height, minimum),
                         '--agenda-lane': entry.lane,
                         '--agenda-lane-count': entry.lanes,
                         '--agenda-entry-height': `${height}px`,
@@ -617,39 +650,22 @@ export function SchedulePage({
         </MobileSheet>
       )}
 
-      {active && menu === 'library' && (
+      {active && (archiveOpen || menu === 'library') && (
         <MobileSheet
-          title="任务与项目"
+          title={archiveOpen ? '归档' : '任务与项目'}
           subtitle={demo ? '演示数据' : null}
-          onDismiss={() => setMenu(null)}
+          kind="agenda-collection"
+          onDismiss={archiveOpen ? onCloseArchive : () => setMenu(null)}
           swipeToClose
         >
           {(close) => (
-            <div className="agenda-actions">
-              {!data.tasks.length && !data.projects.length && <p>暂无任务或项目</p>}
-              {data.projects.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  onClick={() => close(() => showDetail({ kind: 'project', item }))}
-                >
-                  <Folder aria-hidden="true" />
-                  <span>{item.title}</span>
-                  <ChevronRight aria-hidden="true" />
-                </button>
-              ))}
-              {data.tasks.map((item) => (
-                <button
-                  type="button"
-                  key={item.id}
-                  onClick={() => close(() => showDetail({ kind: 'deadline', item }))}
-                >
-                  <SquareCheck aria-hidden="true" />
-                  <span>{item.title}</span>
-                  <ChevronRight aria-hidden="true" />
-                </button>
-              ))}
-            </div>
+            <AgendaCollection
+              archived={archiveOpen}
+              tasks={archiveOpen ? allData.tasks.filter((item) => item.archived_at) : data.tasks}
+              projects={archiveOpen ? allData.projects.filter((item) => item.archived_at) : data.projects}
+              onTask={(item) => close(() => showDetail({ kind: 'deadline', item }))}
+              onProject={(item) => close(() => showDetail({ kind: 'project', item }))}
+            />
           )}
         </MobileSheet>
       )}
@@ -723,7 +739,7 @@ export function SchedulePage({
                 )}
               </dl>
               {detail.notes && <p className="agenda-notes">{detail.notes}</p>}
-              {open.kind === 'project' &&
+              {!archived && open.kind === 'project' &&
                 data.stages
                   .filter((item) => item.project_id === detail.id)
                   .map((item) => (
@@ -739,7 +755,7 @@ export function SchedulePage({
                       {item.title} · {formatDate(item.start_date)}–{formatDate(item.end_date)}
                     </button>
                   ))}
-              {!deleted && ('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
+              {!deleted && !archived && ('period' in detail ? canWrite || demo : isTask(detail) && canWrite) && (
                 <button
                   type="button"
                   className="workbench-detail-button me-avatar-action"
@@ -807,7 +823,7 @@ export function SchedulePage({
                   </SaveFeedbackContent>
                 </button>
               )}
-              {canWrite && !deleted && (
+              {canWrite && !deleted && !archived && (
                 <button
                   type="button"
                   className="workbench-detail-button"
@@ -827,7 +843,7 @@ export function SchedulePage({
                   编辑{entryNames[open.kind]}
                 </button>
               )}
-              {open.kind === 'project' && canWrite && (
+              {open.kind === 'project' && canWrite && !archived && (
                 <button
                   type="button"
                   className="workbench-detail-button"
@@ -837,7 +853,12 @@ export function SchedulePage({
                   新建阶段
                 </button>
               )}
-              {(canWrite || deleted) && open.kind !== 'project' && (
+              {canWrite && !deleted && archiveTarget && (
+                <button type="button" className="workbench-detail-button" disabled={busy} onClick={() => void changeArchive(close)}>
+                  {archiving ? '正在保存…' : archived ? '取消归档' : `归档${entryNames[open.kind]}`}
+                </button>
+              )}
+              {(canWrite || deleted) && !archived && open.kind !== 'project' && (
                 <button
                   type="button"
                   className="agenda-delete me-avatar-action"

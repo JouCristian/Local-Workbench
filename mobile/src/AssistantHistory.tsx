@@ -11,6 +11,11 @@ import {
 
 const revealWidth = 144;
 
+function threadTitle(thread: AssistantThread) {
+  const first = thread.messages[0];
+  return first.text || (first.role === 'user' ? first.attachments?.[0] : undefined) || '新对话';
+}
+
 function HistoryRow({
   thread,
   selected,
@@ -51,7 +56,7 @@ function HistoryRow({
   } | null>(null);
   const latest = useRef({ open, toggle, onDeleteReady, onDeparted });
   const ignoreClick = useRef(false);
-  const title = thread.messages[0].text;
+  const title = threadTitle(thread);
   const pinned = Boolean(thread.pinnedAt);
 
   const position = (offset: number) => `translate3d(${offset}px, 0, 0)`;
@@ -353,7 +358,7 @@ export function AssistantHistory({
         <p className="assistant-sheet-note">发送第一条消息后，对话会显示在这里。</p>
       )}
       {target && (
-        <AssistantDeleteDialog title={target.messages[0].text} onSettled={resolveDelete} />
+        <AssistantDeleteDialog title={threadTitle(target)} onSettled={resolveDelete} />
       )}
     </>
   );

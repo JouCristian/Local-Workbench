@@ -15,6 +15,7 @@ export const emptyWorkspace: Data = {
 export type WorkspaceView = {
   phase: 'demo' | 'loading' | 'account' | 'empty' | 'ready' | 'offline' | 'error';
   data?: Data;
+  allData?: Data;
   syncedAt?: string;
   inspect?: (signal: AbortSignal) => Promise<WorkspaceSnapshot>;
   commit?: (
@@ -89,6 +90,7 @@ export function useCloudWorkspace(
               view: {
                 phase: 'ready',
                 data: activeData(receipt.workspace),
+                allData: receipt.workspace,
                 syncedAt: receipt.synced_at,
               },
             };
@@ -156,6 +158,7 @@ export function useCloudWorkspace(
           view: {
             phase: 'ready',
             data: activeData(receipt.workspace),
+            allData: receipt.workspace,
             syncedAt: receipt.synced_at,
           },
         };

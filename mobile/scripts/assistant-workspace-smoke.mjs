@@ -136,7 +136,7 @@ export async function checkWorkspaceAssistant(
       .getByRole('button', { name: enabled ? /^读工作台数据/ : /^不读工作台数据/ })
       .click();
     await sheet.waitFor({ state: 'hidden' });
-    assert.equal(await mode.getAttribute('aria-pressed'), String(enabled));
+    await mode.and(page.locator(`[aria-pressed="${enabled}"]`)).waitFor();
   }
   await send('读取关闭时测试', '关闭时无法查询工作台。');
   await setMode(true);

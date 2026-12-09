@@ -6,7 +6,7 @@ import { operationSchema } from './assistant-operations';
 export const deepSeekHistoryKey = 'workbench:mobile-assistant-deepseek:v1';
 
 const messageSchema = z.discriminatedUnion('role', [
-  z.object({ id: z.string(), at: z.iso.datetime(), role: z.literal('user'), text: z.string() }),
+  z.object({ id: z.string(), at: z.iso.datetime(), role: z.literal('user'), text: z.string(), attachments: z.array(z.string()).max(4).optional() }),
   z.object({
     id: z.string(),
     at: z.iso.datetime(),
@@ -51,6 +51,7 @@ export function beginAssistantReply(
   threadId: string,
   requestId: string,
   text: string,
+  attachments?: string[],
 ): { store: AssistantStore; reply: AssistantReply; userId: string } {
   const thread = store.threads.find(({ id }) => id === threadId);
   const at = new Date().toISOString();
@@ -58,7 +59,7 @@ export function beginAssistantReply(
   const userId = crypto.randomUUID();
   const messages: AssistantMessage[] = [
     ...(thread?.messages ?? []),
-    { id: userId, at, role: 'user', text },
+    { id: userId, at, role: 'user', text, attachments },
     { ...reply, incomplete: 'interrupted' },
   ];
   return {
@@ -87,10 +88,11 @@ export function deepSeekContext(
     const user = messages[i - 1];
     if (reply.role !== 'assistant' || reply.incomplete || !reply.text || user.role !== 'user' || (!allowWorkspace && reply.workspaceContext))
       continue;
-    remaining -= reply.text.length + user.text.length;
+    const input = user.attachments?.length ? `${user.text}\n[附件：${user.attachments.join('、')}]` : user.text;
+    remaining -= reply.text.length + input.length;
     if (remaining < 0) break;
     context.unshift(
-      { role: 'user', content: user.text },
+      { role: 'user', content: input },
       { role: 'assistant', content: reply.text },
     );
     i--;
