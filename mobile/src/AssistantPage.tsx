@@ -96,6 +96,7 @@ const ChatMessage = memo(function ChatMessage({
   openCard,
   morphing,
   holdReply,
+  onRetry,
 }: {
   message: AssistantMessage;
   animate: boolean;
@@ -104,6 +105,7 @@ const ChatMessage = memo(function ChatMessage({
   openCard: (id: string) => void;
   morphing?: boolean;
   holdReply?: boolean;
+  onRetry?: () => void;
 }) {
   if (message.role === 'user') {
     return (
@@ -143,11 +145,16 @@ const ChatMessage = memo(function ChatMessage({
           {!holdReply && !progress && message.incomplete && (
             <p className="assistant-reply-status">
               {message.incomplete === 'failed'
-                ? Object.hasOwn(deepSeekFailureText, message.failure ?? '')
+                ? message.failure === 'interrupted' && !message.text.trim()
+                  ? 'DeepSeek 未返回完整回复，请重试。'
+                  : Object.hasOwn(deepSeekFailureText, message.failure ?? '')
                   ? deepSeekFailureText[message.failure as DeepSeekFailureCode]
                   : deepSeekFailureText.interrupted
                 : incompleteLabels[message.incomplete]}
             </p>
+          )}
+          {!holdReply && !progress && onRetry && (
+            <button type="button" className="assistant-retry" onClick={onRetry}>重试回复</button>
           )}
           {!holdReply && cards?.map((operation) => (
             <AssistantOperationCard key={operation.id} operation={operation} onOpen={() => openCard(operation.id)} />
@@ -418,7 +425,7 @@ export function AssistantPage({
     const reply = run.reply;
     if (reply) {
       const result: AssistantReply = incomplete
-        ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text, incomplete, failure }
+        ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text || reply.text, incomplete, failure }
         : reply;
       update(
         (current) => {
@@ -492,7 +499,13 @@ export function AssistantPage({
       (result) => {
         if (!current() || !run.reply) return;
         run.result = result;
-        run.reply = { ...run.reply, text: result.text, workspaceContext: readWorkspace || undefined };
+        run.reply = {
+          id: run.reply.id,
+          at: run.reply.at,
+          role: 'assistant',
+          text: result.text,
+          workspaceContext: readWorkspace || undefined,
+        };
         complete(threadId, run);
       },
       (error: unknown) => {
@@ -519,6 +532,19 @@ export function AssistantPage({
       }),
       true,
     );
+  }
+
+  function retryReply() {
+    if (!active || !deepSeek || !session || voice.busy || document.hidden || starting.current || runs.current.has(session.id)) return;
+    const reply = session.messages.at(-1);
+    const prompt = session.messages.at(-2);
+    if (reply?.role !== 'assistant' || !reply.incomplete || prompt?.role !== 'user') return;
+    const before = { ...session, messages: session.messages.slice(0, -2) };
+    const run: AssistantRun = { id: reply.id, text: '', reply };
+    runs.current.set(session.id, run);
+    setNotice('');
+    setProgress((state) => ({ ...state, [reply.id]: { phase: 'waiting', text: '' } }));
+    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, readWorkspace), session.memory, session.operations);
   }
 
   function removeThread(id: string) {
@@ -773,6 +799,10 @@ export function AssistantPage({
                       progress={progress[message.id]}
                       morphing={sentMorph?.id === message.id}
                       holdReply={sentMorph?.reply === message.id}
+                      onRetry={deepSeek && !activeRun && !voice.busy && index === session.messages.length - 1 &&
+                        message.role === 'assistant' && (message.incomplete === 'interrupted' ||
+                          (message.incomplete === 'failed' && ['interrupted', 'offline', 'timeout', 'unavailable'].includes(message.failure ?? '')))
+                        ? retryReply : undefined}
                       cards={cardsByMessage.get(message.id)}
                       openCard={openCard}
                     />

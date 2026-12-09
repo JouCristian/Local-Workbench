@@ -21,13 +21,15 @@ const suggestions = [
 ] as const;
 
 const icons = [ListChecks, CalendarDays, Milestone] as const;
-const resting = { opacity: 1, filter: 'blur(0)', transform: 'scale(1)' };
+const sizingLabels = icons.map((_, index) => suggestions.reduce<string>((longest, batch) =>
+  batch[index][0].length > longest.length ? batch[index][0] : longest, ''));
+const resting = { opacity: 1, filter: 'blur(0)' };
 const exitFrames = [
   resting,
-  { opacity: 0.7, filter: 'blur(2.5px)', transform: 'scale(0.975)', offset: 0.55 },
-  { opacity: 0, filter: 'blur(7px)', transform: 'scale(0.95)' },
+  { opacity: 0.7, filter: 'blur(2.5px)', offset: 0.55 },
+  { opacity: 0, filter: 'blur(7px)' },
 ];
-const enterFrames = [{ opacity: 0, filter: 'blur(3px)', transform: 'scale(0.95)' }, resting];
+const enterFrames = [{ opacity: 0, filter: 'blur(3px)' }, resting];
 
 export function AssistantSuggestions({ onChoose }: { onChoose: (text: string) => void }) {
   const group = useRef<HTMLDivElement>(null);
@@ -54,15 +56,20 @@ export function AssistantSuggestions({ onChoose }: { onChoose: (text: string) =>
       return;
     }
     const easing = getComputedStyle(list).getPropertyValue('--ease-ios-in-out').trim();
-    const animations = Array.from(list.querySelectorAll(':scope > button'), (button, index) =>
-      button.animate(out ? exitFrames : enterFrames, {
-        id: `assistant-suggestion-refresh-${phase}`,
+    const animations = Array.from(list.querySelectorAll(':scope > button'), (button, index) => {
+      const timing = {
         duration: out ? 650 : 460,
         delay: out ? 0 : index * 65,
         easing,
-        fill: 'both',
-      }),
-    );
+        fill: 'both' as const,
+      };
+      const id = `assistant-suggestion-refresh-${phase}`;
+      const fade = button.animate(out ? exitFrames : enterFrames, { ...timing, id });
+      const surface = button.querySelector('.assistant-suggestion-surface');
+      const frames = [{ transform: 'scale(1)' }, { transform: 'scale(.95)' }];
+      const scale = surface?.animate(out ? frames : frames.reverse(), { ...timing, id: `${id}-surface` });
+      return scale ? [fade, scale] : [fade];
+    }).flat();
     void Promise.all(animations.map(({ finished }) => finished)).then(complete, () => {
       if (current) setPhase('idle');
     });
@@ -82,9 +89,13 @@ export function AssistantSuggestions({ onChoose }: { onChoose: (text: string) =>
       {suggestions[batch].map(([label, prompt], index) => {
         const Icon = icons[index];
         return (
-          <button type="button" key={label} disabled={phase !== 'idle'} onClick={() => onChoose(prompt)}>
+          <button type="button" key={index} disabled={phase !== 'idle'} onClick={() => onChoose(prompt)}>
+            <span className="assistant-suggestion-surface" aria-hidden="true" />
             <Icon aria-hidden="true" />
-            <span>{label}</span>
+            <span className="assistant-suggestion-label">
+              <span aria-hidden="true">{sizingLabels[index]}</span>
+              <span>{label}</span>
+            </span>
             <ArrowUpRight aria-hidden="true" />
           </button>
         );

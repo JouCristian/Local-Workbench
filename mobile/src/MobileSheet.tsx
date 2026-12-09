@@ -21,7 +21,7 @@ export function MobileSheet({
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
   withinTodos?: boolean;
-  kind?: 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'assistant-operation';
+  kind?: 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'assistant-operation' | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   sizeKey?: string;

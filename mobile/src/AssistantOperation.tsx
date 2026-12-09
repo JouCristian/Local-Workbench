@@ -3,7 +3,6 @@ import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react';
 import { actionNames, changedFields, fieldNames, tableNames } from '../../src/domain/agent';
 import { periodLabels, priorityLabels, statusLabels, type Data } from '../../src/domain/model';
 import { MobileSheet } from './MobileSheet';
-import { Crossfade } from './Crossfade';
 import { FogSwap } from './FogSwap';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { businessFields, type MobileOperation, type OperationAction } from './assistant-operations';
@@ -118,156 +117,44 @@ export function AssistantOperationDetails({
       setBusy(false);
     }
   }
+  const previewNote = (!edits && error) || operation.note;
   return (
-    <MobileSheet
-      title={operation.title}
-      subtitle={labels[operation.state]}
-      kind="assistant-operation"
-      sizeKey={`${Boolean(edits)}:${operation.state}:${showCancelSave}:${error || operation.note}`}
-      swipeToClose
-      onDismiss={onClose}
-      dismissDisabled={locked}
-    >
-      <Crossfade view={edits ? 'editor' : 'preview'} className="assistant-operation-view">
-        {edits ? (
-          <div className="assistant-operation-items">
-            {edits.map((action, index) => {
-              if (action.action !== 'create' && action.action !== 'update') return null;
-              const row = operation.items.find((item) => item.key === action.key && !item.affected);
-              const editable = businessFields[action.table].filter(
-                (field) => !field.endsWith('_id') && field !== 'completed_at',
-              );
-              return (
-                <fieldset key={action.key} disabled={locked}>
-                  <legend>{row?.after?.title ?? tableNames[action.table]}</legend>
-                  {editable.map((field) => {
-                    const content = Object.hasOwn(action.fields ?? {}, field)
-                      ? action.fields?.[field]
-                      : row?.after?.[field];
-                    const set = (text: string) =>
-                      setEdits(
-                        (current) =>
-                          current?.map((entry, i) =>
-                            i === index
-                              ? {
-                                  ...entry,
-                                  fields: {
-                                    ...entry.fields,
-                                    [field]:
-                                      text || (field === 'notes' || field === 'title' ? '' : null),
-                                  },
-                                  ...(field === 'due_date' ? { shift_due_days: undefined } : {}),
-                                }
-                              : entry,
-                          ) ?? null,
-                      );
-                    const options =
-                      field === 'status'
-                        ? statusLabels
-                        : field === 'priority'
-                          ? priorityLabels
-                          : field === 'period'
-                            ? periodLabels
-                            : field === 'kind'
-                              ? { event: '重要事件', rest: '休息日' }
-                              : null;
-                    return (
-                      <label key={field}>
-                        {fieldNames[field]}
-                        {options ? (
-                          <select
-                            value={content ?? ''}
-                            onChange={(event) => set(event.target.value)}
-                          >
-                            {Object.entries(options).map(([id, label]) => (
-                              <option key={id} value={id}>
-                                {label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : field === 'notes' ? (
-                          <textarea
-                            value={content ?? ''}
-                            maxLength={20000}
-                            onChange={(event) => set(event.target.value)}
-                          />
-                        ) : (
-                          <input
-                            type={
-                              field.endsWith('date')
-                                ? 'date'
-                                : field.endsWith('time')
-                                  ? 'time'
-                                  : 'text'
-                            }
-                            value={content ?? ''}
-                            onChange={(event) => set(event.target.value)}
-                          />
-                        )}
-                      </label>
-                    );
-                  })}
-                </fieldset>
-              );
-            })}
-          </div>
-        ) : (
-          <ul className="assistant-operation-items">
-            {operation.items.map((item) => (
-              <li key={`${item.table}:${item.id}`}>
-                <strong>
-                  {item.affected ? '关联影响 · ' : ''}
-                  {actionNames[item.action]}
-                  {tableNames[item.table]} · {(item.after ?? item.before)?.title}
-                </strong>
-                <dl>
-                  {changedFields(item).map((field) => (
-                    <div key={field}>
-                      <dt>{fieldNames[field]}</dt>
-                      <dd>
-                        {item.before && <span>{value(field, item.before[field])}</span>}
-                        {item.before && item.after && <ArrowRight aria-label="改为" />}
-                        {item.after && <span>{value(field, item.after[field])}</span>}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </li>
-            ))}
-          </ul>
-        )}
-        {(operation.note || error) && (
-          <p className="assistant-sheet-note" role="status">
-            {error || operation.note}
-          </p>
-        )}
+    <>
+      <MobileSheet
+        title={operation.title}
+        subtitle={labels[operation.state]}
+        kind="assistant-operation"
+        sizeKey={JSON.stringify([operation.revision, operation.state, showCancelSave, previewNote])}
+        swipeToClose
+        onDismiss={onClose}
+        dismissDisabled={locked}
+      >
+        <ul className="assistant-operation-items">
+          {operation.items.map((item) => (
+            <li key={`${item.table}:${item.id}`}>
+              <strong>
+                {item.affected ? '关联影响 · ' : ''}
+                {actionNames[item.action]}
+                {tableNames[item.table]} · {(item.after ?? item.before)?.title}
+              </strong>
+              <dl>
+                {changedFields(item).map((field) => (
+                  <div key={field}>
+                    <dt>{fieldNames[field]}</dt>
+                    <dd>
+                      {item.before && <span>{value(field, item.before[field])}</span>}
+                      {item.before && item.after && <ArrowRight aria-label="改为" />}
+                      {item.after && <span>{value(field, item.after[field])}</span>}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </li>
+          ))}
+        </ul>
+        {previewNote && <p className="assistant-sheet-note" role="status">{previewNote}</p>}
         <div className="assistant-operation-controls">
-          {edits ? (
-            <>
-              <button
-                type="button"
-                disabled={locked}
-                onClick={() => {
-                  setEdits(null);
-                  setError('');
-                }}
-              >
-                返回预览
-              </button>
-              <button
-                type="button"
-                disabled={locked}
-                onClick={() =>
-                  void perform(async () => {
-                    await onChange(edits);
-                    setEdits(null);
-                  })
-                }
-              >
-                更新预览
-              </button>
-            </>
-          ) : (operation.state === 'uncertain' || operation.state === 'submitting') &&
+          {(operation.state === 'uncertain' || operation.state === 'submitting') &&
             !feedback.phase ? (
             <button type="button" disabled={busy} onClick={() => void perform(onVerify)}>
               核对保存状态
@@ -302,11 +189,13 @@ export function AssistantOperationDetails({
                 <button
                   type="button"
                   disabled={locked}
-                  onClick={() =>
-                    operation.state === 'conflict'
-                      ? void perform(() => onChange(operation.actions))
-                      : setEdits(operation.actions)
-                  }
+                  onClick={() => {
+                    if (operation.state === 'conflict') void perform(() => onChange(operation.actions));
+                    else {
+                      setError('');
+                      setEdits(operation.actions);
+                    }
+                  }}
                 >
                   {operation.state === 'conflict' ? '重新生成预览' : '编辑草稿'}
                 </button>
@@ -357,7 +246,117 @@ export function AssistantOperationDetails({
             <button type="button" disabled={locked} onClick={() => armCancel(false)}>取消保存</button>
           </div>
         )}
-      </Crossfade>
-    </MobileSheet>
+      </MobileSheet>
+      {edits && (
+        <MobileSheet
+          title="编辑草稿"
+          subtitle={operation.title}
+          kind="assistant-operation-editor"
+          onDismiss={() => {
+            setEdits(null);
+            setError('');
+          }}
+          dismissDisabled={locked}
+          swipeToClose
+        >
+          {(close) => (
+            <>
+              <div className="assistant-operation-items">
+                {edits.map((action, index) => {
+                  if (action.action !== 'create' && action.action !== 'update') return null;
+                  const row = operation.items.find((item) => item.key === action.key && !item.affected);
+                  const editable = businessFields[action.table].filter(
+                    (field) => !field.endsWith('_id') && field !== 'completed_at',
+                  );
+                  return (
+                    <fieldset key={action.key} disabled={locked}>
+                      <legend>{row?.after?.title ?? tableNames[action.table]}</legend>
+                      {editable.map((field) => {
+                        const content = Object.hasOwn(action.fields ?? {}, field)
+                          ? action.fields?.[field]
+                          : row?.after?.[field];
+                        const set = (text: string) =>
+                          setEdits(
+                            (current) =>
+                              current?.map((entry, i) =>
+                                i === index
+                                  ? {
+                                      ...entry,
+                                      fields: {
+                                        ...entry.fields,
+                                        [field]:
+                                          text || (field === 'notes' || field === 'title' ? '' : null),
+                                      },
+                                      ...(field === 'due_date' ? { shift_due_days: undefined } : {}),
+                                    }
+                                  : entry,
+                              ) ?? null,
+                          );
+                        const options =
+                          field === 'status'
+                            ? statusLabels
+                            : field === 'priority'
+                              ? priorityLabels
+                              : field === 'period'
+                                ? periodLabels
+                                : field === 'kind'
+                                  ? { event: '重要事件', rest: '休息日' }
+                                  : null;
+                        const nativeType = field.endsWith('date') ? 'date' : field.endsWith('time') ? 'time' : null;
+                        return (
+                          <label key={field}>
+                            {fieldNames[field]}
+                            {options ? (
+                              <select
+                                value={content ?? ''}
+                                onChange={(event) => set(event.target.value)}
+                              >
+                                {Object.entries(options).map(([id, label]) => (
+                                  <option key={id} value={id}>
+                                    {label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : field === 'notes' ? (
+                              <textarea
+                                value={content ?? ''}
+                                maxLength={20000}
+                                onChange={(event) => set(event.target.value)}
+                              />
+                            ) : nativeType ? (
+                              <span className="schedule-native-field">
+                                <input type={nativeType} value={content ?? ''} onChange={(event) => set(event.target.value)} />
+                              </span>
+                            ) : (
+                              <input value={content ?? ''} onChange={(event) => set(event.target.value)} />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </fieldset>
+                  );
+                })}
+              </div>
+              {error && <p className="assistant-sheet-note" role="status">{error}</p>}
+              <div className="assistant-operation-controls">
+                <button type="button" disabled={locked} onClick={() => close()}>返回预览</button>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() =>
+                    void perform(async () => {
+                      await onChange(edits);
+                      close();
+                    })
+                  }
+                >
+                  更新预览
+                </button>
+              </div>
+            </>
+          )}
+        </MobileSheet>
+      )}
+    </>
   );
 }

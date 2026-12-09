@@ -862,7 +862,7 @@
   border-radius: 9px;
   background: var(--bg-surface-elevated);
 }
-.schedule-editor-form .schedule-native-field input {
+:is(.schedule-editor-form, .assistant-operation-items) .schedule-native-field input {
   -webkit-appearance: none;
   appearance: none;
   inline-size: 0;
@@ -873,12 +873,12 @@
   border: 0;
   background: transparent;
 }
-.schedule-editor-form input:is([type='date'], [type='time'])::-webkit-date-and-time-value {
+.schedule-native-field input::-webkit-date-and-time-value {
   min-inline-size: 0;
   min-height: 1em;
   text-align: start;
 }
-.schedule-editor-form input:is([type='date'], [type='time'])::-webkit-datetime-edit {
+.schedule-native-field input::-webkit-datetime-edit {
   min-inline-size: 0;
   padding: 0;
 }

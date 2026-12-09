@@ -453,19 +453,35 @@ export async function runAssistantAgent({
         throw new Error('该工具不可用。');
     }
   }
+  let retried = false;
   for (let round = 0; round < 8; round++) {
     const repairing = forceQuery;
     forceQuery = false;
     const available = round === 7 ? [] : repairing ? readTools : definitions;
-    const reply = await streamDeepSeek(
+    let hasVisibleText = false;
+    const request = () => streamDeepSeek(
       session,
       messages,
       signal,
-      read && !queried && !changes.size ? () => {} : onDelta,
+      (delta) => {
+        if (read && !queried && !changes.size) return;
+        hasVisibleText ||= Boolean(delta.trim());
+        onDelta(delta);
+      },
       4096,
       available,
       read && (round === 0 || repairing) ? 'required' : 'auto',
     );
+    let reply;
+    try {
+      reply = await request();
+    } catch (error) {
+      if (retried || hasVisibleText || signal.aborted || !navigator.onLine ||
+        !(error instanceof DeepSeekFailure) || !['interrupted', 'offline'].includes(error.code)) throw error;
+      retried = true;
+      onTool('正在重新连接 DeepSeek…');
+      reply = await request();
+    }
     if (!reply.tool_calls) {
       let text = reply.content!;
       const wrongMode = /(?:读取|访问)[^。！？\n]{0,28}(?:关闭状态|处于关闭|目前关闭|当前关闭|已关闭|未开启|尚未开启|未打开)|(?:没有|尚未|未曾)开启[^。！？\n]{0,18}(?:工作台读取|读取工作台)/u.test(text);
@@ -488,31 +504,32 @@ export async function runAssistantAgent({
         presented: [...presented],
       };
     }
-    const call = reply.tool_calls[0];
     messages.push(reply);
-    try {
-      signal.throwIfAborted();
-      if (!available.some(({ function: fn }) => fn.name === call.function.name))
-        throw new Error('当前模式未开放此工具。');
-      const result = await execute(call.function.name, JSON.parse(call.function.arguments));
-      messages.push({
-        role: 'tool',
-        tool_call_id: call.id,
-        content: JSON.stringify({ ok: true, result }),
-      });
-    } catch (error) {
-      signal.throwIfAborted();
-      const detail =
-        error instanceof z.ZodError
-          ? error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('；')
-          : error instanceof Error
-            ? error.message
-            : '工具暂不可用。';
-      messages.push({
-        role: 'tool',
-        tool_call_id: call.id,
-        content: JSON.stringify({ ok: false, error: detail.slice(0, 600) }),
-      });
+    for (const call of reply.tool_calls) {
+      try {
+        signal.throwIfAborted();
+        if (!available.some(({ function: fn }) => fn.name === call.function.name))
+          throw new Error('当前模式未开放此工具。');
+        const result = await execute(call.function.name, JSON.parse(call.function.arguments));
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify({ ok: true, result }),
+        });
+      } catch (error) {
+        signal.throwIfAborted();
+        const detail =
+          error instanceof z.ZodError
+            ? error.issues.map(({ path, message }) => `${path.join('.')}: ${message}`).join('；')
+            : error instanceof Error
+              ? error.message
+              : '工具暂不可用。';
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify({ ok: false, error: detail.slice(0, 600) }),
+        });
+      }
     }
   }
   throw new DeepSeekFailure('interrupted');

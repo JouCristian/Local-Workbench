@@ -55,6 +55,15 @@ type Chunk = {
   choices?: { delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
 };
 
+function completeArguments(raw: string) {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+  } catch {
+    return false;
+  }
+}
+
 export async function streamDeepSeek(
   session: DeepSeekSession,
   messages: DeepSeekMessage[],
@@ -81,16 +90,17 @@ export async function streamDeepSeek(
   const decoder = new TextDecoder();
   let buffer = '';
   let data: string[] = [];
-  let receivedText = false;
+  let eventSize = 0;
   let text = '';
-  const calls: DeepSeekToolCall[] = [];
+  const calls = new Map<number, DeepSeekToolCall>();
   let finish: unknown;
 
   function consumeEvent() {
     const event = data.join('\n');
     data = [];
+    eventSize = 0;
     if (!event) return false;
-    if (event === '[DONE]') return true;
+    if (event.trim() === '[DONE]') return true;
     let chunk: Chunk;
     try {
       chunk = JSON.parse(event);
@@ -102,7 +112,6 @@ export async function streamDeepSeek(
     if (choice?.finish_reason) finish = choice.finish_reason;
     const delta = choice?.delta?.content;
     if (typeof delta === 'string' && delta.length) {
-      receivedText ||= Boolean(delta.trim());
       text += delta;
       if (text.length > 131_072) throw new DeepSeekFailure('length');
       onDelta(delta);
@@ -111,8 +120,10 @@ export async function streamDeepSeek(
     }
     if (tools?.length && Array.isArray(choice?.delta?.tool_calls)) {
       for (const part of choice.delta.tool_calls) {
-        if (part?.index !== 0) throw new DeepSeekFailure('interrupted');
-        const call = calls[0] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
+        const index = part?.index;
+        if (!Number.isInteger(index) || index < 0 || index >= 8) throw new DeepSeekFailure('interrupted');
+        const call = calls.get(index) ?? { id: '', type: 'function' as const, function: { name: '', arguments: '' } };
+        calls.set(index, call);
         if (typeof part.id === 'string') call.id += part.id;
         if (typeof part.function?.name === 'string') call.function.name += part.function.name;
         if (typeof part.function?.arguments === 'string') call.function.arguments += part.function.arguments;
@@ -120,6 +131,16 @@ export async function streamDeepSeek(
           throw new DeepSeekFailure('length');
       }
       startTimeout();
+    }
+    return Boolean(finish);
+  }
+
+  function consumeLine(line: string) {
+    if (line === '') return consumeEvent();
+    if (line.startsWith('data:')) {
+      eventSize += line.length + 1;
+      if (eventSize > 262_144) throw new DeepSeekFailure('length');
+      data.push(line.slice(5).trimStart());
     }
     return false;
   }
@@ -154,24 +175,33 @@ export async function streamDeepSeek(
       controller.signal.throwIfAborted();
       buffer += decoder.decode(part.value, { stream: !part.done });
       if (buffer.length > 262_144) throw new DeepSeekFailure('interrupted');
-      let lineEnd = buffer.indexOf('\n');
-      while (lineEnd >= 0) {
-        const line = buffer.slice(0, lineEnd).replace(/\r$/, '');
-        buffer = buffer.slice(lineEnd + 1);
-        if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-        if (line === '' && consumeEvent()) {
-          done = true;
-          break;
-        }
-        lineEnd = buffer.indexOf('\n');
+      while (!done) {
+        const lineEnd = buffer.search(/[\r\n]/);
+        if (lineEnd < 0) break;
+        const cr = buffer[lineEnd] === '\r';
+        if (cr && lineEnd === buffer.length - 1 && !part.done) break;
+        const delimiter = cr && buffer[lineEnd + 1] === '\n' ? 2 : 1;
+        const line = buffer.slice(0, lineEnd);
+        buffer = buffer.slice(lineEnd + delimiter);
+        done = consumeLine(line);
       }
-      if (part.done && !done) throw new DeepSeekFailure('interrupted');
+      if (part.done && !done) {
+        if (buffer) consumeLine(buffer);
+        if (data.length) consumeEvent();
+        break;
+      }
     }
     if (finish === 'length') throw new DeepSeekFailure('length');
     if (finish === 'content_filter') throw new DeepSeekFailure('filtered');
-    if (finish === 'tool_calls' && tools?.length && calls[0]?.id && calls[0].function.name)
-      return { role: 'assistant', content: text || null, tool_calls: calls } as const;
-    if (finish !== 'stop' || !receivedText || calls.length) throw new DeepSeekFailure('interrupted');
+    if (finish === 'tool_calls' && tools?.length && calls.size) {
+      const toolCalls = [...calls].sort(([left], [right]) => left - right).map(([, call]) => call);
+      const ids = new Set(toolCalls.map(({ id }) => id));
+      if (ids.size === toolCalls.length && toolCalls.every(({ id, function: fn }) =>
+        id.trim() && fn.name.trim() && completeArguments(fn.arguments))) {
+        return { role: 'assistant', content: text || null, tool_calls: toolCalls } as const;
+      }
+    }
+    if (finish !== 'stop' || !text.trim() || calls.size) throw new DeepSeekFailure('interrupted');
     return { role: 'assistant', content: text } as const;
   } catch (error) {
     if (signal.aborted || error instanceof DeepSeekFailure) throw error;

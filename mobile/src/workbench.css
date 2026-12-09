@@ -385,9 +385,13 @@
   justify-content: center;
 }
 
-.workbench-sheet:is([data-kind='assistant-operation'], [data-kind='agenda-detail']) {
+.workbench-sheet:is([data-kind='assistant-operation'], [data-kind='assistant-operation-editor'], [data-kind='agenda-detail']) {
   --sheet-enter: 370ms cubic-bezier(0.34, 0.12, 0.26, 1);
   --sheet-exit: 310ms var(--ease-ios-in-out);
+}
+
+.workbench-sheet[data-kind='assistant-operation-editor'] .workbench-sheet-scrim {
+  background: rgb(0 0 0 / .26);
 }
 
 .workbench-sheet::backdrop {

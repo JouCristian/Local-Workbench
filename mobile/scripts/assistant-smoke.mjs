@@ -40,14 +40,28 @@ export async function checkAssistant(browser, origin, options) {
       await suggestions.evaluateAll((buttons) => buttons.map((button) => getComputedStyle(button.querySelector('svg')).color)),
       ['rgb(255, 159, 26)', 'rgb(255, 159, 26)', 'rgb(255, 159, 26)'],
     );
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ ...viewport, width: 320 });
+    await refresh.scrollIntoViewIfNeeded();
+    const iconCenters = () => suggestions.evaluateAll((buttons) => buttons.flatMap((button) =>
+      Array.from(button.querySelectorAll('svg'), (icon) => {
+        const { x, y, width, height } = icon.getBoundingClientRect();
+        const group = button.parentElement.getBoundingClientRect();
+        return [x + width / 2 - group.left, y + height / 2 - group.top];
+      }),
+    ));
+    const initialCenters = await iconCenters();
     await refresh.tap();
     const readMotion = (phase) => suggestions.evaluateAll((buttons, phase) => buttons.map((button) => {
       const motion = button.getAnimations().find(({ id }) => id === `assistant-suggestion-refresh-${phase}`);
       if (!motion) return null;
       const { delay, duration } = motion.effect.getTiming();
       const fog = motion.effect.getKeyframes().find(({ opacity }) => Number(opacity) === 0);
+      const surface = button.querySelector('.assistant-suggestion-surface').getAnimations()[0];
+      const scale = surface.effect.getKeyframes().find(({ transform }) => transform !== 'scale(1)');
       motion.finish();
-      return [delay, duration, fog.transform, fog.filter];
+      surface.finish();
+      return [delay, duration, scale.transform, fog.filter];
     }), phase);
     assert.deepEqual(
       await readMotion('out'),
@@ -59,6 +73,8 @@ export async function checkAssistant(browser, origin, options) {
       [0, 65, 130].map((delay) => [delay, 460, 'scale(0.95)', 'blur(3px)']),
     );
     await page.waitForFunction(() => !document.querySelector('.assistant-suggestions-refresh').hasAttribute('aria-disabled'));
+    assert.deepEqual(await iconCenters(), initialCenters, 'the suggestion icons stay centered across batches');
+    await page.setViewportSize(viewport);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await refresh.tap();
     await page.getByRole('button', { name: '把零散笔记整理成待办' }).waitFor();

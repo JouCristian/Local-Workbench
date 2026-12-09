@@ -54,9 +54,10 @@ export async function checkLiveAssistant(browser, origin, options) {
       }
       const prompt = input.messages.at(-1).content;
       if (prompt === '等待后停止') await heldReply;
+      const priorAttempts = requests.filter(({ input }) => input.messages.at(-1).content === prompt).length;
       const body =
         prompt === '测试流中断'
-          ? delta('已接收的部分')
+          ? priorAttempts === 1 ? delta('已接收的部分') : delta('重试后完成回复') + stop
           : prompt === '输出 Markdown'
             ? delta(markdown) + stop
             : delta('这是') + delta('真实链路测试回复。') + stop;
@@ -333,6 +334,10 @@ export async function checkLiveAssistant(browser, origin, options) {
     await send('测试流中断');
     await page.getByText('已接收的部分').waitFor();
     await page.getByText('DeepSeek 连接提前结束，已保留收到的内容。').waitFor();
+    await button('重试回复').tap();
+    await page.getByText('重试后完成回复', { exact: true }).waitFor();
+    assert.equal(await page.getByText('测试流中断', { exact: true }).count(), 1);
+    assert.equal(await button('重试回复').count(), 0);
     await send('输出 Markdown');
     const bubble = page.locator('.assistant-reply-bubble').last();
     await bubble.getByRole('heading', { name: 'Markdown 测试' }).waitFor();

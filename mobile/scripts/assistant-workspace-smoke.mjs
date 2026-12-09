@@ -27,6 +27,7 @@ export async function checkWorkspaceAssistant(
 ) {
   let modelFailure;
   let sentStaleMode = false;
+  let scheduleAttempts = 0;
   const requests = [];
   await page.route(endpoint, async (route) => {
     const input = route.request().postDataJSON();
@@ -63,6 +64,26 @@ export async function checkWorkspaceAssistant(
           assert.equal(Object.hasOwn(result.records[0], 'notes'), false);
           body = call('memory', 'remember_intent', { summary: '本对话以梳理本周计划为目标' });
         } else body = text('查到手机新增休息日。');
+      } else if (prompt === '安排精确日程') {
+        const schedule = {
+          title: '单周期 CPU 的 RTL 设计与验证',
+          actions: [{
+            table: 'schedules', action: 'create', key: 'schedule',
+            fields: { title: '单周期 CPU 的 RTL 设计与验证', date: '2026-12-09', period: 'exact', start_time: '14:30', end_time: '17:30' },
+          }],
+        };
+        if (last.role !== 'tool' && ++scheduleAttempts === 1) {
+          body = event({ delta: { tool_calls: [{ index: 0, id: 'partial', function: { name: 'prepare_operation', arguments: '{' } }] } });
+        } else if (last.role !== 'tool') {
+          body = event({ delta: { tool_calls: [
+            { index: 1, id: 'preview-schedule', function: { name: 'prepare_operation', arguments: JSON.stringify(schedule) } },
+            { index: 0, id: 'check-date', function: { name: 'calculate_dates', arguments: JSON.stringify({ items: [{ date: '2026-12-09', add_days: 0 }] }) } },
+          ] } }) + event({ finish_reason: 'tool_calls' }).trimEnd();
+        } else {
+          assert.deepEqual(messages.slice(-2).map(({ tool_call_id }) => tool_call_id), ['check-date', 'preview-schedule']);
+          assert(messages.slice(-2).every(({ content }) => JSON.parse(content).ok));
+          body = event({ delta: { content: '已生成精确日程草稿。' }, finish_reason: 'stop' });
+        }
       } else if (prompt.startsWith('准备任务')) {
         assert(messages[0].content.includes('本对话以梳理本周计划为目标'));
         if (last.role !== 'tool')
@@ -103,6 +124,11 @@ export async function checkWorkspaceAssistant(
   const mode = button('工作台读取模式');
   assert.equal(await mode.getAttribute('aria-pressed'), 'false');
   const offShape = await mode.locator('.fog-swap-current svg').getAttribute('class');
+  const modeCenter = () => mode.evaluate((button) => Array.from(button.querySelectorAll('svg'), (icon) => {
+    const { x, y, width, height } = icon.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  }));
+  const [initialCenter] = await modeCenter();
   async function setMode(enabled) {
     await mode.click();
     const sheet = page.getByRole('dialog', { name: '工作台读取模式' });
@@ -114,6 +140,9 @@ export async function checkWorkspaceAssistant(
   }
   await send('读取关闭时测试', '关闭时无法查询工作台。');
   await setMode(true);
+  for (const center of await modeCenter()) {
+    assert(center.every((coordinate, index) => Math.abs(coordinate - initialCenter[index]) < .5));
+  }
   assert.notEqual(await mode.locator('.fog-swap-current svg').getAttribute('class'), offShape);
   await send('查询休息日并记住目标', '查到手机新增休息日。');
   assert.equal(
@@ -127,22 +156,37 @@ export async function checkWorkspaceAssistant(
     return page.getByRole('dialog', { name: title });
   }
   const initial = snapshot().revision;
+  await send('安排精确日程', '已生成精确日程草稿。');
+  assert.equal(scheduleAttempts, 2);
+  assert.equal(snapshot().revision, initial, 'a recovered stream only creates a preview');
+  await page.getByRole('button', { name: /单周期 CPU 的 RTL 设计与验证.*待确认/ }).click();
+  const schedule = page.getByRole('dialog', { name: '单周期 CPU 的 RTL 设计与验证' });
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, width: 320 });
+  await schedule.getByText('14:30', { exact: true }).waitFor();
+  await schedule.getByText('17:30', { exact: true }).waitFor();
+  assert(await schedule.locator('.assistant-operation-items dd').evaluateAll((fields) =>
+    fields.every((field) => field.scrollWidth <= field.clientWidth + 1)));
+  await schedule.getByRole('button', { name: '编辑草稿' }).click();
+  const agendaEditor = page.getByRole('dialog', { name: '编辑草稿' });
+  await agendaEditor.getByLabel('开始时间').waitFor();
+  assert(await agendaEditor.locator('fieldset').evaluate((form) => {
+    const right = form.getBoundingClientRect().right;
+    return Array.from(form.querySelectorAll('input, textarea, select'), (field) =>
+      field.getBoundingClientRect().right <= right).every(Boolean);
+  }));
+  await agendaEditor.getByRole('button', { name: '返回预览' }).click();
+  await agendaEditor.waitFor({ state: 'detached' });
+  await schedule.getByRole('button', { name: '关闭详情' }).click();
+  await schedule.waitFor({ state: 'hidden' });
+  await page.setViewportSize(viewport);
   const detail = await preview('准备任务并核对回执');
   assert.equal(snapshot().revision, initial, 'the agent cannot publish a draft');
   await detail.getByRole('button', { name: '编辑草稿' }).click();
-  const resize = await detail.locator('.workbench-sheet-panel').evaluate((panel) => {
-    const animation = panel.getAnimations().find(({ id }) => id === 'sheet-resize');
-    if (!animation) return null;
-    const frames = animation.effect.getKeyframes();
-    return { before: parseFloat(frames[0].height), after: parseFloat(frames.at(-1).height) };
-  });
-  assert(resize && resize.after > resize.before, 'the edit form stretches the existing sheet');
-  const fade = await detail.locator('.assistant-operation-view .content-fade-layer:not([inert])').evaluate((layer) => {
-    const animation = layer.getAnimations().find(({ id }) => id === 'screen-enter');
-    return animation?.effect.getKeyframes();
-  });
-  assert(fade?.some(({ opacity }) => opacity === '0') && fade.every(({ filter }) => !filter || filter === 'none'));
-  const notes = detail.getByLabel('备注');
+  const editor = page.getByRole('dialog', { name: '编辑草稿' });
+  await editor.waitFor();
+  assert.equal(await page.locator('.workbench-sheet[open]').count(), 2, 'the edit form covers the existing preview');
+  const notes = editor.getByLabel('备注');
   await notes.focus();
   const focus = await notes.evaluate(async (input) => {
     await Promise.all(input.getAnimations().map(({ finished }) => finished));
@@ -151,8 +195,9 @@ export async function checkWorkspaceAssistant(
   });
   assert(focus.outline === 'none' && focus.shadow.includes('inset') && focus.accent);
   await notes.blur();
-  await detail.getByLabel('标题').fill('从操作卡确认的新任务');
-  await detail.getByRole('button', { name: '更新预览' }).click();
+  await editor.getByLabel('标题').fill('从操作卡确认的新任务');
+  await editor.getByRole('button', { name: '更新预览' }).click();
+  await editor.waitFor({ state: 'detached' });
   await detail.getByText(/新建任务.*从操作卡确认的新任务/).waitFor();
   assert.equal(snapshot().revision, initial, 'editing the preview does not write business data');
   loseReceipt();
