@@ -13,7 +13,7 @@
     "prebuild": "node scripts/build-icons.mjs",
     "build": "tsc --noEmit && vite build && node scripts/build-sw.mjs",
     "preview": "vite preview",
-    "test": "node scripts/pwa-smoke.mjs",
+    "test": "node --test scripts/assistant-transport.test.mjs && node scripts/pwa-smoke.mjs",
     "test:cloud-auth": "node scripts/cloud-auth-smoke.mjs",
     "test:cloud-rls-live": "node scripts/cloud-rls-live.mjs"
   },

@@ -74,10 +74,10 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
       { storeKey, standalone },
     );
     await page.route('https://api.deepseek.com/chat/completions', (route) =>
-      route.fulfill({
+      route.fulfill(route.request().postDataJSON().stream ? {
         contentType: 'text/event-stream',
         body: 'data: {"choices":[{"delta":{"content":"测试回复"}}]}\n\ndata: {"choices":[{"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
-      }),
+      } : { json: { choices: [{ message: { content: 'OK' }, finish_reason: 'stop' }] } }),
     );
     await page.goto(`${origin}/#/me/ai?from=assistant`);
     const keyField = page.getByLabel('API Key', { exact: true });

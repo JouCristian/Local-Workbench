@@ -27,7 +27,8 @@ export const deepSeekFailureText = {
   quota: 'DeepSeek 账户余额不足。',
   limit: 'DeepSeek 请求过于频繁，请稍后再试。',
   offline: '无法连接 DeepSeek，请检查网络后重试。',
-  timeout: '等待 DeepSeek 回复超时。',
+  timeout: '等待 DeepSeek 回复超时，请重试。',
+  request: 'DeepSeek 未接受本次请求，请检查模型、附件或对话长度。',
   unavailable: 'DeepSeek 暂时无法完成请求。',
   attachment: '无法读取附件。请检查格式，文本文件需使用 UTF-8 编码。',
   interrupted: 'DeepSeek 连接提前结束，已保留收到的内容。',
@@ -43,7 +44,15 @@ export class DeepSeekFailure extends Error {
 }
 
 const endpoint = 'https://api.deepseek.com/chat/completions';
-const idleTimeout = 45_000;
+const streamIdleTimeout = 60_000;
+const streamDeadline = 180_000;
+const bufferedDeadline = 75_000;
+type RequestOptions = {
+  maxTokens?: number;
+  tools?: DeepSeekTool[];
+  toolChoice?: 'auto' | 'required';
+  buffered?: boolean;
+};
 
 export function validDeepSeekKey(key: string) {
   return /^sk-[A-Za-z0-9_-]{12,256}$/.test(key);
@@ -53,6 +62,9 @@ function failForStatus(status: number): never {
   if (status === 401 || status === 403) throw new DeepSeekFailure('auth');
   if (status === 402) throw new DeepSeekFailure('quota');
   if (status === 429) throw new DeepSeekFailure('limit');
+  if (status === 400 || status === 404 || status === 413 || status === 422)
+    throw new DeepSeekFailure('request');
+  if (status === 408 || status === 504) throw new DeepSeekFailure('timeout');
   throw new DeepSeekFailure('unavailable');
 }
 
@@ -75,23 +87,20 @@ export async function streamDeepSeek(
   messages: DeepSeekMessage[],
   signal: AbortSignal,
   onDelta: (delta: string) => void,
-  maxTokens = 3072,
-  tools?: DeepSeekTool[],
-  toolChoice: 'auto' | 'required' = 'auto',
+  { maxTokens = 3072, tools, toolChoice = 'auto', buffered = false }: RequestOptions = {},
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   if (signal.aborted) abort();
   signal.addEventListener('abort', abort, { once: true });
   let timer: number | undefined;
-  let expired = false;
   const startTimeout = () => {
     window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      expired = true;
-      abort();
-    }, idleTimeout);
+    timer = window.setTimeout(expire, streamIdleTimeout);
   };
+  let expired = false;
+  function expire() { expired = true; abort(); }
+  const deadline = window.setTimeout(expire, buffered ? bufferedDeadline : streamDeadline);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const decoder = new TextDecoder();
   let buffer = '';
@@ -113,6 +122,10 @@ export async function streamDeepSeek(
     } catch {
       throw new DeepSeekFailure('interrupted');
     }
+    return consumeChunk(chunk);
+  }
+
+  function consumeChunk(chunk: Chunk) {
     if (!chunk || chunk.error) throw new DeepSeekFailure('unavailable');
     const choice = chunk.choices?.[0];
     if (choice?.finish_reason) finish = choice.finish_reason;
@@ -122,7 +135,6 @@ export async function streamDeepSeek(
       if (text.length > 131_072) throw new DeepSeekFailure('length');
       onDelta(delta);
       controller.signal.throwIfAborted();
-      startTimeout();
     }
     if (tools?.length && Array.isArray(choice?.delta?.tool_calls)) {
       for (const part of choice.delta.tool_calls) {
@@ -136,7 +148,6 @@ export async function streamDeepSeek(
         if (call.id.length > 128 || call.function.name.length > 80 || call.function.arguments.length > 96_000)
           throw new DeepSeekFailure('length');
       }
-      startTimeout();
     }
     return Boolean(finish);
   }
@@ -152,7 +163,7 @@ export async function streamDeepSeek(
   }
 
   try {
-    startTimeout();
+    if (!buffered) startTimeout();
     const response = await fetch(endpoint, {
       method: 'POST',
       credentials: 'omit',
@@ -164,38 +175,53 @@ export async function streamDeepSeek(
         model: session.model,
         messages,
         thinking: { type: 'disabled' },
-        stream: true,
+        stream: !buffered,
         max_tokens: maxTokens,
         ...(tools?.length ? { tools, tool_choice: toolChoice, parallel_tool_calls: false } : {}),
       }),
       signal: controller.signal,
     });
     if (!response.ok) failForStatus(response.status);
-    if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
-      throw new DeepSeekFailure('unavailable');
-    }
-    reader = response.body.getReader();
-    let done = false;
-    while (!done) {
-      const part = await reader.read();
+    const contentType = response.headers.get('content-type');
+    if (buffered && contentType?.includes('application/json')) {
+      const completion = await response.json();
       controller.signal.throwIfAborted();
-      buffer += decoder.decode(part.value, { stream: !part.done });
-      if (buffer.length > 262_144) throw new DeepSeekFailure('interrupted');
+      if (completion?.error) throw new DeepSeekFailure('unavailable');
+      const choice = completion?.choices?.[0];
+      const message = choice?.message;
+      // Run the full message through the same validation as streamed deltas.
+      const tool_calls = Array.isArray(message?.tool_calls)
+        ? message.tool_calls.map((call: object, index: number) => ({ ...call, index }))
+        : undefined;
+      consumeChunk({ choices: [{ delta: { content: message?.content, tool_calls }, finish_reason: choice?.finish_reason }] });
+    } else if (!buffered && response.body && contentType?.includes('text/event-stream')) {
+      startTimeout();
+      reader = response.body.getReader();
+      let done = false;
       while (!done) {
-        const lineEnd = buffer.search(/[\r\n]/);
-        if (lineEnd < 0) break;
-        const cr = buffer[lineEnd] === '\r';
-        if (cr && lineEnd === buffer.length - 1 && !part.done) break;
-        const delimiter = cr && buffer[lineEnd + 1] === '\n' ? 2 : 1;
-        const line = buffer.slice(0, lineEnd);
-        buffer = buffer.slice(lineEnd + delimiter);
-        done = consumeLine(line);
+        const part = await reader.read();
+        controller.signal.throwIfAborted();
+        if (part.value?.length) startTimeout();
+        buffer += decoder.decode(part.value, { stream: !part.done });
+        if (buffer.length > 262_144) throw new DeepSeekFailure('interrupted');
+        while (!done) {
+          const lineEnd = buffer.search(/[\r\n]/);
+          if (lineEnd < 0) break;
+          const cr = buffer[lineEnd] === '\r';
+          if (cr && lineEnd === buffer.length - 1 && !part.done) break;
+          const delimiter = cr && buffer[lineEnd + 1] === '\n' ? 2 : 1;
+          const line = buffer.slice(0, lineEnd);
+          buffer = buffer.slice(lineEnd + delimiter);
+          done = consumeLine(line);
+        }
+        if (part.done && !done) {
+          if (buffer) consumeLine(buffer);
+          if (data.length) consumeEvent();
+          break;
+        }
       }
-      if (part.done && !done) {
-        if (buffer) consumeLine(buffer);
-        if (data.length) consumeEvent();
-        break;
-      }
+    } else {
+      throw new DeepSeekFailure('unavailable');
     }
     if (finish === 'length') throw new DeepSeekFailure('length');
     if (finish === 'content_filter') throw new DeepSeekFailure('filtered');
@@ -212,10 +238,11 @@ export async function streamDeepSeek(
   } catch (error) {
     if (signal.aborted || error instanceof DeepSeekFailure) throw error;
     throw new DeepSeekFailure(
-      expired ? 'timeout' : !navigator.onLine || !reader ? 'offline' : 'interrupted',
+      expired ? 'timeout' : error instanceof SyntaxError || reader ? 'interrupted' : 'offline',
     );
   } finally {
     window.clearTimeout(timer);
+    window.clearTimeout(deadline);
     signal.removeEventListener('abort', abort);
     // The stream can be cancelled as soon as the terminal event is observed.
     if (reader) void reader.cancel().catch(() => {});

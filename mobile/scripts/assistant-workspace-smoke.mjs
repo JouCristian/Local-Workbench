@@ -4,6 +4,7 @@ const endpoint = 'https://api.deepseek.com/chat/completions';
 const event = (choice) => `data: ${JSON.stringify({ choices: [choice] })}\n\n`;
 const end = 'data: [DONE]\n\n';
 const text = (content) => event({ delta: { content }, finish_reason: 'stop' }) + end;
+const completion = (message, finish_reason = 'stop') => ({ json: { choices: [{ message, finish_reason }] } });
 const call = (id, name, args) => {
   const serialized = JSON.stringify(args);
   const first = Math.floor(serialized.length / 2);
@@ -40,7 +41,7 @@ export async function checkWorkspaceAssistant(
     const last = messages.at(-1);
     let body;
     try {
-      if (!tools) body = text('OK');
+      if (!tools) return route.fulfill(completion({ content: 'OK' }));
       else if (prompt === '查询休息日并记住目标') {
         assert(tools.some((item) => item.function.name === 'query_records'));
         assert(messages[0].content.includes('read_local=true'));
@@ -67,14 +68,16 @@ export async function checkWorkspaceAssistant(
         if (last.role !== 'tool' && ++scheduleAttempts === 1) {
           body = event({ delta: { tool_calls: [{ index: 0, id: 'partial', function: { name: 'prepare_operation', arguments: '{' } }] } });
         } else if (last.role !== 'tool') {
-          body = event({ delta: { tool_calls: [
-            { index: 1, id: 'preview-schedule', function: { name: 'prepare_operation', arguments: JSON.stringify(schedule) } },
-            { index: 0, id: 'check-date', function: { name: 'calculate_dates', arguments: JSON.stringify({ items: [{ date: '2026-12-09', add_days: 0 }] }) } },
-          ] } }) + event({ finish_reason: 'tool_calls' }).trimEnd();
+          assert.equal(input.stream, false);
+          return route.fulfill(completion({ content: null, tool_calls: [
+            { id: 'check-date', type: 'function', function: { name: 'calculate_dates', arguments: JSON.stringify({ items: [{ date: '2026-12-09', add_days: 0 }] }) } },
+            { id: 'preview-schedule', type: 'function', function: { name: 'prepare_operation', arguments: JSON.stringify(schedule) } },
+          ] }, 'tool_calls'));
         } else {
           assert.deepEqual(messages.slice(-2).map(({ tool_call_id }) => tool_call_id), ['check-date', 'preview-schedule']);
           assert(messages.slice(-2).every(({ content }) => JSON.parse(content).ok));
-          body = event({ delta: { content: '已生成精确日程草稿。' }, finish_reason: 'stop' });
+          assert.equal(input.stream, false);
+          return route.fulfill(completion({ content: '已生成精确日程草稿。' }));
         }
       } else if (prompt.startsWith('准备任务')) {
         assert(messages[0].content.includes('本对话以梳理本周计划为目标'));

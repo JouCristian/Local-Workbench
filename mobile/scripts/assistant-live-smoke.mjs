@@ -53,6 +53,15 @@ export async function checkLiveAssistant(browser, origin, options) {
         return;
       }
       const prompt = input.messages.at(-1).content;
+      if (prompt === '测试首包超时' && input.stream) {
+        await route.fulfill({ status: 504, body: 'upstream timeout' });
+        return;
+      }
+      if (!input.stream) {
+        const content = prompt === '测试首包超时' ? '完整回复重试成功。' : 'OK';
+        await route.fulfill({ json: { choices: [{ message: { content }, finish_reason: 'stop' }] } });
+        return;
+      }
       if (prompt === '等待后停止') await heldReply;
       const priorAttempts = requests.filter(({ input }) => input.messages.at(-1).content === prompt).length;
       const body =
@@ -251,6 +260,10 @@ export async function checkLiveAssistant(browser, origin, options) {
     await page.getByText('重试后完成回复', { exact: true }).waitFor();
     assert.equal(await page.getByText('测试流中断', { exact: true }).count(), 1);
     assert.equal(await button('重试回复').count(), 0);
+    await send('测试首包超时');
+    await page.getByText('完整回复重试成功。', { exact: true }).waitFor();
+    assert.deepEqual(requests.filter(({ input }) => input.messages.at(-1).content === '测试首包超时')
+      .map(({ input }) => input.stream), [true, false]);
     await send('输出 Markdown');
     const bubble = page.locator('.assistant-reply-bubble').last();
     await bubble.getByRole('heading', { name: 'Markdown 测试' }).waitFor();

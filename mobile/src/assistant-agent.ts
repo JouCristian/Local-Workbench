@@ -18,7 +18,7 @@ import {
   type DeepSeekSession,
   type DeepSeekTool,
 } from './assistant-deepseek';
-import type { WorkspaceView } from './cloud-workspace';
+import type { WorkspaceSnapshot, WorkspaceView } from './cloud-workspace';
 
 export const assistantMemorySchema = z.object({
   intent: z.string().max(1600).optional(),
@@ -275,6 +275,31 @@ function workload(data: Data, { date_from, date_to }: z.infer<typeof dateRange>)
   });
 }
 
+function readWorkspaceSnapshot(inspect: NonNullable<WorkspaceView['inspect']>, signal: AbortSignal) {
+  const controller = new AbortController();
+  return new Promise<{ snapshot: WorkspaceSnapshot } | { error: unknown }>((resolve) => {
+    const finish = (result: { snapshot: WorkspaceSnapshot } | { error: unknown }) => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      resolve(result);
+    };
+    const cancel = () => {
+      controller.abort();
+      finish({ error: signal.reason });
+    };
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      finish({ error: new Error('读取云端工作台超时。') });
+    }, 12_000);
+    if (signal.aborted) {
+      cancel();
+      return;
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+    void inspect(controller.signal).then((snapshot) => finish({ snapshot }), (error) => finish({ error }));
+  });
+}
+
 export async function runAssistantAgent({
   session,
   history,
@@ -315,11 +340,9 @@ export async function runAssistantAgent({
     ...history,
   ];
   const definitions = read ? [...readTools, ...operationTools] : operationTools;
-  const source = workspace.inspect?.(signal).then(
-    (snapshot) => ({ snapshot }),
-    (error: unknown) => ({ error }),
-  );
+  const source = workspace.inspect && readWorkspaceSnapshot(workspace.inspect, signal);
   let queried = false;
+  let acceptedOrdinaryReply = false;
   let repairMode = false;
   let forceQuery = false;
   async function inspect() {
@@ -371,6 +394,7 @@ export async function runAssistantAgent({
           return result;
         }
       case 'keep_operations':
+        acceptedOrdinaryReply = true;
         return { operation: 'none', read_local: read };
       case 'calculate_dates':
         onTool('正在核对日期');
@@ -456,7 +480,7 @@ export async function runAssistantAgent({
         throw new Error('该工具不可用。');
     }
   }
-  let retried = false;
+  let buffered = false;
   for (let round = 0; round < 8; round++) {
     const repairing = forceQuery;
     forceQuery = false;
@@ -467,22 +491,20 @@ export async function runAssistantAgent({
       messages,
       signal,
       (delta) => {
-        if (read && !queried && !changes.size) return;
+        if (read && !queried && !changes.size && !acceptedOrdinaryReply) return;
         hasVisibleText ||= Boolean(delta.trim());
         onDelta(delta);
       },
-      4096,
-      available,
-      read && (round === 0 || repairing) ? 'required' : 'auto',
+      { maxTokens: 4096, tools: available, toolChoice: read && (round === 0 || repairing) ? 'required' : 'auto', buffered },
     );
     let reply;
     try {
       reply = await request();
     } catch (error) {
-      if (retried || hasVisibleText || signal.aborted || !navigator.onLine ||
-        !(error instanceof DeepSeekFailure) || !['interrupted', 'offline'].includes(error.code)) throw error;
-      retried = true;
-      onTool('正在重新连接 DeepSeek…');
+      if (buffered || hasVisibleText || signal.aborted || !navigator.onLine ||
+        !(error instanceof DeepSeekFailure) || !['interrupted', 'offline', 'timeout', 'unavailable'].includes(error.code)) throw error;
+      buffered = true;
+      onTool('正在改用完整回复重试…');
       reply = await request();
     }
     if (!reply.tool_calls) {

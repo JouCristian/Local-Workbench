@@ -1906,7 +1906,7 @@ export function AiSettingsPage({
           [{ role: 'user', content: 'Reply with the single word OK.' }],
           controller.signal,
           () => {},
-          24,
+          { maxTokens: 24, buffered: true },
         );
         controller.signal.throwIfAborted();
         try {
