@@ -52,7 +52,9 @@ export function AgendaDetail({
   const [deletedDetail, setDeletedDetail] = useState<AgendaEntry['item']>();
   const [archiveAction, setArchiveAction] = useState<'archive' | 'restore'>();
   const deleted = deletedDetail !== undefined;
-  const [marking,setMarking]=useState(false)
+  const resolution=useSaveFeedback(true)
+ const [action,setAction]=useState<'skip'|'cancel'|'restore'>()
+ const marking=!!action
  const busy = marking || archiveAction !== undefined || feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
@@ -128,7 +130,7 @@ export function AgendaDetail({
         <MobileSheet
           title={detail.title}
           kind="agenda-detail"
-          sizeKey={`${deleted}:${error}`}
+          sizeKey={`${deleted}:${error}:${action??state}`}
           subtitle={demo ? '演示数据' : entryNames[open.kind]}
           onDismiss={onDismiss}
           onBack={onBack}
@@ -202,9 +204,17 @@ export function AgendaDetail({
                 <progress className="workbench-progress" aria-label="项目进度" max={100} value={progress(projectTasks)} />
               )}
               {canWrite&&!deleted&&slot&&'period' in detail&&!detail.completed_at&&<div className="rem-options">
- {(state?['restore'] as const:['skip','cancel'] as const).map(action=><button className="workbench-detail-button" key={action} disabled={busy} onClick={()=>{setError('');setMarking(true);void mark([slot],action==='restore'?undefined:action).catch(()=>setError('状态更新失败，请重试')).finally(()=>setMarking(false))}}>{action==='skip'?'跳过此次':action==='cancel'?'取消日程':'恢复日程提醒'}</button>)}
+ {((action? action==="restore":!!state)?["restore"] as const:["skip","cancel"] as const).map(choice=>
+ <button className="workbench-detail-button me-avatar-action" key={choice} data-fog-feedback="" data-feedback={action===choice?resolution.phase??undefined:undefined} disabled={busy}
+ onClick={()=>{
+ setError('');setAction(choice)
+ void resolution.run(()=>mark([slot],choice==='restore'?undefined:choice)).catch(()=>{setAction(undefined);setError('状态更新失败，请重试')})
+ }}>
+ <SaveFeedbackContent feedback={action===choice?resolution:{...resolution,phase:null}} fog onFinished={()=>setAction(undefined)}>
+ {action===choice&&resolution.phase==='returning'?(choice==='skip'?'已跳过':choice==='cancel'?'已取消':'已恢复'):choice==='skip'?'跳过此次':choice==='cancel'?'取消日程':'恢复日程提醒'}
+ </SaveFeedbackContent></button>)}
  </div>}
- {!deleted && !archived && (!state||state==='ignore') && ('period' in detail ? canWrite || toggleDemoSchedule : isTask(detail) && (canWrite || toggleDemoTask)) && (
+ {!deleted && !archived && (action?action!=='restore':!state||state==='ignore') && ('period' in detail ? canWrite || toggleDemoSchedule : isTask(detail) && (canWrite || toggleDemoTask)) && (
                 <button
                   type="button"
                   className="workbench-detail-button me-avatar-action"

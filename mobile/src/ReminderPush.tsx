@@ -1,31 +1,69 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
-export function ReminderPush({ uid }: { uid: string }) {
-  const [active, setActive] = useState(false),
-    [message, setMessage] = useState(''),
+export function useReminderPush(uid?: string) {
+  const key = 'workbench:push:' + uid;
+  const generation = useRef(0);
+  const writing = useRef(false);
+  const [active, update] = useState<boolean | undefined>(() => {
+    try {
+      const last = uid && localStorage.getItem(key);
+      if (last) return last === 'yes';
+    } catch {}
+  });
+  const [message, setMessage] = useState(''),
     [busy, setBusy] = useState(true);
+  function setActive(value: boolean) {
+    update(value);
+    try {
+      localStorage.setItem(key, value ? 'yes' : 'no');
+    } catch {}
+  }
   const supported =
     'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   useEffect(() => {
-    if (!supported) return;
-    navigator.serviceWorker.ready
-      .then(async (reg) => {
-        const sub = await reg.pushManager.getSubscription();
-        if (sub) {
-          const { data, error } = await requireClient()
-            .from('workbench_push_devices')
-            .select('endpoint')
-            .eq('owner_id', uid)
-            .eq('endpoint', sub.endpoint)
-            .maybeSingle();
-          if (error) throw error;
-          setActive(!!data);
-        }
-        setBusy(false);
-      })
-      .catch(() => setMessage('无法读取通知设置，请重新打开'));
+    if (!supported || !uid) return;
+    let live = true;
+    function verify() {
+      if (writing.current || document.hidden) return;
+      const request = ++generation.current;
+      navigator.serviceWorker.ready
+        .then(async (reg) => {
+          const sub = await reg.pushManager.getSubscription();
+          let enabled = false;
+          if (sub && Notification.permission === 'granted') {
+            const { data, error } = await requireClient()
+              .from('workbench_push_devices')
+              .select('endpoint')
+              .eq('owner_id', uid!)
+              .eq('endpoint', sub.endpoint)
+              .maybeSingle();
+            if (error) throw error;
+            enabled = !!data;
+          }
+          if (live && request === generation.current) {
+            setActive(enabled);
+            setMessage('');
+            setBusy(false);
+          }
+        })
+        .catch(() => {
+          if (live && request === generation.current)
+            setMessage('暂时无法核实通知设置，联网后重试');
+        });
+    }
+    verify();
+    window.addEventListener('online', verify);
+    document.addEventListener('visibilitychange', verify);
+    return () => {
+      live = false;
+      window.removeEventListener('online', verify);
+      document.removeEventListener('visibilitychange', verify);
+    };
   }, [uid, supported]);
   async function toggle() {
+    if (!uid || busy || writing.current) return;
+    writing.current = true;
+    generation.current++;
     setBusy(true);
     setMessage('');
     try {
@@ -78,14 +116,29 @@ export function ReminderPush({ uid }: { uid: string }) {
     } catch {
       setMessage('通知设置未完成，请检查网络和系统权限后重试');
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
+  return { active, busy, message, supported, toggle };
+}
+export function ReminderPush({
+  active,
+  busy,
+  message,
+  supported,
+  toggle,
+}: ReturnType<typeof useReminderPush>) {
   return (
     <div className="rem-push">
-      <button role="switch" aria-checked={active} disabled={busy} onClick={toggle}>
+      <button
+        role={active === undefined ? undefined : 'switch'}
+        aria-checked={active}
+        disabled={busy}
+        onClick={toggle}
+      >
         系统通知
-        <i />
+        {active === undefined ? <span>{supported ? '核实中…' : '未支持'}</span> : <i />}
       </button>
       <small role="status">
         {message ||

@@ -88,43 +88,20 @@ export async function checkLiveAssistant(browser, origin, options) {
     }
     async function swipe(row) {
       await row.scrollIntoViewIfNeeded();
-      const drag = await row.evaluate((element) => {
-        const target = element.querySelector('[data-thread-id]');
-        const bounds = target.getBoundingClientRect();
-        const x = bounds.x + bounds.width / 2;
-        const y = bounds.y + bounds.height / 2;
-        const dispatch = (type, dx) => {
-          const point = { identifier: 12, clientX: x + dx, clientY: y, target };
-          const event = new Event(type, { bubbles: true, cancelable: true });
-          Object.defineProperties(event, {
-            touches: { value: type === 'touchend' ? [] : [point] },
-            changedTouches: { value: [point] },
-          });
-          return !target.dispatchEvent(event);
-        };
-        dispatch('touchstart', 0);
-        const claimed = dispatch('touchmove', -40);
-        const track = element.querySelector('.assistant-history-slide');
-        const offset = new DOMMatrixReadOnly(getComputedStyle(track).transform).m41;
-        dispatch('touchend', -40);
-        return { claimed, offset };
-      });
-      assert.deepEqual(
-        drag,
-        { claimed: true, offset: -40 },
-        'native touch follows the finger before release',
-      );
-      await row.locator('[inert]').waitFor({ state: 'detached' });
-      assert.equal(
-        await row.locator('.assistant-history-slide').evaluate(
-          (track) =>
-            track
-              .getAnimations()
-              .find(({ effect }) => effect.getTiming().duration >= 570)
-              ?.effect.getTiming().easing,
-        ),
-        'cubic-bezier(0.22, 1, 0.36, 1)',
-      );
+      assert.equal(await row.evaluate(el=>getComputedStyle(el).scrollSnapType),'x mandatory')
+      if(browser.browserType().name==='chromium'){
+ const session=await context.newCDPSession(page)
+ const box=await row.boundingBox()
+ for(const dx of [0,20,48,85,115]){
+ await session.send('Input.dispatchTouchEvent',{type:dx?'touchMove':'touchStart',touchPoints:[{x:box.x+box.width*.75-dx,y:box.y+24}]})
+ await page.waitForTimeout(32)
+ }
+ assert(await row.evaluate(el=>el.scrollLeft>0),'row tracks a finger before release')
+ await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+ await session.detach()
+ }else await row.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'smooth'}))
+      await row.locator('[inert]').waitFor({state:'detached'})
+      assert.equal(await row.evaluate(el=>el.scrollLeft),144)
     }
 
     await page.addInitScript((key) => {
@@ -352,7 +329,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       await page
         .locator(`[data-thread-id="${secondId}"]`)
         .evaluate(
-          (button) => new DOMMatrixReadOnly(getComputedStyle(button.parentElement).transform).m41,
+          (button) => button.closest('li').scrollLeft,
         ),
       0,
       'swipe row is closed before the confirmation enters',

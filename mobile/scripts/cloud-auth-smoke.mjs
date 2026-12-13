@@ -1252,6 +1252,11 @@ try {
   await scheduleCard.waitFor();
   await scheduleCard.click();
   let detail = agendaDialog('手机创建工作日程');
+  for (const label of ['跳过此次','恢复日程提醒','取消日程','恢复日程提醒']){
+    await detail.getByRole('button',{name:label,exact:true}).click()
+    await detail.locator('.rem-options [data-feedback="drawing"]').waitFor()
+    await detail.locator('.rem-options [data-feedback]').waitFor({state:'detached'})
+  }
   await detail.getByRole('button', { name: '标记日程已执行' }).click();
   await detail.getByText('已执行', { exact: true }).waitFor();
   await detail.getByRole('button', { name: '改为未执行' }).waitFor();

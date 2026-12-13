@@ -1,3 +1,4 @@
+import {OrbProvider} from './AssistantOrb';
 import {ReminderProvider} from './Reminders';
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
@@ -138,6 +139,10 @@ function Install({ standalone }: { standalone: boolean }) {
 }
 
 export function App() {
+  return <OrbProvider><AppContent /></OrbProvider>;
+}
+
+function AppContent() {
   const { state: cloud, notice } = useCloudAccount();
   const showingAuth = cloud.status !== 'ready' && cloud.status !== 'disabled';
   const [offerStartupWelcome, setOfferStartupWelcome] = useState(true);

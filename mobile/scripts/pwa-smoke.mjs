@@ -600,8 +600,10 @@ try {
     'agenda-now-reveal',
   );
   await page.locator('main:not([data-transition])').waitFor();
+  const parkedOrb = await page.locator('body > .orb-surface').elementHandle();
   await tab('AI 助手').tap();
   await heading('AI 助手').waitFor();
+  assert(await parkedOrb.evaluate(node=>node.parentElement?.matches('.assistant-orb')), 'AI page reuses the startup surface');
   assert.equal(await screenStack.getAttribute('data-transition'), 'tab');
   const fadeFrames = await screenStack.evaluate((stack) =>
     Array.from(stack.querySelectorAll('.screen')).map((screen) => {

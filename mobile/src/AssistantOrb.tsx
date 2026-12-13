@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom';
+import { createContext, useContext, type ReactNode } from 'react';
 import {
   lazy,
   Suspense,
@@ -34,33 +36,18 @@ export function AssistantOrb({
   const destination = useRef('');
   const flight = useRef<Animation>(null);
   const labelMotion = useRef<{ node: HTMLElement; top: number; animation?: Animation }>(null);
-  const [ready, setReady] = useState<boolean | null>(null);
-  const [appearance, setAppearance] = useState(() => readAppearance());
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const motion = matchMedia('(prefers-reduced-motion: reduce)');
-    const refresh = () => setAppearance(readAppearance());
-    const observer = new MutationObserver(refresh);
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ['data-accent', 'data-theme', 'data-reduced-motion', 'data-page-transition'],
-    });
-    motion.addEventListener('change', refresh);
-    refresh();
+  const { surface, display, appearance, ready } = useContext(OrbContext)!;
+  useLayoutEffect(() => {
+    const node = host.current!;
+    node.appendChild(surface);
     return () => {
-      motion.removeEventListener('change', refresh);
-      observer.disconnect();
+      if (node.contains(surface)) document.body.appendChild(surface);
     };
-  }, []);
-
-  useEffect(() => {
-    if (!active || appearance.reduced || mounted) return;
-    const timer = window.setTimeout(() => setMounted(true), 0);
-    return () => clearTimeout(timer);
-  }, [active, appearance.reduced, mounted]);
-
+  }, [surface]);
+  useLayoutEffect(() => {
+    display({ phase, paused: !active || covered });
+    return () => display({ phase: 'idle', paused: true });
+  }, [phase, active, covered, display]);
   useLayoutEffect(() => {
     const element = host.current;
     const layout = element?.parentElement;
@@ -189,7 +176,6 @@ export function AssistantOrb({
     [],
   );
 
-  const busy = phase !== 'idle';
   return (
     <div
       className="assistant-orb"
@@ -201,31 +187,6 @@ export function AssistantOrb({
       data-static={ready === false || appearance.reduced || undefined}
     >
       <div className="assistant-orb-fallback" />
-      {mounted && (
-        <Suspense fallback={null}>
-          <Strands
-            className="assistant-orb-shader"
-            colors={busy ? spectrum : appearance.colors}
-            mode={phase === 'waiting' ? 'thinking' : busy ? 'output' : 'idle'}
-            paused={!active || covered || appearance.reduced}
-            reducedMotion={appearance.reduced}
-            speed={busy ? 0.65 : 0.38}
-            energy={busy ? 0.46 : 0.26}
-            waviness={busy ? 2.4 : 1.2}
-            lightMode={appearance.light}
-            interactive={false}
-            clickPulse={false}
-            intro={false}
-            maxDevicePixelRatio={1}
-            maxFps={30}
-            saturation={busy ? 1.2 : 0.85}
-            intensity={busy ? 1.4 : 1.1}
-            contrast={busy ? 1.14 : 1}
-            listening={phase === 'output'}
-            onRenderReady={setReady}
-          />
-        </Suspense>
-      )}
     </div>
   );
 }
@@ -237,4 +198,77 @@ function readAppearance() {
     light: root.dataset.theme === 'light',
     colors: [getComputedStyle(root).getPropertyValue('--accent').trim()],
   };
+}
+
+type OrbMode = { phase: 'idle' | 'waiting' | 'output'; paused: boolean };
+const OrbContext = createContext<{
+  surface: HTMLDivElement;
+  display: (mode: OrbMode) => void;
+  ready: boolean | null;
+  appearance: ReturnType<typeof readAppearance>;
+} | null>(null);
+export function OrbProvider({ children }: { children: ReactNode }) {
+  const [surface] = useState(() => {
+    const node = document.createElement('div');
+    node.className = 'orb-surface';
+    return node;
+  });
+  const [{ phase, paused }, display] = useState<OrbMode>({ phase: 'idle', paused: true });
+  const busy = phase !== 'idle';
+  const [ready, setReady] = useState<boolean | null>(null);
+  const [appearance, setAppearance] = useState(() => readAppearance());
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    const refresh = () => setAppearance(readAppearance());
+    const observer = new MutationObserver(refresh);
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ['data-accent', 'data-theme', 'data-reduced-motion', 'data-page-transition'],
+    });
+    motion.addEventListener('change', refresh);
+    refresh();
+    return () => {
+      motion.removeEventListener('change', refresh);
+      observer.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!surface.parentNode) document.body.appendChild(surface);
+    return () => surface.remove();
+  }, [surface]);
+  return (
+    <OrbContext.Provider value={{ surface, display, ready, appearance }}>
+      {children}
+      {!appearance.reduced &&
+        createPortal(
+          <Suspense fallback={null}>
+            <Strands
+              className="assistant-orb-shader"
+              colors={busy ? spectrum : appearance.colors}
+              mode={phase === 'waiting' ? 'thinking' : busy ? 'output' : 'idle'}
+              paused={paused || appearance.reduced}
+              reducedMotion={appearance.reduced}
+              speed={busy ? 0.65 : 0.38}
+              energy={busy ? 0.46 : 0.26}
+              waviness={busy ? 2.4 : 1.2}
+              lightMode={appearance.light}
+              interactive={false}
+              clickPulse={false}
+              intro={false}
+              maxDevicePixelRatio={1}
+              maxFps={30}
+              saturation={busy ? 1.2 : 0.85}
+              intensity={busy ? 1.4 : 1.1}
+              contrast={busy ? 1.14 : 1}
+              listening={phase === 'output'}
+              onRenderReady={setReady}
+            />
+          </Suspense>,
+          surface,
+        )}
+    </OrbContext.Provider>
+  );
 }

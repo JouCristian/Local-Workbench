@@ -15,7 +15,7 @@ import { MobileSheet } from './MobileSheet';
 import { AgendaDetail, type AgendaEntry } from './AgendaDetail';
 import type { WorkspaceView } from './cloud-workspace';
 import type { EditorTarget } from './ScheduleEditor';
-import { ReminderPush } from './ReminderPush';
+import { ReminderPush, useReminderPush } from './ReminderPush';
 import './reminders.css';
 type Mark = 'ignore' | 'cancel' | 'skip';
 type Marks = Record<string, Mark>;
@@ -70,6 +70,7 @@ export function ReminderProvider({
   onPlans: (id: string) => void;
   onStages: (id: string) => void;
 }) {
+  const push = useReminderPush(uid);
   const [marks, setMarks] = useState<Marks>({}),
     [now, tick] = useState(() => wall(new Date())),
     [opened, show] = useState(false),
@@ -153,14 +154,12 @@ export function ReminderProvider({
   async function run(slot: string, fn: () => Promise<void>) {
     if (busy) return;
     hold(rows);
-    document
-      .querySelectorAll<HTMLElement>('.rem-row')
-      .forEach((row) =>
-        row.scrollTo({
-          left: 0,
-          behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-        }),
-      );
+    document.querySelectorAll<HTMLElement>('.rem-row').forEach((row) =>
+      row.scrollTo({
+        left: 0,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      }),
+    );
     lock(slot);
     warn('');
     try {
@@ -344,7 +343,7 @@ export function ReminderProvider({
                       </section>
                     ),
                 )}
-              {uid && <ReminderPush uid={uid} />}
+              {uid && <ReminderPush {...push} />}
             </>
           )}
         </MobileSheet>
