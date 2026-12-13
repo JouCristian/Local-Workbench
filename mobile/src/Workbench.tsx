@@ -1,3 +1,4 @@
+import {ReminderBell,useReminders,scheduleSlot} from './Reminders';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
 import {
@@ -45,6 +46,7 @@ export function WorkbenchHeader({
             <ArrowDownToLine aria-hidden="true" />
           </a>
         )}
+        <ReminderBell/>
         <a href={workbenchProfileLink} className="workbench-avatar" aria-label="打开个人资料">
           <span>
             <UserRound aria-hidden="true" />
@@ -143,14 +145,15 @@ export function Workbench({
   }, [demo, workspace.data, sample, taskChanges, demoCompletions]);
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const todaySchedules = data.schedules.filter((item) => item.date === today);
+  const {marks}=useReminders()
+ const todaySchedules=data.schedules.filter(item=>item.date===today&&!['skip','cancel'].includes(marks[scheduleSlot(item)]));
   const upcoming = demo
     ? todaySchedules.find(({ id, completed_at }) => id === sample.upcoming.id && !completed_at)
     : todaySchedules
         .filter(
           (item) =>
             !item.completed_at &&
-            (!item.end_time || item.end_time >= currentTime),
+            (item.end_time ?? (item.period==='morning'?'12:00':item.period==='afternoon'?'18:00':'24:00')) > currentTime,
         )
         .sort(compareSchedules)[0];
   const deadlines = data.tasks

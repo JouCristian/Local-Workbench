@@ -1,3 +1,4 @@
+import {useReminders,scheduleSlot} from './Reminders';
 import {
   useEffect,
   useLayoutEffect,
@@ -146,7 +147,8 @@ export function SchedulePage({
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
-  function readDay(day: string) {
+  const {marks:reminderMarks}=useReminders()
+ function readDay(day: string) {
     const schedules = data.schedules
       .filter((item) => item.date === day)
       .map((item) =>
@@ -333,7 +335,7 @@ export function SchedulePage({
           {kind === 'schedule'
             ? entry.item.completed_at
               ? '已执行'
-              : '日程'
+              : reminderMarks[scheduleSlot(entry.item)]==='skip'?'已跳过':reminderMarks[scheduleSlot(entry.item)]==='cancel'?'已取消':'日程'
             : kind === 'deadline'
               ? entry.item.status === 'done'
                 ? '已完成'
@@ -423,8 +425,8 @@ export function SchedulePage({
                     : scheduleTone(entry.item, related);
                 const height = clockPixels(entry.end - entry.start);
                 const minimum = entry.kind === 'schedule' ? scheduleCardHeight : hitHeight;
-                const status =
-                  entry.kind === 'schedule' && entry.item.completed_at
+                const mark=entry.kind==='schedule'&&!entry.item.completed_at?reminderMarks[scheduleSlot(entry.item)]:undefined
+ const status=mark==='skip'?'已跳过':mark==='cancel'?'已取消':entry.kind === 'schedule' && entry.item.completed_at
                     ? '已执行'
                     : entry.kind === 'schedule' &&
                         timelineToday &&
@@ -446,7 +448,7 @@ export function SchedulePage({
                     data-tone={tone}
                     data-compact={height < minimum || undefined}
                     data-kind={entry.kind}
-                    aria-label={`${entry.item.title}，${time}，${status}`}
+                    data-muted={mark==="skip"||mark==="cancel"||undefined} aria-label={`${entry.item.title}，${time}，${status}`}
                     style={
                       {
                         top: clockPixels(entry.start),

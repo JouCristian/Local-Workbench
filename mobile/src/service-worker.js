@@ -73,3 +73,16 @@ self.addEventListener('fetch', (event) => {
     })(),
   );
 });
+
+self.addEventListener('push', event=>{
+ event.waitUntil(self.registration.showNotification('Local Workbench',{body:event.data?.text()||'打开提醒中心',tag:'workbench-reminders'}))
+})
+self.addEventListener('notificationclick',event=>{
+ event.notification.close()
+ event.waitUntil((async()=>{
+ const [client]=await self.clients.matchAll({type:'window'})
+ if(!client)return self.clients.openWindow('/#/?reminders')
+ await client.focus()
+ client.postMessage('reminders')
+ })())
+})

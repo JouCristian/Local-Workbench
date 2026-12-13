@@ -1,3 +1,4 @@
+import {useReminders,scheduleSlot,executionLabel} from './Reminders';
 import { useRef, useState } from 'react';
 import { formatDate, progress, scheduleTime } from '../../src/domain/dates';
 import { statusLabels, type CalendarEvent, type Data, type Project, type Schedule, type Task } from '../../src/domain/model';
@@ -51,7 +52,8 @@ export function AgendaDetail({
   const [deletedDetail, setDeletedDetail] = useState<AgendaEntry['item']>();
   const [archiveAction, setArchiveAction] = useState<'archive' | 'restore'>();
   const deleted = deletedDetail !== undefined;
-  const busy = archiveAction !== undefined || feedback.phase !== null || deleteFeedback.phase !== null;
+  const [marking,setMarking]=useState(false)
+ const busy = marking || archiveAction !== undefined || feedback.phase !== null || deleteFeedback.phase !== null;
   const [confirmDelete, setConfirmDelete] = useState(false);
   const writePending = useRef(false);
 
@@ -68,7 +70,10 @@ export function AgendaDetail({
       : undefined;
   const current = liveRecord();
   const detail = deletedDetail ?? current ?? open.item;
-  const canWrite = Boolean(commit) && (Boolean(current) || archiveAction !== undefined);
+  const {marks,mark,now:clock}=useReminders()
+ const slot='period' in detail?scheduleSlot(detail):''
+ const state=marks[slot]
+ const canWrite = Boolean(commit) && (Boolean(current) || archiveAction !== undefined);
   const archived = archiveAction ? archiveAction === 'restore' : Boolean(archiveTarget?.archived_at);
   const task = 'task_id' in detail
       ? allData.tasks.find(({ id }) => id === detail.task_id)
@@ -144,7 +149,7 @@ export function AgendaDetail({
                     </div>
                     <div>
                       <dt>执行状态</dt>
-                      <dd>{detail.completed_at ? '已执行' : '未执行'}</dd>
+                      <dd>{demo?(detail.completed_at?'已执行':'未执行'):executionLabel(detail,clock,state)}</dd>
                     </div>
                   </>
                 )}
@@ -196,7 +201,10 @@ export function AgendaDetail({
               {open.kind === 'project' && (projectTasks.length > 0 || canWrite) && (
                 <progress className="workbench-progress" aria-label="项目进度" max={100} value={progress(projectTasks)} />
               )}
-              {!deleted && !archived && ('period' in detail ? canWrite || toggleDemoSchedule : isTask(detail) && (canWrite || toggleDemoTask)) && (
+              {canWrite&&!deleted&&slot&&'period' in detail&&!detail.completed_at&&<div className="rem-options">
+ {(state?['restore'] as const:['skip','cancel'] as const).map(action=><button className="workbench-detail-button" key={action} disabled={busy} onClick={()=>{setError('');setMarking(true);void mark([slot],action==='restore'?undefined:action).catch(()=>setError('状态更新失败，请重试')).finally(()=>setMarking(false))}}>{action==='skip'?'跳过此次':action==='cancel'?'取消日程':'恢复日程提醒'}</button>)}
+ </div>}
+ {!deleted && !archived && (!state||state==='ignore') && ('period' in detail ? canWrite || toggleDemoSchedule : isTask(detail) && (canWrite || toggleDemoTask)) && (
                 <button
                   type="button"
                   className="workbench-detail-button me-avatar-action"

@@ -19,7 +19,7 @@ export function MobileSheet({
   title: string;
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
-  kind?: 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
+  kind?: 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   sizeKey?: string;

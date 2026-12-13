@@ -1,3 +1,4 @@
+import {ReminderProvider} from './Reminders';
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
   CalendarDays,
@@ -606,6 +607,8 @@ function WorkspaceShell({
   }
 
   return (
+    <ReminderProvider key={credentialScope} uid={demoUid} workspace={workspace} onEdit={target=>openEditor(route,target)}
+ onPlans={id=>{location.hash=workbenchRoute(route,'task-schedules',undefined,id)}} onStages={id=>{location.hash=workbenchRoute(route,'project-stages',id)}}>
     <div
       ref={appSurface}
       className="app-frame"
@@ -706,6 +709,6 @@ function WorkspaceShell({
           }}
         />
       )}
-    </div>
+    </div></ReminderProvider>
   );
 }

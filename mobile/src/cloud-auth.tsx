@@ -488,7 +488,7 @@ export interface CloudAccount {
   retry(): Promise<void>;
 }
 
-function requireClient() {
+export function requireClient() {
   if (!client) throw new Error('此版本尚未配置云端账户。');
   return client;
 }
@@ -1399,6 +1399,12 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       setNotice('云端账户已注销。');
     },
     async logout() {
+      if ('serviceWorker' in navigator && 'PushManager' in window) {
+        void navigator.serviceWorker.getRegistration().then(async reg=>{
+          const sub=await reg?.pushManager.getSubscription()
+          if(sub) await sub.unsubscribe()
+        }).catch(()=>{})
+      }
       ++generation.current;
       setNotice('');
       setPendingPasswordLink(null);

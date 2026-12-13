@@ -417,6 +417,9 @@ try {
         }
         return send(normalized);
       }
+      case '/rest/v1/workbench_reminder_marks':
+      case '/rest/v1/workbench_push_devices':
+        return send([]);
       case '/rest/v1/workbench_workspace_snapshots': {
         assert.equal(method, 'GET', 'workspace writes must go through the versioned RPC');
         if (!user || !isPasswordSession(activeSession)) {
@@ -1027,6 +1030,14 @@ try {
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
   const homeAvatar = page.getByRole('link', { name: '打开个人资料' });
   assert.equal(await homeAvatar.locator('img').getAttribute('src'), profiles.get(alice.id).avatar_url);
+  const bell=page.getByRole('button',{name:'提醒中心',exact:true});
+  await bell.click();
+  const reminders=page.getByRole('dialog',{name:'提醒中心',exact:true});
+  await reminders.locator('.rem-main').first().waitFor();
+  await reminders.locator('.rem-main').first().click();
+  await page.locator('dialog[data-kind=agenda-detail]').getByRole('button',{name:'提醒中心',exact:true}).click();
+  await reminders.getByRole('button',{name:'关闭详情'}).click();
+  await reminders.waitFor({state:'detached'});
   await homeAvatar.click();
   await page.getByRole('heading', { name: '个人资料', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/me/profile?from=today');

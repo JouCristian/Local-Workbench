@@ -1,0 +1,220 @@
+.rem-bell {
+  position: relative;
+  color: var(--accent);
+}
+.rem-bell i {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  background: #ff453a;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--mobile-background);
+  animation: rem-in 0.42s var(--ease-ios-standard);
+}
+.workbench-sheet[data-kind='reminders'] .workbench-sheet-panel {
+  height: 70dvh;
+}
+.workbench-sheet[data-kind='reminders'] .workbench-sheet-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.workbench-sheet[data-kind='reminders'] .workbench-sheet-content > * {
+  flex-shrink: 0;
+}
+.rem-row,
+.rem-options,
+.rem-actions,
+.rem-main,
+.rem-push button {
+  display: flex;
+}
+.rem-options {
+  gap: 10px;
+}
+.rem-options button {
+  flex: 1;
+}
+.rem-group h3 {
+  font-size: 14px;
+  color: var(--text-secondary);
+  margin: 0 0 6px;
+}
+.rem-row {
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  border-bottom: 1px solid var(--border-strong);
+  animation: rem-in 0.42s var(--ease-ios-standard);
+}
+.rem-row::-webkit-scrollbar {
+  display: none;
+}
+.rem-row button,
+.rem-bulk,
+.rem-push button {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  padding: 0;
+}
+.rem-main {
+  order: -1;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  min-height: 76px;
+  gap: 10px;
+}
+.rem-main span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.rem-main strong {
+  font-weight: 550;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rem-main small,
+.rem-bulk,
+.rem-empty svg {
+  color: var(--accent);
+}
+.rem-group[data-late='true'] small {
+  color: #ff6259;
+}
+.rem-main svg {
+  width: 17px;
+  color: var(--text-secondary);
+  flex: none;
+}
+.rem-actions {
+  flex: none;
+  scroll-snap-align: end;
+  gap: 4px;
+  padding-block: 6px;
+}
+.rem-actions button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  font-size: 12px;
+  width: 64px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: white;
+}
+.rem-actions button:first-child {
+  background: #148454;
+}
+.rem-actions button:last-child {
+  background: #64646c;
+}
+.rem-actions svg {
+  width: 19px;
+}
+.rem-push {
+  margin-top: auto;
+}
+.rem-push button {
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 48px;
+  font-weight: 550;
+}
+.rem-push i {
+  width: 48px;
+  border-radius: 24px;
+  background: #7776;
+  padding: 3px;
+  transition: background 0.32s;
+}
+.rem-push i:before {
+  content: '';
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 0.38s var(--ease-ios-standard);
+}
+.rem-push [aria-checked='true'] i {
+  background: var(--accent);
+}
+.rem-push [aria-checked='true'] i:before {
+  transform: translateX(18px);
+}
+.rem-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: auto 0;
+}
+.rem-push small,
+.rem-empty {
+  color: var(--text-secondary);
+}
+@keyframes rem-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+    filter: blur(5px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rem-row,
+  .rem-bell i {
+    animation: none;
+  }
+  .rem-push i:before {
+    transition: none;
+  }
+}
+
+.agenda-entry[data-muted] {
+  opacity: 0.55;
+  filter: grayscale(1);
+}
+
+.rem-main .rem-check {
+  color: #30d158;
+  width: 25px;
+  stroke-dasharray: 26;
+  animation: rem-check 0.44s var(--ease-ios-decel) both;
+}
+@keyframes rem-check {
+  from {
+    stroke-dashoffset: 26;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rem-row[data-done] {
+    pointer-events: none;
+    animation: rem-out 0.46s var(--ease-ios-in-out) 0.49s both;
+  }
+  @keyframes rem-out {
+    from {
+      max-height: 80px;
+      opacity: 1;
+    }
+    to {
+      max-height: 0;
+      opacity: 0;
+      filter: blur(5px);
+      transform: scale(0.96);
+    }
+  }
+}

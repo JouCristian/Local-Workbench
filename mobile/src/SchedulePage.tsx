@@ -1,3 +1,4 @@
+import {ReminderBell} from './Reminders';
 import { useMemo, useState } from 'react';
 import { Archive, ChevronDown, ChevronLeft, ChevronRight, CloudOff } from 'lucide-react';
 import { addDays, calendarDate, formatDate, localDate } from '../../src/domain/dates';
@@ -65,6 +66,7 @@ export function ScheduleHeader({
         >
           今天
         </a>
+        <ReminderBell/>
         <button type="button" className="agenda-archive" aria-label="归档" aria-haspopup="dialog" onClick={onOpenArchive}>
           <Archive aria-hidden="true" />
         </button>
