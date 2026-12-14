@@ -1,0 +1,232 @@
+.agenda-view-tabs {
+  margin: 0 auto 8px;
+  width: min(100%, 360px);
+}
+.agenda-view-tabs button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  font-size: 14px;
+}
+.agenda-view-tabs svg {
+  width: 16px;
+  height: 16px;
+}
+.agenda-views {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.agenda-views > .agenda-timeline,
+.agenda-task-pane {
+  position: absolute;
+  inset: 0;
+  transition:
+    transform 520ms var(--ease-ios-decel),
+    opacity 360ms var(--ease-ios-standard);
+}
+.agenda-task-pane {
+  transform: translateX(100%);
+  opacity: 0;
+}
+.agenda-views[data-list] > .agenda-timeline {
+  transform: translateX(-100%);
+  opacity: 0;
+}
+.agenda-views[data-list] > .agenda-task-pane {
+  transform: none;
+  opacity: 1;
+}
+.agenda-checklist {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px var(--inset-right) 92px var(--inset-left);
+}
+.agenda-checklist section {
+  margin-bottom: 24px;
+}
+.agenda-checklist h3 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 17px;
+  margin: 0 0 5px;
+}
+.agenda-checklist h3 span,
+.agenda-checklist small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 450;
+}
+.agenda-checklist button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 22px minmax(0, 1fr) 16px;
+  gap: 11px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 3px;
+}
+.agenda-checklist button + button {
+  border-top: 1px solid var(--border-strong);
+}
+.agenda-checklist button:active,
+.all-day-line > button:active {
+  background: var(--fill-press);
+}
+.agenda-checklist strong,
+.agenda-checklist small {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.agenda-checklist small:not(:empty) {
+  margin-top: 4px;
+}
+.agenda-checklist button > svg:first-child {
+  width: 20px;
+  color: var(--accent);
+}
+.agenda-checklist button > svg:last-child {
+  width: 16px;
+  color: var(--text-secondary);
+}
+.agenda-checklist [data-late] :is(h3, button > svg:first-child) {
+  color: #ff554a;
+}
+.agenda-checklist [data-done] {
+  opacity: 0.6;
+}
+.agenda-checklist [data-done] strong {
+  text-decoration: line-through;
+}
+.all-day-strip {
+  position: sticky;
+  top: -5px;
+  z-index: 6;
+  background: var(--mobile-background);
+  padding: 8px 0 7px;
+  margin-top: -5px;
+  margin-bottom: 4px;
+}
+.all-day-line {
+  display: flex;
+  align-items: center;
+}
+.all-day-line h3 {
+  flex: none;
+  width: var(--agenda-rail);
+  text-align: right;
+  margin-right: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.all-day-line small {
+  display: block;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.all-day-line > button {
+  flex: none;
+  width: 36px;
+  height: 44px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--accent);
+}
+.all-day-line > button svg {
+  width: 19px;
+  transition: transform 420ms var(--ease-ios-decel);
+}
+[data-expanded] > .all-day-line > button:last-child svg {
+  transform: rotate(180deg);
+}
+.all-day-pager {
+  display: flex;
+  flex: 1;
+  overflow: auto hidden;
+  min-width: 0;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.all-day-pager::-webkit-scrollbar {
+  display: none;
+}
+.all-day-pager > div {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+.all-day-strip .agenda-untimed strong {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.all-day-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 440ms var(--ease-ios-standard),
+    opacity 320ms var(--ease-ios-standard);
+}
+.all-day-expand > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.all-day-more {
+  display: grid;
+  gap: 6px;
+  max-height: min(30dvh, 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-left: calc(var(--agenda-rail) + 8px);
+  padding-top: 6px;
+}
+.all-day-strip[data-expanded] .all-day-expand {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.agenda-scroll[data-agenda-committed] .all-day-more .agenda-untimed {
+  animation: none;
+}
+@media (max-height: 560px) {
+  .agenda-view-tabs {
+    margin-bottom: 2px;
+  }
+  .agenda-view-tabs button {
+    min-height: 30px;
+  }
+  .all-day-more {
+    max-height: 18dvh;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agenda-views > *,
+  .all-day-expand,
+  .all-day-line > button svg {
+    transition: none !important;
+  }
+}
+:root[data-page-transition='off']
+  :is(.agenda-views > *, .all-day-expand, .all-day-line > button svg) {
+  transition: none !important;
+}

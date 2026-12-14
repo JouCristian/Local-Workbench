@@ -1045,6 +1045,7 @@ try {
   workspaceRevision++;
   workspaceTitle = 'Windows 已更新任务';
   await tab('日程').click();
+  await button('下一条全天事项').click();
   await page.getByRole('button', { name: `${workspaceTitle}日程 日程` }).waitFor();
   await tab('工作台').click();
   await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
@@ -1161,6 +1162,51 @@ try {
   await saveAgenda(editor);
   const stored = () => mobileWorkspaces.get(bob.id).workspace;
   assert.equal(stored().stages[0].project_id, stored().projects[0].id);
+  // Exercise a finite series and two-day schedule in an isolated fixture revision.
+  const beforeSeries = structuredClone(stored());
+  const following = new Date(localDay+'T12:00:00Z');
+  following.setUTCDate(following.getUTCDate()+1);
+  const tomorrow=following.toISOString().slice(0,10);
+  for(const name of ['晨间复习','晚间练习']){
+   editor=await createAgenda('新建任务');
+   await editor.getByLabel('名称',{exact:true}).fill(name);
+   await editor.getByLabel('重复',{exact:true}).selectOption('day');
+   await editor.getByLabel('重复至').fill(tomorrow);
+   await saveAgenda(editor);
+  }
+  assert.equal(stored().tasks.length,4);
+  await page.getByRole('tab',{name:'任务清单'}).click();
+  assert.equal(await page.locator('.agenda-checklist button').count(),4);
+  await page.getByRole('tab',{name:'时间轴'}).click();
+  await button('下一条全天事项').click();
+  await page.locator('.all-day-line small').filter({hasText:'2 / 2'}).waitFor();
+  await button('展开全天事项').click();
+  await page.locator('.all-day-more button').waitFor();
+  await button('收起全天事项').click();
+  editor=await createAgenda('新建日程');
+  await editor.getByLabel('名称',{exact:true}).fill('跨夜复习');
+  await editor.getByLabel('时段').selectOption('exact');
+  await editor.getByLabel('开始时间').fill('23:30');
+  await editor.getByLabel('结束时间').fill('01:15');
+  await editor.getByLabel('结束日期').fill(tomorrow);
+  await saveAgenda(editor);
+  assert.equal(stored().schedules.length,2);
+  await page.locator('.agenda-entry').filter({hasText:'跨夜复习'}).waitFor();
+  editor=await createAgenda('新建日程');
+  await editor.getByLabel('名称',{exact:true}).fill('时间冲突测试');
+  await editor.getByLabel('时段').selectOption('exact');
+  await editor.getByLabel('开始时间').fill('23:40');
+  await editor.getByLabel('结束时间').fill('23:55');
+  await editor.getByRole('button',{name:'保存',exact:true}).click();
+  await editor.getByText(/时间重叠/).waitFor();
+  assert.equal(stored().schedules.length,2);
+  await editor.getByRole('button',{name:'仍然保存'}).click();
+  await editor.waitFor({state:'detached'});
+  assert.equal(stored().schedules.length,3);
+  mobileWorkspaces.get(bob.id).workspace=beforeSeries;
+  mobileWorkspaces.get(bob.id).revision++;
+  await page.reload();await continueFromWelcome();
+  await page.locator('.agenda-page').waitFor();
   editor = await createAgenda('新建任务');
   await editor.getByLabel('名称', { exact: true }).fill('移动端截止任务');
   await editor.getByLabel('项目', { exact: true }).selectOption({ label: '移动端项目' });
@@ -1179,7 +1225,7 @@ try {
   await editor.getByRole('button', { name: '保存', exact: true }).click();
   await editor
     .getByRole('alert')
-    .getByText(/跨日请拆分/)
+    .getByText(/跨日请选择结束日期/)
     .waitFor();
   assert.equal(stored().schedules.length, 0);
   await editor.getByLabel('结束时间').fill('08:10');

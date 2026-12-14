@@ -15,16 +15,16 @@ export type TimedItem =
   | { kind: 'schedule'; item: Schedule; start: number; end: number }
   | { kind: 'deadline'; item: Task; start: number; end: number };
 
-export function layoutDay(schedules: Schedule[], tasks: Task[]) {
+export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string) {
   const entries: TimedItem[] = [];
   for (const item of schedules) {
     if (item.period !== 'exact' || !item.start_time) continue;
-    const start = clockMinutes(item.start_time);
+    const start = day&&item.date<day?0:clockMinutes(item.start_time);
     entries.push({
       kind: 'schedule',
       item,
       start,
-      end: item.end_time ? clockMinutes(item.end_time) : start,
+      end: day&&item.end_date&&day<item.end_date?1440:item.end_time ? clockMinutes(item.end_time) : start,
     });
   }
   for (const item of tasks) {

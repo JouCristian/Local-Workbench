@@ -1,3 +1,5 @@
+import { splitSpans } from '../../supabase/functions/workbench-reminders/spans';
+import { scheduleIdentity } from '../../src/domain/records';
 import { useEffect, useRef, useState } from 'react';
 import type { Data } from '../../src/domain/model';
 import { activeData } from '../../src/domain/records';
@@ -141,7 +143,17 @@ export function useCloudWorkspace(
       if (operation && latest.writeId === operation.submission) return;
       if (operation && operation.revision !== null && latest.revision !== operation.revision)
         throw new WorkspacePublishConflict('预览后工作台已更新，请重新核对改动。');
-      const document = applyWorkspaceChanges(latest.data, changes);
+      const logical = applyWorkspaceChanges(latest.data, changes);
+      const schedules = splitSpans(logical.schedules);
+      const originals = new Set(logical.schedules.map((s) => s.id));
+      const seen = new Set(logical.schedules.map(scheduleIdentity));
+      for (const s of schedules)
+        if (!originals.has(s.id)) {
+          const slot = scheduleIdentity(s);
+          if (seen.has(slot)) throw Error('跨天时段与同一事项的零点安排重复，请调整时间。');
+          seen.add(slot);
+        }
+      const document = { ...logical, schedules };
       const result = await publishWorkspace(
         owner,
         latest.revision,

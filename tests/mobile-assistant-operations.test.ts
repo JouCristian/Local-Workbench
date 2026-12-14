@@ -65,7 +65,7 @@ describe('mobile assistant operation previews', () => {
           fields: { title: '修改' },
         },
       ]),
-    ).toThrow(/开启工作台读取/);
+    ).toThrow(/修改已有记录前需要查询工作台/);
     expect(() =>
       prepareOperation(null, '关联任务', [
         {
@@ -75,6 +75,6 @@ describe('mobile assistant operation previews', () => {
           fields: { date: '2026-12-12', task_id: data.tasks[0].id },
         },
       ]),
-    ).toThrow(/开启工作台读取/);
+    ).toThrow(/关联已有记录前需要查询工作台/);
   });
 });

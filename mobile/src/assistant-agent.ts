@@ -1,3 +1,4 @@
+import { onDay } from './agenda-planning';
 import { z } from 'zod';
 import { addDays, dayDistance, localDate } from '../../src/domain/dates';
 import { activeData } from '../../src/domain/records';
@@ -250,7 +251,7 @@ function workload(data: Data, { date_from, date_to }: z.infer<typeof dateRange>)
     }
   }
   return Array.from(days, (date) => {
-    const schedules = active.schedules.filter((item) => item.date === date);
+    const schedules = active.schedules.filter((item) => onDay(item, date));
     const pending = schedules.filter(({ completed_at }) => !completed_at);
     return {
       date,
@@ -262,7 +263,7 @@ function workload(data: Data, { date_from, date_to }: z.infer<typeof dateRange>)
         (sum, item) =>
           sum +
           (item.start_time && item.end_time
-            ? minutes(item.end_time) - minutes(item.start_time)
+            ? (item.end_date && date < item.end_date ? 1440 : minutes(item.end_time)) - (date === item.date ? minutes(item.start_time) : 0)
             : 0),
         0,
       ),

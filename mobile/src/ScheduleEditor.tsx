@@ -1,3 +1,6 @@
+import { conflictText, expandSeries, occurrenceDates } from './agenda-planning';
+import { useReminders, scheduleSlot } from './Reminders';
+import { addDays } from '../../src/domain/dates';
 import { useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import type { Data, Table, Tables } from '../../src/domain/model';
 import { periodLabels, priorityLabels, statusLabels } from '../../src/domain/model';
@@ -6,7 +9,13 @@ import type { WorkspaceChange } from './workspace-edit';
 
 export type EditorTable = Extract<Table, 'schedules' | 'tasks' | 'projects' | 'events' | 'stages'>;
 export type EditorTarget = {
-  [K in EditorTable]: { table: K; item?: Tables[K]; projectId?: string; stageId?: string; time?: string };
+  [K in EditorTable]: {
+    table: K;
+    item?: Tables[K];
+    projectId?: string;
+    stageId?: string;
+    time?: string;
+  };
 }[EditorTable];
 
 const nouns: Record<EditorTable, string> = {
@@ -54,6 +63,28 @@ export function ScheduleEditor({
   const [projectId, setProjectId] = useState(task?.project_id ?? target.projectId ?? '');
   const [dueDate, setDueDate] = useState(task ? (task.due_date ?? '') : date);
   const [period, setPeriod] = useState(schedule?.period ?? (target.time ? 'exact' : 'anytime'));
+  const [repeat, setRepeat] = useState('');
+  const [unit, setUnit] = useState('day');
+  const [step, setStep] = useState(1);
+  const [start, setStart] = useState(schedule?.date ?? date);
+  const [until, setUntil] = useState('');
+  const [warning, setWarning] = useState('');
+  const { marks } = useReminders();
+  const anchor = table === 'tasks' ? dueDate : start;
+  let dates: string[] = [];
+  let repeatError = '';
+  if (repeat) {
+    try {
+      dates = occurrenceDates(
+        anchor,
+        until,
+        repeat === 'custom' ? unit : repeat,
+        repeat === 'custom' ? step : 1,
+      );
+    } catch (e) {
+      repeatError = (e as Error).message;
+    }
+  }
   const [firstStage, setFirstStage] = useState(false);
   const [error, setError] = useState('');
   const feedback = useSaveFeedback();
@@ -76,7 +107,7 @@ export function ScheduleEditor({
     };
     const expected = item?.updated_at;
     const notes = value('notes');
-    const changes: WorkspaceChange[] = [];
+    let changes: WorkspaceChange[] = [];
     switch (table) {
       case 'schedules':
         changes.push({
@@ -90,6 +121,9 @@ export function ScheduleEditor({
             task_id: value('task_id') || null,
             start_time: period === 'exact' ? value('start_time') || null : null,
             end_time: period === 'exact' ? value('end_time') || null : null,
+            ...(period === 'exact' && value('span_end') && value('span_end') !== start
+              ? { end_date: value('span_end') }
+              : {}),
             completed_at: schedule?.completed_at ?? null,
           },
         });
@@ -155,6 +189,30 @@ export function ScheduleEditor({
         });
         break;
     }
+    if (repeatError) {
+      setError(repeatError);
+      return;
+    }
+    if (repeat) {
+      try {
+        changes = expandSeries(changes[0], dates);
+      } catch (e) {
+        setError((e as Error).message);
+        return;
+      }
+    }
+    if (table === 'schedules') {
+      const conflict = conflictText(
+        changes.flatMap((c) => ('record' in c && c.table === 'schedules' ? [c.record] : [])),
+        data.schedules.filter((s) => !['skip', 'cancel'].includes(marks[scheduleSlot(s)])),
+      );
+      if (conflict && conflict !== warning) {
+        setError('');
+        setWarning(conflict);
+        return;
+      }
+    }
+    setWarning('');
     inFlight.current = true;
     setBusy(true);
     setError('');
@@ -174,7 +232,14 @@ export function ScheduleEditor({
   }
 
   return (
-    <form className="schedule-editor-form" onSubmit={submit}>
+    <form
+      className="schedule-editor-form"
+      onSubmit={submit}
+      onChange={() => {
+        setWarning('');
+        setError('');
+      }}
+    >
       <fieldset disabled={busy || saved}>
         <legend>基本信息</legend>
         <div className="schedule-editor-fields">
@@ -208,6 +273,7 @@ export function ScheduleEditor({
                 max="9999-12-31"
                 required
                 defaultValue={schedule?.date ?? special?.date ?? date}
+                onChange={(e) => setStart(e.target.value)}
               />
             </label>
             {table === 'events' ? (
@@ -253,7 +319,17 @@ export function ScheduleEditor({
                         defaultValue={schedule?.end_time ?? ''}
                       />
                     </label>
-                    <p>可只填开始时间。跨午夜的安排请按日期分别创建。</p>
+                    <label>
+                      结束日期
+                      <NativeScheduleInput
+                        type="date"
+                        name="span_end"
+                        min={start}
+                        max="9999-12-31"
+                        defaultValue={schedule?.end_date ?? ''}
+                      />
+                    </label>
+                    <p>留空表示当天结束。跨天请选择结束日期和时间。</p>
                   </>
                 )}
                 <label>
@@ -352,8 +428,11 @@ export function ScheduleEditor({
                     key={projectId}
                     aria-label="阶段"
                     name="stage_id"
-                    defaultValue={projectId === (task?.project_id ?? target.projectId)
-                      ? (task?.stage_id ?? target.stageId ?? '') : ''}
+                    defaultValue={
+                      projectId === (task?.project_id ?? target.projectId)
+                        ? (task?.stage_id ?? target.stageId ?? '')
+                        : ''
+                    }
                   >
                     <option value="">未指定</option>
                     {data.stages
@@ -416,6 +495,84 @@ export function ScheduleEditor({
           </div>
         </fieldset>
       )}
+      {!item && (table === 'tasks' || table === 'schedules') && (
+        <fieldset disabled={busy || saved}>
+          <legend>重复安排</legend>
+          <div className="schedule-editor-fields">
+            <label>
+              重复
+              <select
+                aria-label="重复"
+                value={repeat}
+                onChange={(e) => {
+                  setRepeat(e.target.value);
+                  if (!until && anchor) setUntil(addDays(anchor, 27));
+                }}
+              >
+                <option value="">不重复</option>
+                <option value="day">每天</option>
+                <option value="weekday">工作日（周一至周五）</option>
+                <option value="week">每周</option>
+                <option value="month">每月</option>
+                <option value="custom">自定义</option>
+              </select>
+            </label>
+            {repeat === 'custom' && (
+              <>
+                <label>
+                  每隔
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    max="365"
+                    required
+                    value={step || ''}
+                    onChange={(e) => setStep(Number(e.target.value))}
+                  />
+                </label>
+                <label>
+                  单位
+                  <select value={unit} onChange={(e) => setUnit(e.target.value)}>
+                    <option value="day">天</option>
+                    <option value="week">周</option>
+                    <option value="month">月</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {repeat && (
+              <>
+                <label>
+                  重复至
+                  <NativeScheduleInput
+                    type="date"
+                    min={anchor}
+                    max="9999-12-31"
+                    required
+                    value={until}
+                    onChange={(e) => setUntil(e.target.value)}
+                  />
+                </label>
+                <p role="status">
+                  {!anchor
+                    ? '请先选择日期'
+                    : repeatError ||
+                      '共 ' +
+                        dates.length +
+                        ' 次，每次可单独编辑、完成或删除。' +
+                        (table === 'tasks' ? '任务名会附上截止日期。' : '')}
+                </p>
+              </>
+            )}
+          </div>
+        </fieldset>
+      )}
+      {warning && (
+        <p role="alert" className="schedule-editor-error">
+          {warning}
+        </p>
+      )}
       {error && (
         <p role="alert" className="schedule-editor-error">
           {error}
@@ -426,7 +583,15 @@ export function ScheduleEditor({
         className="schedule-editor-save me-avatar-action"
         disabled={busy || saved}
         data-feedback={feedback.phase ?? undefined}
-        aria-label={feedback.phase === 'saving' ? '正在保存…' : feedback.phase ? '已保存' : '保存'}
+        aria-label={
+          feedback.phase === 'saving'
+            ? '正在保存…'
+            : feedback.phase
+              ? '已保存'
+              : warning
+                ? '仍然保存'
+                : '保存'
+        }
       >
         <SaveFeedbackContent
           feedback={feedback}
@@ -435,7 +600,7 @@ export function ScheduleEditor({
             onSaved(savedDate.current);
           }}
         >
-          保存
+          {warning ? '仍然保存' : '保存'}
         </SaveFeedbackContent>
       </button>
     </form>

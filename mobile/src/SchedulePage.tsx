@@ -96,6 +96,9 @@ export function dateMarks(data: Data) {
   data.schedules.forEach((item) => {
     const task = item.task_id ? taskById.get(item.task_id) : undefined;
     add(item.date, scheduleTone(item, task));
+    if(item.end_date)for(let d=addDays(item.date,1);d.length===10&&d<=item.end_date;d=addDays(d,1)){
+      if(d<item.end_date||item.end_time!=='00:00')add(d,scheduleTone(item,task))
+    }
   });
   data.tasks.forEach((item) => {
     if (item.due_date && !item.archived_at)

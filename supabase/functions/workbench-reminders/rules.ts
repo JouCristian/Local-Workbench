@@ -5,6 +5,7 @@ type Workspace = {
     completed_at?: string | null;
     date: string;
     period: string;
+    end_date?:string;
     start_time: string | null;
     end_time: string | null;
   })[];
@@ -27,7 +28,7 @@ export function wall(now: Date, timeZone = Intl.DateTimeFormat().resolvedOptions
   return Date.parse(value.replace(' ', 'T') + 'Z');
 }
 export function scheduleSlot(s: Workspace['schedules'][number]) {
-  return [s.id, s.date, s.period, s.start_time, s.end_time].join('/');
+  return [s.id, s.date, s.period, s.start_time, s.end_time,...(s.end_date?[s.end_date]:[])].join('/');
 }
 export function reminders<T extends Workspace>(data: T, now: number) {
   const rows: {
@@ -46,9 +47,10 @@ export function reminders<T extends Workspace>(data: T, now: number) {
     date: string,
     end: string,
     start?: string,
+    endDate=date,
   ) {
     const stamp = (time: string) => Date.parse(date + 'T' + time + ':00Z');
-    const at = stamp(end),
+    const at = Date.parse(endDate+'T'+end+':00Z'),
       late = now >= at;
     const trigger = late
       ? at
@@ -76,6 +78,7 @@ export function reminders<T extends Workspace>(data: T, now: number) {
       s.end_time ??
         (s.period === 'morning' ? '12:00' : s.period === 'afternoon' ? '18:00' : '24:00'),
       s.start_time ?? undefined,
+      s.end_date,
     );
   }
   for (const t of tasks)

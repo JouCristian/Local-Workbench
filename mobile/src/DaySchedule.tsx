@@ -1,4 +1,6 @@
-import {useReminders,scheduleSlot} from './Reminders';
+import { AllDayStrip, AgendaTabs, TaskList } from './AgendaViews';
+import { onDay } from './agenda-planning';
+import { useReminders, scheduleSlot } from './Reminders';
 import {
   useEffect,
   useLayoutEffect,
@@ -16,12 +18,7 @@ import {
   localDate,
   scheduleTime,
 } from '../../src/domain/dates';
-import {
-  periodLabels,
-  statusLabels,
-  type Schedule,
-  type Task,
-} from '../../src/domain/model';
+import { periodLabels, statusLabels, type Schedule, type Task } from '../../src/domain/model';
 import { AgendaWeek } from './AgendaWeek';
 import { AgendaCollection } from './AgendaCollection';
 import { calendarMotionReduced } from './use-calendar-pager';
@@ -43,7 +40,7 @@ import {
   timelineHeight,
 } from './schedule-layout';
 
-const groups = ['anytime', 'morning', 'afternoon', 'evening'] as const;
+const groups = ['morning', 'afternoon', 'evening'] as const;
 const actions = [
   { table: 'schedules', label: '新建日程', icon: CalendarDays },
   { table: 'tasks', label: '新建任务', icon: SquareCheck },
@@ -135,6 +132,8 @@ export function SchedulePage({
   const [displayedDate, setDisplayedDate] = useState(date);
   const todaySelected = date === localDate(now);
 
+  const [list, setList] = useState(false);
+  useLayoutEffect(() => setList(false), [date]);
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
@@ -147,10 +146,10 @@ export function SchedulePage({
   const press = useRef<{ x: number; y: number; timer: number } | null>(null);
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
-  const {marks:reminderMarks}=useReminders()
- function readDay(day: string) {
+  const { marks: reminderMarks } = useReminders();
+  function readDay(day: string) {
     const schedules = data.schedules
-      .filter((item) => item.date === day)
+      .filter((item) => onDay(item, day))
       .map((item) =>
         demo && Object.hasOwn(demoCompletions, item.id)
           ? { ...item, completed_at: demoCompletions[item.id] }
@@ -159,7 +158,7 @@ export function SchedulePage({
       .sort(compareSchedules);
     const deadlines = data.tasks.filter((item) => item.due_date === day);
     const events = data.events.filter((item) => item.date === day);
-    return { schedules, deadlines, events, timed: layoutDay(schedules, deadlines) };
+    return { schedules, deadlines, events, timed: layoutDay(schedules, deadlines, day) };
   }
 
   const visible = readDay(displayedDate);
@@ -172,7 +171,7 @@ export function SchedulePage({
   function positionDay(panel: HTMLElement, day: string, content: ReturnType<typeof readDay>) {
     const axis = panel.querySelector<HTMLElement>('.agenda-axis');
     if (!axis) return;
-    const top = axis.offsetTop;
+    const top = axis.offsetTop - (panel.querySelector<HTMLElement>('.all-day-expand')?.offsetHeight ?? 0);
     const earlierTop = positioned.current.get(panel);
     if (earlierTop !== undefined) {
       // Preserve the visible time when sync changes the height of the all-day section.
@@ -275,11 +274,17 @@ export function SchedulePage({
       frame = 0;
     };
     const positionNow = () => {
+      setList(false);
       const axis = panel.querySelector<HTMLElement>('.agenda-axis');
       if (!axis || frame) return;
       const start = panel.scrollTop;
-      const target = Math.max(0, Math.min(panel.scrollHeight - panel.clientHeight,
-        axis.offsetTop + clockPixels(minute) - Math.min(panel.clientHeight * .27, 116)));
+      const target = Math.max(
+        0,
+        Math.min(
+          panel.scrollHeight - panel.clientHeight,
+          axis.offsetTop + clockPixels(minute) - Math.min(panel.clientHeight * 0.27, 116),
+        ),
+      );
       const delta = target - start;
       if (calendarMotionReduced() || Math.abs(delta) < 2) {
         panel.scrollTop = target;
@@ -292,32 +297,35 @@ export function SchedulePage({
       const step = (time: number) => {
         started ??= time;
         const t = Math.min(1, (time - started) / duration);
-        let lo = 0, hi = 1;
+        let lo = 0,
+          hi = 1;
         for (let i = 0; i < 16; i++) {
           const u = (lo + hi) / 2;
-          const x = u * (.66 + u * (-.24 + .58 * u));
+          const x = u * (0.66 + u * (-0.24 + 0.58 * u));
           if (x < t) lo = u;
           else hi = u;
         }
         const remaining = delta * (1 - hi) ** 3;
-        const done = t >= 1 || Math.abs(remaining) < .5;
+        const done = t >= 1 || Math.abs(remaining) < 0.5;
         // Safari can start at a fractional offset. Never round back across it.
-        const next = done ? target : delta > 0
-          ? Math.max(last, Math.floor(target - remaining))
-          : Math.min(last, Math.ceil(target - remaining));
+        const next = done
+          ? target
+          : delta > 0
+            ? Math.max(last, Math.floor(target - remaining))
+            : Math.min(last, Math.ceil(target - remaining));
         if (next !== last) panel.scrollTop = next;
         last = next;
         frame = done ? 0 : requestAnimationFrame(step);
       };
       frame = requestAnimationFrame(step);
     };
-    const events = ['pointerdown','touchstart','wheel','keydown'];
-    for (const type of events) panel.addEventListener(type,interrupt,{passive:true});
+    const events = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
+    for (const type of events) panel.addEventListener(type, interrupt, { passive: true });
     window.addEventListener('workbench:schedule-today', positionNow);
     return () => {
       interrupt();
-      for (const type of events) panel.removeEventListener(type,interrupt);
-      window.removeEventListener('workbench:schedule-today',positionNow);
+      for (const type of events) panel.removeEventListener(type, interrupt);
+      window.removeEventListener('workbench:schedule-today', positionNow);
     };
   }, [active, todaySelected, minute, displayedDate, date]);
 
@@ -378,7 +386,11 @@ export function SchedulePage({
           {kind === 'schedule'
             ? entry.item.completed_at
               ? '已执行'
-              : reminderMarks[scheduleSlot(entry.item)]==='skip'?'已跳过':reminderMarks[scheduleSlot(entry.item)]==='cancel'?'已取消':'日程'
+              : reminderMarks[scheduleSlot(entry.item)] === 'skip'
+                ? '已跳过'
+                : reminderMarks[scheduleSlot(entry.item)] === 'cancel'
+                  ? '已取消'
+                  : '日程'
             : kind === 'deadline'
               ? entry.item.status === 'done'
                 ? '已完成'
@@ -405,26 +417,25 @@ export function SchedulePage({
         aria-label="全天时间轴"
       >
         <div className="agenda-day-content">
+          <AllDayStrip
+            items={[
+              ...events.map((item) => untimed({ kind: item.kind, item })),
+              ...deadlines
+                .filter((t) => !t.due_time)
+                .map((item) => untimed({ kind: 'deadline', item })),
+              ...schedules
+                .filter((s) => s.period === 'anytime')
+                .map((item) => untimed({ kind: 'schedule', item })),
+            ]}
+          />
           <div className="agenda-item-layer">
             {groups.map((period) => {
               const group = schedules.filter((item) => item.period === period);
-              const other =
-                period === 'anytime'
-                  ? [
-                      ...events.map((item) => untimed({ kind: item.kind, item })),
-                      ...deadlines
-                        .filter((item) => !item.due_time)
-                        .map((item) => untimed({ kind: 'deadline', item })),
-                    ]
-                  : [];
-              if (!group.length && !other.length) return null;
+              if (!group.length) return null;
               return (
                 <section className="agenda-untimed-group" key={period}>
-                  <h3>{period === 'anytime' ? '全天' : periodLabels[period]}</h3>
-                  <div>
-                    {other}
-                    {group.map((item) => untimed({ kind: 'schedule', item }))}
-                  </div>
+                  <h3>{periodLabels[period]}</h3>
+                  <div>{group.map((item) => untimed({ kind: 'schedule', item }))}</div>
                 </section>
               );
             })}
@@ -468,21 +479,35 @@ export function SchedulePage({
                     : scheduleTone(entry.item, related);
                 const height = clockPixels(entry.end - entry.start);
                 const minimum = entry.kind === 'schedule' ? scheduleCardHeight : hitHeight;
-                const mark=entry.kind==='schedule'&&!entry.item.completed_at?reminderMarks[scheduleSlot(entry.item)]:undefined
- const status=mark==='skip'?'已跳过':mark==='cancel'?'已取消':entry.kind === 'schedule' && entry.item.completed_at
-                    ? '已执行'
-                    : entry.kind === 'schedule' &&
-                        timelineToday &&
-                        entry.start <= minute &&
-                        minute < entry.end
-                      ? '进行中'
-                      : entry.kind === 'schedule'
-                        ? '未执行'
-                        : statusLabels[entry.item.status];
+                const mark =
+                  entry.kind === 'schedule' && !entry.item.completed_at
+                    ? reminderMarks[scheduleSlot(entry.item)]
+                    : undefined;
+                const status =
+                  mark === 'skip'
+                    ? '已跳过'
+                    : mark === 'cancel'
+                      ? '已取消'
+                      : entry.kind === 'schedule' && entry.item.completed_at
+                        ? '已执行'
+                        : entry.kind === 'schedule' &&
+                            timelineToday &&
+                            entry.start <= minute &&
+                            minute < entry.end
+                          ? '进行中'
+                          : entry.kind === 'schedule'
+                            ? '未执行'
+                            : statusLabels[entry.item.status];
                 const time =
-                  entry.end !== entry.start
-                    ? `${clockLabel(entry.start)}–${clockLabel(entry.end)}`
-                    : clockLabel(entry.start);
+                  entry.kind === 'schedule' && entry.item.end_date
+                    ? (day !== entry.item.date ? '续 · ' : '') +
+                      clockLabel(entry.start) +
+                      '–' +
+                      clockLabel(entry.end) +
+                      (day !== entry.item.end_date ? ' 跨天' : '')
+                    : entry.end !== entry.start
+                      ? `${clockLabel(entry.start)}–${clockLabel(entry.end)}`
+                      : clockLabel(entry.start);
                 return (
                   <button
                     type="button"
@@ -491,7 +516,8 @@ export function SchedulePage({
                     data-tone={tone}
                     data-compact={height < minimum || undefined}
                     data-kind={entry.kind}
-                    data-muted={mark==="skip"||mark==="cancel"||undefined} aria-label={`${entry.item.title}，${time}，${status}`}
+                    data-muted={mark === 'skip' || mark === 'cancel' || undefined}
+                    aria-label={`${entry.item.title}，${time}，${status}`}
                     style={
                       {
                         top: clockPixels(entry.start),
@@ -562,11 +588,20 @@ export function SchedulePage({
             <List aria-hidden="true" />
           </button>
         </div>
+        <AgendaTabs list={list} change={setList} />
       </div>
-
-      <div ref={viewport} className="agenda-timeline">
-        {renderTimeline(displayedDate, visible)}
-        {next && renderTimeline(date, next, true)}
+      <div className="agenda-views" data-list={list || undefined}>
+        <div ref={viewport} className="agenda-timeline" aria-hidden={list} inert={list}>
+          {renderTimeline(displayedDate, visible)}
+          {next && renderTimeline(date, next, true)}
+        </div>
+        <div className="agenda-task-pane" aria-hidden={!list} inert={!list}>
+          <TaskList
+            data={data}
+            today={today}
+            open={(item) => setOpen({ kind: 'deadline', item })}
+          />
+        </div>
       </div>
 
       <button
@@ -620,7 +655,9 @@ export function SchedulePage({
             <AgendaCollection
               archived={archiveOpen}
               tasks={archiveOpen ? allData.tasks.filter((item) => item.archived_at) : data.tasks}
-              projects={archiveOpen ? allData.projects.filter((item) => item.archived_at) : data.projects}
+              projects={
+                archiveOpen ? allData.projects.filter((item) => item.archived_at) : data.projects
+              }
               onTask={(item) => close(() => setOpen({ kind: 'deadline', item }))}
               onProject={(item) => close(() => setOpen({ kind: 'project', item }))}
             />
@@ -628,16 +665,34 @@ export function SchedulePage({
         </MobileSheet>
       )}
 
-      {active && open && <AgendaDetail key={open.item.id} open={open}
-        data={demo ? { ...data, schedules } : data} allData={allData}
-        commit={canWrite ? commit : undefined} demo={demo} onDismiss={() => setOpen(null)}
-        onEdit={openEditor} onStages={(id) => onStages(id, scroll.current?.scrollTop ?? 0)}
-        onPlans={(id) => onPlans(id, scroll.current?.scrollTop ?? 0)} setNotice={setNotice}
-        toggleDemoSchedule={demo ? (record) => {
-          const next = { ...demoCompletions, [record.id]: record.completed_at ?? null };
-          setDemoCompletions(next);
-          try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* Keep this visit usable. */ }
-        } : undefined} />}
+      {active && open && (
+        <AgendaDetail
+          key={open.item.id}
+          open={open}
+          data={demo ? { ...data, schedules } : data}
+          allData={allData}
+          commit={canWrite ? commit : undefined}
+          demo={demo}
+          onDismiss={() => setOpen(null)}
+          onEdit={openEditor}
+          onStages={(id) => onStages(id, scroll.current?.scrollTop ?? 0)}
+          onPlans={(id) => onPlans(id, scroll.current?.scrollTop ?? 0)}
+          setNotice={setNotice}
+          toggleDemoSchedule={
+            demo
+              ? (record) => {
+                  const next = { ...demoCompletions, [record.id]: record.completed_at ?? null };
+                  setDemoCompletions(next);
+                  try {
+                    localStorage.setItem(key, JSON.stringify(next));
+                  } catch {
+                    /* Keep this visit usable. */
+                  }
+                }
+              : undefined
+          }
+        />
+      )}
     </section>
   );
 }

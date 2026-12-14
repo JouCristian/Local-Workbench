@@ -39,6 +39,7 @@ export function dueLabel(task: Task, today = localDate()): string {
   return `${label}${task.due_time ? ` · ${task.due_time}` : ''}`;
 }
 export function scheduleTime(s: Schedule): string {
+  if(s.end_date)return s.start_time+' – '+formatDate(s.end_date)+' '+s.end_time;
   if (s.period === 'exact') return `${s.start_time}${s.end_time ? ` – ${s.end_time}` : ''}`;
   return { anytime: '全天 / 未指定', morning: '上午', afternoon: '下午', evening: '晚上' }[
     s.period

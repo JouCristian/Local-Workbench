@@ -37,6 +37,7 @@ export const scheduleSchema = z
   .object({
     ...base,
     task_id: z.uuid().nullable(),
+    end_date: date.optional(),
     completed_at: z.iso.datetime().nullable().optional(),
     date,
     period: z.enum(['anytime', 'morning', 'afternoon', 'evening', 'exact']),
@@ -47,8 +48,10 @@ export const scheduleSchema = z
   .superRefine((v, ctx) => {
     if (v.period === 'exact' ? !v.start_time : !!(v.start_time || v.end_time))
       ctx.addIssue({ code: 'custom', message: '精确安排需要开始时间；模糊时段不得包含小时' });
-    if (v.end_time && v.start_time && v.end_time <= v.start_time)
-      ctx.addIssue({ code: 'custom', message: '结束时间必须晚于开始时间（跨日请拆分安排）' });
+    if (v.end_date && (v.end_date <= v.date || !v.end_time || v.period !== 'exact'))
+      ctx.addIssue({ code: 'custom', message: '跨天日程需要更晚的结束日期和结束时间' });
+    if (!v.end_date && v.end_time && v.start_time && v.end_time <= v.start_time)
+      ctx.addIssue({ code: 'custom', message: '结束时间必须晚于开始时间（跨日请选择结束日期）' });
   });
 export const eventSchema = z.object({
   ...base,

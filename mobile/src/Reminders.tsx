@@ -37,8 +37,7 @@ export function executionLabel(
   if (state === 'skip') return '已跳过';
   if (state === 'cancel') return '已取消';
   const start = s.start_time ? Date.parse(s.date + 'T' + s.start_time + ':00Z') : Infinity;
-  const end = Date.parse(
-    s.date +
+  const end = Date.parse((s.end_date??s.date) +
       'T' +
       (s.end_time ??
         (s.period === 'morning' ? '12:00' : s.period === 'afternoon' ? '18:00' : '24:00')) +

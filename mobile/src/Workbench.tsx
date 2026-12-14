@@ -1,3 +1,4 @@
+import {onDay} from './agenda-planning';
 import {ReminderBell,useReminders,scheduleSlot} from './Reminders';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
@@ -146,14 +147,14 @@ export function Workbench({
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const {marks}=useReminders()
- const todaySchedules=data.schedules.filter(item=>item.date===today&&!['skip','cancel'].includes(marks[scheduleSlot(item)]));
+ const todaySchedules=data.schedules.filter(item=>onDay(item,today)&&!['skip','cancel'].includes(marks[scheduleSlot(item)]));
   const upcoming = demo
     ? todaySchedules.find(({ id, completed_at }) => id === sample.upcoming.id && !completed_at)
     : todaySchedules
         .filter(
           (item) =>
             !item.completed_at &&
-            (item.end_time ?? (item.period==='morning'?'12:00':item.period==='afternoon'?'18:00':'24:00')) > currentTime,
+            (item.end_date&&item.end_date>today?'24:00':item.end_time ?? (item.period==='morning'?'12:00':item.period==='afternoon'?'18:00':'24:00')) > currentTime,
         )
         .sort(compareSchedules)[0];
   const deadlines = data.tasks

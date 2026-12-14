@@ -101,6 +101,7 @@ export async function checkLiveAssistant(browser, origin, options) {
  await session.detach()
  }else await row.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'smooth'}))
       await row.locator('[inert]').waitFor({state:'detached'})
+      await page.waitForFunction(el => el.scrollLeft === 144, await row.elementHandle(), {timeout:2000});
       assert.equal(await row.evaluate(el=>el.scrollLeft),144)
     }
 

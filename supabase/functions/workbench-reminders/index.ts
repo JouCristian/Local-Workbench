@@ -1,3 +1,4 @@
+import {joinSpans} from './spans.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
 import push from 'npm:web-push@3.6.7';
 import { reminders, wall, scheduleSlot } from './rules.ts';
@@ -59,6 +60,7 @@ Deno.serve(async (req) => {
       ]);
       if (e || m) throw Error();
       if (!s) continue;
+      s.schedules=joinSpans(s.schedules);
       const muted = new Set(marks.map((x) => x.slot));
       const rows = reminders(s, now).filter((r) => !muted.has(r.slot));
       const day = new Date(now).toISOString().slice(0, 10);
