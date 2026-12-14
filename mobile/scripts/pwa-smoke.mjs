@@ -808,9 +808,11 @@ try {
     [390, 844],
     [844, 390],
   ]) {
+    await page.locator('main:not([data-transition])').waitFor();
     await page.setViewportSize({ width, height });
     await checkDock(page);
     for (const name of ['工作台', '日程', 'AI 助手', '我的']) {
+      await page.locator('main:not([data-transition])').waitFor();
       await tab(name).tap();
       await heading(name === '工作台' ? '今天' : name).waitFor();
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
