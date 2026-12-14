@@ -267,15 +267,47 @@ export function SchedulePage({
 
   useEffect(() => {
     if (!active || !todaySelected || displayedDate !== date) return;
-    const positionNow = () => {
-      const panel = scroll.current;
-      const axis = panel?.querySelector<HTMLElement>('.agenda-axis');
-      if (panel && axis)
-        panel.scrollTop =
-          axis.offsetTop + clockPixels(minute) - Math.min(panel.clientHeight * 0.27, 116);
+    const panel = scroll.current;
+    if (!panel) return;
+    let frame = 0;
+    const interrupt = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
     };
+    const positionNow = () => {
+      const axis = panel.querySelector<HTMLElement>('.agenda-axis');
+      if (!axis || frame) return;
+      const start = panel.scrollTop;
+      const target = Math.max(0, Math.min(panel.scrollHeight - panel.clientHeight,
+        axis.offsetTop + clockPixels(minute) - Math.min(panel.clientHeight * .27, 116)));
+      const delta = target - start;
+      if (calendarMotionReduced() || Math.abs(delta) < 2) {
+        panel.scrollTop = target;
+        return;
+      }
+      const spring = !document.documentElement.hasAttribute('data-spring-off');
+      const duration = 570 + 190 * Math.min(1, Math.abs(delta) / panel.clientHeight);
+      const started = performance.now();
+      function step(time: number) {
+        if (!panel) return;
+        const t = Math.max(0, Math.min(1, (time - started) / duration));
+        // Damped step response with zero initial velocity and a bounded settling tail.
+        const response = spring
+          ? 1 - Math.exp(-8*t)*(Math.cos(6*t)+8/6*Math.sin(6*t))
+          : 1 - (1+9*t)*Math.exp(-9*t);
+        panel.scrollTop = start + delta * (response + (1-response)*t**6);
+        frame = t < 1 ? requestAnimationFrame(step) : 0;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    const events = ['pointerdown','touchstart','wheel','keydown'];
+    for (const type of events) panel.addEventListener(type,interrupt,{passive:true});
     window.addEventListener('workbench:schedule-today', positionNow);
-    return () => window.removeEventListener('workbench:schedule-today', positionNow);
+    return () => {
+      interrupt();
+      for (const type of events) panel.removeEventListener(type,interrupt);
+      window.removeEventListener('workbench:schedule-today',positionNow);
+    };
   }, [active, todaySelected, minute, displayedDate, date]);
 
   useEffect(() => () => window.clearTimeout(press.current?.timer), []);

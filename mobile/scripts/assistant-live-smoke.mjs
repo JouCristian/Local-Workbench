@@ -170,8 +170,10 @@ export async function checkLiveAssistant(browser, origin, options) {
     await model.selectOption('deepseek-v4-pro');
     assert.equal(requests.length, validationRequests, 'changing the model reuses the verified key');
     assert.equal(await key.inputValue(), '');
-    await page.getByRole('link', { name: 'AI 助手', exact: true }).tap();
-    await page.locator('.screen-stack[data-transition="pop"]').waitFor();
+    await Promise.all([
+      page.locator('.screen-stack[data-transition="pop"]').waitFor(),
+      page.getByRole('link', { name: 'AI 助手', exact: true }).tap(),
+    ]);
     assert.equal(await headerModel.inputValue(), 'deepseek-v4-pro');
     assert.equal(await page.locator('.assistant-model-status').count(), 0);
     await page.getByRole('link', { name: '我的', exact: true }).tap();

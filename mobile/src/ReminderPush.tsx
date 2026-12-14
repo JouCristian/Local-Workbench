@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
 export function useReminderPush(uid?: string) {
   const key = 'workbench:push:' + uid;
+  const [pending, setPending] = useState<boolean>();
   const generation = useRef(0);
   const writing = useRef(false);
   const [active, update] = useState<boolean | undefined>(() => {
@@ -61,8 +62,9 @@ export function useReminderPush(uid?: string) {
     };
   }, [uid, supported]);
   async function toggle() {
-    if (!uid || busy || writing.current) return;
+    if (!uid || !supported || active === undefined || writing.current) return;
     writing.current = true;
+    setPending(!active);
     generation.current++;
     setBusy(true);
     setMessage('');
@@ -117,12 +119,14 @@ export function useReminderPush(uid?: string) {
       setMessage('通知设置未完成，请检查网络和系统权限后重试');
     } finally {
       writing.current = false;
+      setPending(undefined);
       setBusy(false);
     }
   }
-  return { active, busy, message, supported, toggle };
+  return { active: pending ?? active, pending, busy, message, supported, toggle };
 }
 export function ReminderPush({
+  pending,
   active,
   busy,
   message,
@@ -134,7 +138,9 @@ export function ReminderPush({
       <button
         role={active === undefined ? undefined : 'switch'}
         aria-checked={active}
-        disabled={busy}
+        data-pending={pending !== undefined || undefined}
+        aria-busy={busy}
+        disabled={!supported || active === undefined || pending !== undefined}
         onClick={toggle}
       >
         系统通知

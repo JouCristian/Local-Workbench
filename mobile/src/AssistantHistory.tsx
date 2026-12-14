@@ -42,6 +42,7 @@ function HistoryRow({
   const track = useRef<HTMLDivElement>(null);
   const latest = useRef({ onDeparted, onDeleteReady });
   const target = useRef<number | null>(null);
+  const [exposed,setExposed]=useState(false);
   const title = threadTitle(thread);
   const pinned = Boolean(thread.pinnedAt);
 
@@ -51,6 +52,7 @@ function HistoryRow({
   useLayoutEffect(() => {
     const node = row.current!;
     const x = open ? revealWidth : 0;
+    setExposed(open && node.scrollLeft >= revealWidth - 1);
     if (Math.abs(node.scrollLeft - x) < 1) {
       target.current = null;
       if (pendingDelete) latest.current.onDeleteReady();
@@ -113,6 +115,7 @@ function HistoryRow({
       }}
       onScroll={(e) => {
         const x = e.currentTarget.scrollLeft;
+        setExposed(x >= revealWidth - 1);
         if (target.current !== null) {
           if (Math.abs(target.current - x) < 1) target.current = null;
           return;
@@ -122,7 +125,7 @@ function HistoryRow({
         if (open && x <= 1) toggle(false);
       }}
     >
-      <div className="assistant-history-actions" inert={!open}>
+      <div className="assistant-history-actions" inert={!open || !exposed}>
         <button type="button" onClick={onPin}>
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
           {pinned ? '取消置顶' : '置顶'}
@@ -221,7 +224,7 @@ export function AssistantHistory({
               thread={thread}
               selected={thread.id === activeId}
               open={thread.id === revealed}
-              toggle={(open) => setRevealed(open ? thread.id : null)}
+              toggle={(open) => setRevealed(current => open ? thread.id : current === thread.id ? null : current)}
               onSelect={() => onSelect(thread.id)}
               onPin={() => {
                 setRevealed(null);

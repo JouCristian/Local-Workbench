@@ -317,6 +317,20 @@ try {
   await page.clock.setFixedTime(sampleTime);
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
+  const locateNow=page.getByRole('link',{ name:'今天',exact:true });
+  await locateNow.tap();
+  await page.waitForFunction(el=>el.scrollTop>535,await timelineScroll.elementHandle());
+  const stoppedAt=await timelineScroll.evaluate(el=>{
+    el.dispatchEvent(new Event('touchstart'));
+    return el.scrollTop;
+  });
+  assert(stoppedAt<950,'the timeline slides instead of jumping');
+  await page.waitForTimeout(200);
+  assert.equal(await timelineScroll.evaluate(el=>el.scrollTop),stoppedAt);
+  await locateNow.tap();
+  await page.waitForFunction(el=>el.scrollTop>960,await timelineScroll.elementHandle());
+  await page.waitForTimeout(700);
+  await timelineScroll.evaluate(el=>{el.scrollTop=530});
   const timedDeadline = currentScreen.getByRole('button', { name: /活动新闻稿.*23:59/ });
   const amber = await timedDeadline.evaluate((element) => ({
     fill: getComputedStyle(element).backgroundColor,

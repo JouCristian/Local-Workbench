@@ -1255,7 +1255,10 @@ try {
   for (const label of ['跳过此次','恢复日程提醒','取消日程','恢复日程提醒']){
     await detail.getByRole('button',{name:label,exact:true}).click()
     await detail.locator('.rem-options [data-feedback="drawing"]').waitFor()
-    await detail.locator('.rem-options [data-feedback]').waitFor({state:'detached'})
+    await detail.locator('.resolution-controls .fog-swap-previous').waitFor({state:'attached'})
+    const motion = await detail.evaluate(node=>node.getAnimations({subtree:true}).map(a=>a.id))
+    for(const id of ['sheet-resize','fog-swap-enter','fog-swap-exit']) assert(motion.includes(id),id+' on '+label)
+    await detail.locator('.resolution-controls .fog-swap-previous').waitFor({state:'detached'})
   }
   await detail.getByRole('button', { name: '标记日程已执行' }).click();
   await detail.getByText('已执行', { exact: true }).waitFor();

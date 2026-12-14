@@ -334,7 +334,8 @@ export class AssistantKeyboard {
     this.setLength('--assistant-viewport-height', fullHeight);
     this.setLength('--assistant-motion-distance', travel);
 
-    if (!opening && followLatest) this.syncReadingScroll();
+    // WebKit can reset the reading viewport when the keyboard promotes it to a compositor layer.
+    if (followLatest) this.syncReadingScroll();
 
     let contentTravel = 0;
     if (followLatest) {
