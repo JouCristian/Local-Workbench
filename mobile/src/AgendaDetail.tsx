@@ -1,4 +1,3 @@
-import { FogSwap } from './FogSwap';
 import { useReminders, scheduleSlot, executionLabel } from './Reminders';
 import { useRef, useState } from 'react';
 import { formatDate, progress, scheduleTime } from '../../src/domain/dates';
@@ -274,125 +273,121 @@ export function AgendaDetail({
                 ? canWrite || toggleDemoSchedule
                 : isTask(detail) && (canWrite || toggleDemoTask)) && (
                 <div className="resolution-controls">
-                  <FogSwap view={controls} compact>
-                    {canWrite && !deleted && slot && 'period' in detail && !detail.completed_at && (
-                      <div className="rem-options">
-                        {(restore ? (['restore'] as const) : (['skip', 'cancel'] as const)).map(
-                          (choice) => (
-                            <button
-                              className="workbench-detail-button me-avatar-action"
-                              key={choice}
-                              data-fog-feedback=""
-                              data-feedback={
-                                action === choice ? (resolution.phase ?? undefined) : undefined
+                  {canWrite && !deleted && slot && 'period' in detail && !detail.completed_at && (
+                    <div className="rem-options">
+                      {(restore ? (['restore'] as const) : (['skip', 'cancel'] as const)).map(
+                        (choice) => (
+                          <button
+                            className="workbench-detail-button me-avatar-action"
+                            key={choice}
+                            data-fog-feedback=""
+                            data-feedback={
+                              action === choice ? (resolution.phase ?? undefined) : undefined
+                            }
+                            disabled={busy}
+                            onClick={() => {
+                              setError('');
+                              setAction(choice);
+                              void resolution
+                                .run(() => mark([slot], choice === 'restore' ? undefined : choice))
+                                .catch(() => {
+                                  setAction(undefined);
+                                  setError('状态更新失败，请重试');
+                                });
+                            }}
+                          >
+                            <SaveFeedbackContent
+                              feedback={
+                                action === choice ? resolution : { ...resolution, phase: null }
                               }
-                              disabled={busy}
-                              onClick={() => {
-                                setError('');
-                                setAction(choice);
-                                void resolution
-                                  .run(() =>
-                                    mark([slot], choice === 'restore' ? undefined : choice),
-                                  )
-                                  .catch(() => {
-                                    setAction(undefined);
-                                    setError('状态更新失败，请重试');
-                                  });
-                              }}
+                              fog
+                              onFinished={() => setAction(undefined)}
                             >
-                              <SaveFeedbackContent
-                                feedback={
-                                  action === choice ? resolution : { ...resolution, phase: null }
-                                }
-                                fog
-                                onFinished={() => setAction(undefined)}
-                              >
-                                {action === choice && resolution.phase === 'returning'
-                                  ? choice === 'skip'
-                                    ? '已跳过'
-                                    : choice === 'cancel'
-                                      ? '已取消'
-                                      : '已恢复'
-                                  : choice === 'skip'
-                                    ? '跳过此次'
-                                    : choice === 'cancel'
-                                      ? '取消日程'
-                                      : '恢复日程提醒'}
-                              </SaveFeedbackContent>
-                            </button>
-                          ),
-                        )}
-                      </div>
-                    )}
-                    {!hideComplete && (
-                      <button
-                        type="button"
-                        className="workbench-detail-button me-avatar-action"
-                        disabled={busy}
-                        data-feedback={feedback.phase ?? undefined}
-                        aria-label={
-                          feedback.phase === 'saving'
-                            ? '正在保存…'
-                            : feedback.phase
-                              ? '已保存'
-                              : undefined
-                        }
-                        onClick={() => {
-                          setError('');
-                          const currentTime = new Date().toISOString();
-                          void feedback
-                            .run(async () => {
-                              if ('period' in detail) {
-                                const record = {
-                                  ...detail,
-                                  completed_at: detail.completed_at ? null : currentTime,
-                                  updated_at: currentTime,
-                                };
-                                if (demo) toggleDemoSchedule?.(record);
-                                else
-                                  await commit!([
-                                    { table: 'schedules', expected: detail.updated_at, record },
-                                  ]);
-                              } else if (isTask(detail)) {
-                                if (demo) toggleDemoTask?.(detail.id);
-                                else
-                                  await commit!([
-                                    {
-                                      table: 'tasks',
-                                      expected: detail.updated_at,
-                                      record: {
-                                        ...detail,
-                                        status: detail.status === 'done' ? 'todo' : 'done',
-                                        updated_at: currentTime,
-                                      },
+                              {action === choice && resolution.phase === 'returning'
+                                ? choice === 'skip'
+                                  ? '已跳过'
+                                  : choice === 'cancel'
+                                    ? '已取消'
+                                    : '已恢复'
+                                : choice === 'skip'
+                                  ? '跳过此次'
+                                  : choice === 'cancel'
+                                    ? '取消日程'
+                                    : '恢复日程提醒'}
+                            </SaveFeedbackContent>
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  )}
+                  {!hideComplete && (
+                    <button
+                      type="button"
+                      className="workbench-detail-button me-avatar-action"
+                      disabled={busy}
+                      data-feedback={feedback.phase ?? undefined}
+                      aria-label={
+                        feedback.phase === 'saving'
+                          ? '正在保存…'
+                          : feedback.phase
+                            ? '已保存'
+                            : undefined
+                      }
+                      onClick={() => {
+                        setError('');
+                        const currentTime = new Date().toISOString();
+                        void feedback
+                          .run(async () => {
+                            if ('period' in detail) {
+                              const record = {
+                                ...detail,
+                                completed_at: detail.completed_at ? null : currentTime,
+                                updated_at: currentTime,
+                              };
+                              if (demo) toggleDemoSchedule?.(record);
+                              else
+                                await commit!([
+                                  { table: 'schedules', expected: detail.updated_at, record },
+                                ]);
+                            } else if (isTask(detail)) {
+                              if (demo) toggleDemoTask?.(detail.id);
+                              else
+                                await commit!([
+                                  {
+                                    table: 'tasks',
+                                    expected: detail.updated_at,
+                                    record: {
+                                      ...detail,
+                                      status: detail.status === 'done' ? 'todo' : 'done',
+                                      updated_at: currentTime,
                                     },
-                                  ]);
-                              }
-                              if (!demo) setNotice('已同步到云端');
-                            })
-                            .catch((cause: unknown) =>
-                              setError(
-                                cause instanceof Error ? cause.message : '操作未完成，请重试。',
-                              ),
-                            );
-                        }}
-                      >
-                        <SaveFeedbackContent feedback={feedback}>
-                          {'period' in detail
-                            ? detail.completed_at
-                              ? '改为未执行'
-                              : '标记日程已执行'
-                            : isTask(detail) && detail.status === 'done'
-                              ? demo
-                                ? '标记为待办'
-                                : '重新打开任务'
-                              : demo
-                                ? '标记为完成'
-                                : '完成任务'}
-                        </SaveFeedbackContent>
-                      </button>
-                    )}
-                  </FogSwap>
+                                  },
+                                ]);
+                            }
+                            if (!demo) setNotice('已同步到云端');
+                          })
+                          .catch((cause: unknown) =>
+                            setError(
+                              cause instanceof Error ? cause.message : '操作未完成，请重试。',
+                            ),
+                          );
+                      }}
+                    >
+                      <SaveFeedbackContent feedback={feedback}>
+                        {'period' in detail
+                          ? detail.completed_at
+                            ? '改为未执行'
+                            : '标记日程已执行'
+                          : isTask(detail) && detail.status === 'done'
+                            ? demo
+                              ? '标记为待办'
+                              : '重新打开任务'
+                            : demo
+                              ? '标记为完成'
+                              : '完成任务'}
+                      </SaveFeedbackContent>
+                    </button>
+                  )}
                 </div>
               )}
             {canWrite && !deleted && !archived && (

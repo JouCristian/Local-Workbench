@@ -29,7 +29,7 @@
 .rem-options,
 .rem-actions,
 .rem-main,
-.rem-push button {
+.rem-push-row {
   display: flex;
 }
 .rem-options {
@@ -55,8 +55,7 @@
   display: none;
 }
 .rem-row button,
-.rem-bulk,
-.rem-push button {
+.rem-bulk {
   border: 0;
   background: none;
   font: inherit;
@@ -125,34 +124,12 @@
 .rem-push {
   margin-top: auto;
 }
-.rem-push button {
+.rem-push-row {
   align-items: center;
   justify-content: space-between;
   width: 100%;
   height: 48px;
   font-weight: 550;
-}
-.rem-push i {
-  width: 48px;
-  border-radius: 24px;
-  background: #7776;
-  padding: 3px;
-  transition: background 0.32s;
-}
-.rem-push i:before {
-  content: '';
-  display: block;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  background: white;
-  transition: transform 0.38s var(--ease-ios-standard);
-}
-.rem-push [aria-checked='true'] i {
-  background: var(--accent);
-}
-.rem-push [aria-checked='true'] i:before {
-  transform: translateX(18px);
 }
 .rem-empty {
   display: grid;
@@ -175,9 +152,6 @@
   .rem-row,
   .rem-bell i {
     animation: none;
-  }
-  .rem-push i:before {
-    transition: none;
   }
 }
 
@@ -219,41 +193,7 @@
   }
 }
 
-.resolution-controls :is(.fog-swap-current, .fog-swap-previous) {
+.resolution-controls {
   display: grid;
   gap: 9px;
-  align-content: start;
-}
-.resolution-controls .fog-swap-previous {
-  z-index: 1;
-}
-.rem-push button {
-  touch-action: manipulation;
-}
-.rem-push button:disabled {
-  opacity: 1;
-}
-.rem-push i {
-  transition:
-    background-color 210ms var(--ease-ios-decel),
-    transform 160ms var(--ease-ios-decel);
-}
-.rem-push button:not(:disabled):active i {
-  transform: scale(0.94);
-}
-.rem-push i:before {
-  background: white radial-gradient(circle, var(--accent) 0 28%, transparent 31%) center / 0 0
-    no-repeat;
-  transition:
-    transform 260ms var(--ease-ios-standard),
-    background-size 160ms var(--ease-ios-decel);
-}
-.rem-push button[data-pending] i:before {
-  background-size: 16px 16px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rem-push i,
-  .rem-push i:before {
-    transition: none;
-  }
 }

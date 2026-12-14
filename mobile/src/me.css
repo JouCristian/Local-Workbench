@@ -14,7 +14,6 @@
   --me-icon-neutral: #c7c7cc;
   --me-icon-blue: var(--accent);
   --me-icon-muted: #5a5a5e;
-  --me-switch-off: #343438;
   --me-field-bg: #1e1e21;
   --me-btn-border: rgb(255 255 255 / 0.22);
 
@@ -35,7 +34,6 @@
   --me-badge-border: rgb(60 60 67 / 0.14);
   --me-icon-neutral: #48484a;
   --me-icon-muted: #aeaeb2;
-  --me-switch-off: #d1d1d6;
   --me-field-bg: #f2f2f7;
   --me-btn-border: rgb(60 60 67 / 0.22);
 }
@@ -843,6 +841,8 @@
 }
 
 /* iOS 原生质感 Switch */
+:root { --me-switch-off: #343438; }
+:root[data-theme='light'] { --me-switch-off: #d1d1d6; }
 .me-switch {
   position: relative;
   display: inline-flex;

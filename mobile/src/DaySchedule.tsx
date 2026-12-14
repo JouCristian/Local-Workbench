@@ -285,19 +285,30 @@ export function SchedulePage({
         panel.scrollTop = target;
         return;
       }
-      const spring = !document.documentElement.hasAttribute('data-spring-off');
-      const duration = 570 + 190 * Math.min(1, Math.abs(delta) / panel.clientHeight);
-      const started = performance.now();
-      function step(time: number) {
-        if (!panel) return;
-        const t = Math.max(0, Math.min(1, (time - started) / duration));
-        // Damped step response with zero initial velocity and a bounded settling tail.
-        const response = spring
-          ? 1 - Math.exp(-8*t)*(Math.cos(6*t)+8/6*Math.sin(6*t))
-          : 1 - (1+9*t)*Math.exp(-9*t);
-        panel.scrollTop = start + delta * (response + (1-response)*t**6);
-        frame = t < 1 ? requestAnimationFrame(step) : 0;
-      }
+      // Invert x(u) for SWUST cubic-bezier(.22,1,.36,1); y(u) is monotonic.
+      const duration = 760;
+      let started: number | undefined;
+      let last = start;
+      const step = (time: number) => {
+        started ??= time;
+        const t = Math.min(1, (time - started) / duration);
+        let lo = 0, hi = 1;
+        for (let i = 0; i < 16; i++) {
+          const u = (lo + hi) / 2;
+          const x = u * (.66 + u * (-.24 + .58 * u));
+          if (x < t) lo = u;
+          else hi = u;
+        }
+        const remaining = delta * (1 - hi) ** 3;
+        const done = t >= 1 || Math.abs(remaining) < .5;
+        // Safari can start at a fractional offset. Never round back across it.
+        const next = done ? target : delta > 0
+          ? Math.max(last, Math.floor(target - remaining))
+          : Math.min(last, Math.ceil(target - remaining));
+        if (next !== last) panel.scrollTop = next;
+        last = next;
+        frame = done ? 0 : requestAnimationFrame(step);
+      };
       frame = requestAnimationFrame(step);
     };
     const events = ['pointerdown','touchstart','wheel','keydown'];

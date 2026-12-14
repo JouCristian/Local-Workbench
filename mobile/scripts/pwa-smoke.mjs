@@ -327,9 +327,15 @@ try {
   assert(stoppedAt<950,'the timeline slides instead of jumping');
   await page.waitForTimeout(200);
   assert.equal(await timelineScroll.evaluate(el=>el.scrollTop),stoppedAt);
+  await timelineScroll.evaluate(el=>{
+    window.todayTrace = []
+    el.addEventListener('scroll',()=>window.todayTrace.push(el.scrollTop),{passive:true})
+  })
   await locateNow.tap();
   await page.waitForFunction(el=>el.scrollTop>960,await timelineScroll.elementHandle());
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(850);
+  const trace = await page.evaluate(()=>window.todayTrace)
+  assert(trace.length>1 && trace.every((value,index)=>!index||value>=trace[index-1]),'today scroll must settle without reversing');
   await timelineScroll.evaluate(el=>{el.scrollTop=530});
   const timedDeadline = currentScreen.getByRole('button', { name: /活动新闻稿.*23:59/ });
   const amber = await timedDeadline.evaluate((element) => ({

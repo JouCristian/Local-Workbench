@@ -1,9 +1,12 @@
+import { IosSwitch } from './IosSwitch';
 import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
 export function useReminderPush(uid?: string) {
   const key = 'workbench:push:' + uid;
   const [pending, setPending] = useState<boolean>();
   const generation = useRef(0);
+  const desired = useRef(false);
+  const mounted = useRef(true);
   const writing = useRef(false);
   const [active, update] = useState<boolean | undefined>(() => {
     try {
@@ -23,6 +26,7 @@ export function useReminderPush(uid?: string) {
     'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   useEffect(() => {
     if (!supported || !uid) return;
+    mounted.current = true;
     let live = true;
     function verify() {
       if (writing.current || document.hidden) return;
@@ -56,77 +60,89 @@ export function useReminderPush(uid?: string) {
     window.addEventListener('online', verify);
     document.addEventListener('visibilitychange', verify);
     return () => {
+      mounted.current = false;
       live = false;
       window.removeEventListener('online', verify);
       document.removeEventListener('visibilitychange', verify);
     };
   }, [uid, supported]);
-  async function toggle() {
-    if (!uid || !supported || active === undefined || writing.current) return;
+  async function toggle(next: boolean) {
+    if (!uid || !supported || active === undefined) return;
+    desired.current = next;
+    setPending(next);
+    if (writing.current) return;
     writing.current = true;
-    setPending(!active);
+    let confirmed = active;
     generation.current++;
     setBusy(true);
     setMessage('');
     try {
-      if (!active && (await Notification.requestPermission()) !== 'granted') {
-        setMessage('请在系统设置中允许通知');
-        return;
-      }
-      const reg = await navigator.serviceWorker.ready;
-      const table = requireClient().from('workbench_push_devices');
-      const old = await reg.pushManager.getSubscription();
-      if (active) {
-        if (old) {
-          await table.delete().eq('owner_id', uid).eq('endpoint', old.endpoint).throwOnError();
-          await old.unsubscribe();
+      while (mounted.current && desired.current !== confirmed) {
+        const enable = desired.current;
+        if (enable && (await Notification.requestPermission()) !== 'granted') {
+          if (desired.current) setMessage('请在系统设置中允许通知');
+          return;
         }
-        setActive(false);
-      } else {
-        if (old) await old.unsubscribe();
-        const res = await fetch(
-          import.meta.env.VITE_SUPABASE_URL + '/functions/v1/workbench-reminders',
-        );
-        const { key } = await res.json();
-        const sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: key,
-        });
-        try {
-          if (
-            ![
-              'web.push.apple.com',
-              'fcm.googleapis.com',
-              'updates.push.services.mozilla.com',
-            ].includes(new URL(sub.endpoint).hostname)
-          )
-            throw Error();
-          await table
-            .insert({
-              owner_id: uid,
-              endpoint: sub.endpoint,
-              keys: sub.toJSON().keys,
-              zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            })
-            .throwOnError();
-        } catch (e) {
-          await sub.unsubscribe();
-          throw e;
+        const reg = await navigator.serviceWorker.ready;
+        if (!mounted.current || desired.current !== enable) continue;
+        const table = requireClient().from('workbench_push_devices');
+        const old = await reg.pushManager.getSubscription();
+        if (!mounted.current || desired.current !== enable) continue;
+        if (!enable) {
+          if (old) {
+            await table.delete().eq('owner_id', uid).eq('endpoint', old.endpoint).throwOnError();
+            // The server has removed the endpoint even if the browser has already expired it.
+            await old.unsubscribe().catch(() => false);
+          }
+          confirmed = false;
+          setActive(false);
+        } else {
+          if (old) await old.unsubscribe();
+          const res = await fetch(
+            import.meta.env.VITE_SUPABASE_URL + '/functions/v1/workbench-reminders',
+          );
+          const { key } = await res.json();
+          if (!mounted.current || !desired.current) continue;
+          const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: key,
+          });
+          try {
+            if (
+              ![
+                'web.push.apple.com',
+                'fcm.googleapis.com',
+                'updates.push.services.mozilla.com',
+              ].includes(new URL(sub.endpoint).hostname)
+            )
+              throw Error();
+            await table
+              .insert({
+                owner_id: uid,
+                endpoint: sub.endpoint,
+                keys: sub.toJSON().keys,
+                zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              })
+              .throwOnError();
+          } catch (e) {
+            await sub.unsubscribe();
+            throw e;
+          }
+          confirmed = true;
+          setActive(true);
         }
-        setActive(true);
       }
     } catch {
-      setMessage('通知设置未完成，请检查网络和系统权限后重试');
+      if (desired.current !== confirmed) setMessage('通知设置未完成，请检查网络和系统权限后重试');
     } finally {
       writing.current = false;
       setPending(undefined);
       setBusy(false);
     }
   }
-  return { active: pending ?? active, pending, busy, message, supported, toggle };
+  return { active: pending ?? active, busy, message, supported, toggle };
 }
 export function ReminderPush({
-  pending,
   active,
   busy,
   message,
@@ -135,17 +151,14 @@ export function ReminderPush({
 }: ReturnType<typeof useReminderPush>) {
   return (
     <div className="rem-push">
-      <button
-        role={active === undefined ? undefined : 'switch'}
-        aria-checked={active}
-        data-pending={pending !== undefined || undefined}
-        aria-busy={busy}
-        disabled={!supported || active === undefined || pending !== undefined}
-        onClick={toggle}
-      >
-        系统通知
-        {active === undefined ? <span>{supported ? '核实中…' : '未支持'}</span> : <i />}
-      </button>
+      <div className="rem-push-row" aria-busy={busy}>
+        <span>系统通知</span>
+        {supported && active !== undefined ? (
+          <IosSwitch label="系统通知" checked={active} onChange={toggle} />
+        ) : (
+          <span>{supported ? '核实中…' : '未支持'}</span>
+        )}
+      </div>
       <small role="status">
         {message ||
           (!supported
