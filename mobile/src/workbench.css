@@ -696,7 +696,15 @@
 :root[data-memory-viewport] .workbench-sheet:is([data-kind='password'],[data-kind='memory-editor'],[data-kind='form'],[data-kind='assistant-operation-editor']) .workbench-sheet-panel {
   box-sizing: border-box;
   padding-bottom: var(--memory-cut, 0px);
-  transition: padding-bottom var(--memory-motion, 360ms ease);
+}
+/* Continue the sheet surface below its final box during the return trip. */
+:root[data-memory-viewport] .workbench-sheet:is([data-kind='password'],[data-kind='memory-editor'],[data-kind='form'],[data-kind='assistant-operation-editor']) .workbench-sheet-panel::after {
+  content: '';
+  position: absolute;
+  inset: calc(100% - 1px) 0 auto;
+  height: 100vh;
+  background: var(--bg-surface);
+  pointer-events: none;
 }
 :root[data-memory-viewport] dialog.workbench-sheet[data-kind='password'] .workbench-sheet-panel:has(.pwd-confirm) {
   padding-bottom: 0;
