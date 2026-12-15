@@ -3,9 +3,11 @@ import { focusAssistantComposer, keyboardTiming } from './assistant-keyboard';
 
 // The editor is a top-layer dialog. Keep the scrollable page at its resting
 // height until WebKit has also finished the keyboard dismissal and focus pan.
-export function useMemoryViewport() {
+export function useMemoryViewport(password = false) {
   useLayoutEffect(() => {
-    const frame = document.querySelector<HTMLElement>('.app-frame[data-screen="assistant-memory"]');
+    const frame = document.querySelector<HTMLElement>(
+      password ? '.app-frame' : '.app-frame[data-screen="assistant-memory"]',
+    );
     const vv = window.visualViewport;
     if (!frame || !vv) return;
     const root = document.documentElement;
@@ -20,7 +22,9 @@ export function useMemoryViewport() {
     };
     function sync() {
       if (!vv || Math.abs(vv.scale - 1) > 0.01 || vv.height < 96) return;
-      const focused = document.activeElement?.matches('.ai-memory-editor textarea');
+      const focused = document.activeElement?.matches(
+        password ? '.pwd-code input, .pwd-fields input' : '.ai-memory-editor textarea',
+      );
       if (Math.abs(innerWidth - width) > 2) {
         width = innerWidth;
         height = focused ? Math.max(innerHeight, vv.height) : vv.height;
@@ -43,7 +47,7 @@ export function useMemoryViewport() {
       set('--memory-cut', cut);
     }
     sync();
-    root.dataset.memoryViewport = '';
+    root.dataset.memoryViewport = password ? 'password' : 'memory';
     vv.addEventListener('resize', sync);
     vv.addEventListener('scroll', sync);
     window.addEventListener('resize', sync);
@@ -61,19 +65,23 @@ export function useMemoryViewport() {
       for (const name of ['--memory-motion', '--memory-height', '--memory-cut', '--memory-pan'])
         root.style.removeProperty(name);
     };
-  }, []);
+  }, [password]);
 }
 
-export function useMemoryFocus() {
-  const input = useRef<HTMLTextAreaElement>(null);
+export function useMemoryFocus<
+  T extends HTMLTextAreaElement | HTMLInputElement = HTMLTextAreaElement,
+>() {
+  const input = useRef<T>(null);
   useLayoutEffect(() => {
     const el = input.current;
     if (!el || !('standalone' in navigator || /iPad|iPhone|iPod/.test(navigator.userAgent))) return;
     let origin: Touch | undefined;
-    const begin = (e: TouchEvent) => {
+    const begin = (event: Event) => {
+      const e = event as TouchEvent;
       origin = e.touches.length === 1 ? e.touches[0] : undefined;
     };
-    const end = (e: TouchEvent) => {
+    const end = (event: Event) => {
+      const e = event as TouchEvent;
       const touch = e.changedTouches[0];
       if (
         !origin ||

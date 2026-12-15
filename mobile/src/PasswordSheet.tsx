@@ -3,7 +3,23 @@ import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
 import { MobileSheet } from './MobileSheet';
 import { useCloudAccount } from './cloud-auth';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
+import { useMemoryViewport, useMemoryFocus } from './use-memory-viewport';
 import './password-sheet.css';
+
+function PasswordInput({ name }: { name: string }) {
+  const ref = useMemoryFocus<HTMLInputElement>();
+  return (
+    <input
+      ref={ref}
+      name={name}
+      type="password"
+      autoComplete="new-password"
+      minLength={10}
+      maxLength={128}
+      required
+    />
+  );
+}
 
 type Grant = (password: string) => Promise<void>;
 type Step = 'input' | 'waiting' | 'failure' | 'verified';
@@ -13,6 +29,7 @@ const pause = (ms: number) =>
 
 export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: () => void }) {
   const cloud = useCloudAccount();
+  useMemoryViewport(true);
   const save = useSaveFeedback();
   const grant = useRef<Grant | null>(null);
   const [verified, verify] = useState(false);
@@ -42,6 +59,7 @@ export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: 
   }
   return (
     <MobileSheet
+      kind="password"
       title="修改密码"
       subtitle={verified ? '已验证身份' : '通过已绑定邮箱验证身份'}
       dismissDisabled={locked || sent}
@@ -76,33 +94,17 @@ export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: 
             }}
           >
             {verified ? (
-              <div className="pwd-fields">
+              <fieldset className="pwd-fields" disabled={locked}>
                 <label>
                   新密码
-                  <input
-                    disabled={locked}
-                    name="password"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={10}
-                    maxLength={128}
-                    required
-                  />
+                  <PasswordInput name="password" />
                 </label>
                 <label>
                   确认密码
-                  <input
-                    disabled={locked}
-                    name="confirm"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={10}
-                    maxLength={128}
-                    required
-                  />
+                  <PasswordInput name="confirm" />
                 </label>
                 <p className="me-sheet-text">保存后，其他设备需要重新登录。</p>
-              </div>
+              </fieldset>
             ) : (
               <>
                 <label>
@@ -187,7 +189,7 @@ function CodeDialog({
   dismiss: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useMemoryFocus<HTMLInputElement>();
   const [code, fill] = useState('');
   const [step, setStep] = useState<Step>('input');
   const [problem, warn] = useState('');
@@ -244,6 +246,7 @@ function CodeDialog({
       data-step={step}
       data-closing={closing || undefined}
       onCancel={(e) => {
+        e.stopPropagation();
         e.preventDefault();
         void close();
       }}
@@ -253,7 +256,7 @@ function CodeDialog({
       <div className="pwd-code">
         <div className="pwd-slots" aria-hidden="true">
           {Array.from({ length: 6 }, (_, i) => (
-            <span key={i}>
+            <span key={i} data-caret={i === code.length || undefined}>
               <b key={code[i]}>{code[i]}</b>
             </span>
           ))}

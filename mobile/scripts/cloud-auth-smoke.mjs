@@ -1639,12 +1639,53 @@ try {
   await sheet.getByRole('button', { name: '发送验证码' }).click();
   const codePanel = page.getByRole('dialog',{name:'验证邮箱',exact:true})
   const fieldOtp=codePanel.getByLabel('邮箱验证码')
+  async function checkSheetKeyboard(field, otp) {
+    await field.focus();
+    await page.waitForTimeout(500);
+    const measure = () => page.evaluate(() => {
+      const rect = sel => document.querySelector(sel).getBoundingClientRect();
+      return {
+        height: rect('.app-frame').height,
+        top: rect('.app-frame').top - visualViewport.offsetTop,
+        panel: rect('[data-kind="password"] .workbench-sheet-panel').bottom - visualViewport.offsetTop,
+        front: rect('.pwd-confirm, .pwd-fields').bottom - visualViewport.offsetTop,
+        limit: visualViewport.height
+      };
+    });
+    const before = await measure();
+    await page.evaluate(() => {
+      Object.defineProperty(visualViewport,'height',{configurable:true,value:420});
+      Object.defineProperty(visualViewport,'offsetTop',{configurable:true,value:32});
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForTimeout(550);
+    const after = await measure();
+    assert.equal(after.height,before.height);
+    assert.equal(after.top,before.top);
+    if(otp) {
+      assert.equal(after.panel,before.panel);
+      assert.equal(await page.locator('[data-caret]').evaluate(el=>getComputedStyle(el,'::after').width),'2px');
+    } else {
+      assert(after.panel <= after.limit + 1, JSON.stringify(after));
+      assert.equal(await field.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+    }
+    assert(after.front <= after.limit + 1, JSON.stringify(after));
+    await page.evaluate(() => {
+      delete visualViewport.height;
+      delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event('resize'));
+    });
+    await page.waitForTimeout(500);
+    assert.equal((await measure()).panel,before.panel);
+  }
+  await checkSheetKeyboard(fieldOtp,true);
   await fieldOtp.fill('000000')
   await codePanel.getByRole('alert').getByText(/验证码错误或已过期/).waitFor()
   await fieldOtp.fill('654321')
   await codePanel.getByRole('button',{name:'继续'}).click()
   await codePanel.waitFor({state:'hidden'})
   const changedPassword = `${basePassword}-changed`;
+  await checkSheetKeyboard(sheet.getByLabel('新密码', { exact: true }),false);
   await sheet.getByLabel('新密码', { exact: true }).fill(changedPassword);
   await sheet.getByLabel('确认密码', { exact: true }).fill(changedPassword);
   await sheet.getByRole('button', { name: '保存新密码' }).click();

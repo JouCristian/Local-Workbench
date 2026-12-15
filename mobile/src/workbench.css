@@ -679,9 +679,10 @@
 .workbench-next.wb-free{--free-accent:color-mix(in srgb,var(--accent) 60%,white);background:color-mix(in srgb,var(--accent) 7%,var(--bg-surface));font-variant-numeric:tabular-nums}
 :root[data-theme='light'] .workbench-next.wb-free{--free-accent:color-mix(in srgb,var(--accent) 76%,#172235)}
 .workbench-next.wb-free::before{background:var(--free-accent)}
+.workbench-next.wb-free:active{background-color:var(--bg-surface-elevated)}
 .wb-free .wb-coffee{display:grid;place-items:center;border-radius:50%;width:42px;height:42px;background:color-mix(in srgb,var(--free-accent) 14%,transparent)}
 .wb-free .wb-coffee svg{width:23px;height:23px;color:var(--free-accent)}
 .wb-free .workbench-row-note{color:var(--free-accent)}
 .wb-plan{display:grid;gap:10px}
 .wb-plan button{background:var(--fill-press);min-height:60px}
-.wb-free:active,.wb-plan button:active{transform:scale(.98)}
+.wb-plan button:active{transform:scale(.98)}
