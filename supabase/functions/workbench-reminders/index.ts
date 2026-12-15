@@ -194,14 +194,13 @@ Deno.serve(async (req) => {
                   : '')
               : (item?.due_time ?? '全天'))
           : '';
+        const heading=status+(item?.title?' · '+item.title:'')
         const text = !d.item_links
           ? row
-            ? status + ' · ' + when
+            ? heading + ' · ' + when
             : digestText
           : JSON.stringify({
-              title: row
-                ? status + (d.show_title && item?.title ? ' · ' + item.title : '')
-                : digest,
+              title: row ? heading : digest,
               body: row
                 ? [when, includeDigest && !delivered.length ? summary : '']
                     .filter(Boolean)

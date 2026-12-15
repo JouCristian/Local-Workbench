@@ -158,6 +158,8 @@
 :is(.agenda-entry,.agenda-untimed)[data-muted] {
   opacity: 0.55;
   filter: grayscale(1);
+  animation: none;
+  transition: transform 240ms var(--ease-ios-decel);
 }
 
 .rem-main .rem-check {

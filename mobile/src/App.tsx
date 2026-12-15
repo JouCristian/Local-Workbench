@@ -147,6 +147,8 @@ export function App() {
 
 function AppContent() {
   const { state: cloud, notice } = useCloudAccount();
+  const startupRoute=readLocation(useHash(),useToday())
+  const syncedWorkspace=useCloudWorkspace(cloud.status==='ready'?cloud.profile.id:undefined, startupRoute.screen+':'+startupRoute.date,useOnline())
   const showingAuth = cloud.status !== 'ready' && cloud.status !== 'disabled';
   const [offerStartupWelcome, setOfferStartupWelcome] = useState(true);
   const workspaceWelcome =
@@ -162,13 +164,13 @@ function AppContent() {
   }, [showingAuth, cloud.status, finishStartupWelcome]);
 
   if (cloud.status === 'loading') {
-    return <div className="app-frame auth-boot" aria-busy="true" aria-label="正在加载会话" />;
+    return hasPendingCloudEmailLink()?<div className="boot-signal" role="status" aria-label="正在核对邮件链接"/>:<AuthEntry key="startup" allowWelcome pending/>;
   }
 
   if (cloud.status !== 'disabled' && cloud.status !== 'ready') {
     return (
       <AuthEntry
-        key="auth"
+        key="startup"
         allowWelcome={cloud.status === 'signed-out' && !notice && !hasPendingCloudEmailLink()}
       />
     );
@@ -177,6 +179,7 @@ function AppContent() {
   const workspace = (
     <WorkspaceShell
       key={cloud.status === 'ready' ? cloud.profile.id : 'demo'}
+      syncedWorkspace={syncedWorkspace}
       preferences={preferences}
       resolvedTheme={resolvedTheme}
       updatePreferences={updatePreferences}
@@ -184,7 +187,7 @@ function AppContent() {
   );
   return cloud.status === 'ready' ? (
     <AuthEntry
-      key="workspace"
+      key="startup"
       allowWelcome={workspaceWelcome}
       onWelcomeComplete={finishStartupWelcome}
       workspace={workspace}
@@ -248,10 +251,12 @@ function TabDock({page,blocked}:{page:Route;blocked:boolean}){
   }
 
 function WorkspaceShell({
+  syncedWorkspace,
   preferences,
   resolvedTheme,
   updatePreferences,
 }: {
+  syncedWorkspace: WorkspaceView;
   preferences: MobilePreferences;
   resolvedTheme: ResolvedTheme;
   updatePreferences: (patch: Partial<MobilePreferences>) => void;
@@ -264,7 +269,6 @@ function WorkspaceShell({
   const cloud = useCloudAccount().state;
   const demoUid = cloud.status === 'ready' ? cloud.profile.id : undefined;
   const avatar = cloud.status === 'ready' ? cloudAvatar(cloud.profile.avatar_url, cloud.profile.avatar_image) : undefined;
-  const syncedWorkspace = useCloudWorkspace(demoUid, `${screen}:${route.date}`, online);
   const workspace: WorkspaceView =
     demoUid || cloud.status === 'disabled' ? syncedWorkspace : { phase: 'account' };
   const [assistantHeader, setAssistantHeader] = useState<HTMLElement | null>(null);

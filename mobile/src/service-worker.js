@@ -47,18 +47,15 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
-        try {
-          const response = await fetch(request, {
-            cache: 'no-store',
-            signal: AbortSignal.timeout(4000),
-          });
-          if (response.status < 500) return response;
-        } catch {
-          // A cached release is available on slow or disconnected networks.
-        }
-        // Cloudflare redirects /index.html. Cache the direct root response for offline navigation.
+        // The active worker owns a complete, versioned shell. The next worker updates it atomically.
         const cache = await caches.open(CACHE);
-        return (await cache.match('/')) ?? Response.error();
+        const shell = await cache.match('/');
+        if (shell && url.pathname === '/') return shell;
+        try {
+          const response = await fetch(request, { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+          if (response.status < 500) return response;
+        } catch {}
+        return shell ?? Response.error();
       })(),
     );
     return;

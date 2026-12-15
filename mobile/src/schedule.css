@@ -482,7 +482,7 @@
   z-index: 1;
   opacity: 0;
 }
-.agenda-scroll[data-agenda-pending] :is(.agenda-entry, .agenda-untimed, .agenda-now) {
+.agenda-scroll[data-agenda-pending] :is(.agenda-entry:not([data-muted]), .agenda-untimed:not([data-muted]), .agenda-now) {
   visibility: hidden;
 }
 .agenda-scroll:focus {
@@ -729,7 +729,7 @@
   height: 2px;
   background: var(--agenda-now);
 }
-.agenda-scroll:not([data-agenda-pending]) :is(.agenda-entry, .agenda-untimed, .agenda-now time) {
+.agenda-scroll:not([data-agenda-pending]) :is(.agenda-entry:not([data-muted]), .agenda-untimed:not([data-muted]), .agenda-now time) {
   animation: agenda-appear 460ms var(--ease-ios-in-out) backwards;
 }
 .agenda-scroll:not([data-agenda-pending]) .agenda-now span {
@@ -761,12 +761,12 @@
 }
 :root:is([data-reduced-motion], [data-page-transition='off'])
   .agenda-scroll:not([data-agenda-pending])
-  :is(.agenda-entry, .agenda-untimed, .agenda-now time, .agenda-now span) {
+  :is(.agenda-entry:not([data-muted]), .agenda-untimed:not([data-muted]), .agenda-now time, .agenda-now span) {
   animation: agenda-appear-reduced 100ms var(--ease-ios-in-out) backwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .agenda-scroll:not([data-agenda-pending])
-    :is(.agenda-entry, .agenda-untimed, .agenda-now time, .agenda-now span) {
+    :is(.agenda-entry:not([data-muted]), .agenda-untimed:not([data-muted]), .agenda-now time, .agenda-now span) {
     animation: agenda-appear-reduced 100ms var(--ease-ios-in-out) backwards;
   }
 }

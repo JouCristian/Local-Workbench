@@ -1,3 +1,4 @@
+import {PasswordSheet} from './PasswordSheet';
 import { IosSwitch } from './IosSwitch';
 import {
   useEffect,
@@ -485,7 +486,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   const avatarSave = useSaveFeedback();
   const avatarFeedback = avatarSave.phase;
   const avatarHadReset = useRef(false);
-  const [pwdChangeSent, setPwdChangeSent] = useState(false);
+
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -1286,7 +1287,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           chevron
           onClick={() => {
             setError('');
-            setPwdChangeSent(false);
+
             setActiveSheet('password');
           }}
         />
@@ -1492,105 +1493,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         </MobileSheet>
       )}
 
-      {activeSheet === 'password' && (
-        <MobileSheet
-          title="修改密码"
-          subtitle="通过已绑定邮箱验证身份"
-          onDismiss={() => {
-            if (!busy) setActiveSheet(null);
-          }}
-        >
-          <form
-            className="me-cloud-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!pwdChangeSent) {
-                void run(async () => {
-                  await cloud.changePasswordStart();
-                  setPwdChangeSent(true);
-                  setCooldown(RESEND_COOLDOWN_SECONDS);
-                });
-                return;
-              }
-              const fields = new FormData(event.currentTarget);
-              const code = String(fields.get('code') ?? '');
-              const password = String(fields.get('password') ?? '');
-              const confirm = String(fields.get('confirm') ?? '');
-              void run(async () => {
-                if (password !== confirm) throw new Error('两次输入的密码不一致。');
-                await cloud.changePasswordComplete(code, password);
-                setActiveSheet(null);
-                setPwdChangeSent(false);
-              });
-            }}
-          >
-            <label>
-              验证邮箱
-              <input value={profile.email} readOnly />
-            </label>
-            {!pwdChangeSent ? (
-              <p className="me-sheet-text">
-                将向你的已验证邮箱发送一次性验证码。修改成功后，其他设备的续期会话将立即撤销。
-              </p>
-            ) : (
-              <>
-                <label>
-                  邮箱验证码
-                  <input
-                    name="code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    required
-                  />
-                </label>
-                <label>
-                  新密码
-                  <input
-                    name="password"
-                    type="password"
-                    autoComplete="new-password"
-                    minLength={10}
-                    maxLength={128}
-                    required
-                  />
-                </label>
-                <label>
-                  确认密码
-                  <input
-                    name="confirm"
-                    type="password"
-                    autoComplete="new-password"
-                    maxLength={128}
-                    required
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="me-btn me-btn-secondary"
-                  disabled={busy || cooldown > 0}
-                  onClick={() =>
-                    void run(async () => {
-                      await cloud.changePasswordStart();
-                      setCooldown(RESEND_COOLDOWN_SECONDS);
-                    })
-                  }
-                >
-                  {cooldown > 0 ? `重新发送 (${cooldown}s)` : '重新发送验证码'}
-                </button>
-              </>
-            )}
-            {error && (
-              <p role="alert" className="me-sheet-text">
-                {error}
-              </p>
-            )}
-            <button type="submit" className="workbench-detail-button" disabled={busy}>
-              {pwdChangeSent ? '保存新密码' : '发送验证码'}
-            </button>
-          </form>
-        </MobileSheet>
-      )}
+      {activeSheet === 'password' && <PasswordSheet email={profile.email} onDismiss={()=>setActiveSheet(null)}/>}
     </div>
   );
 }

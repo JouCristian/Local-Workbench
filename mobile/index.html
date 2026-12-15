@@ -9,6 +9,7 @@
     <meta name="description" content="Local Workbench 移动工作台" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Workbench" />
+    <link rel="preload" as="image" href="/src/welcome-metal.svg" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
@@ -42,11 +43,14 @@
         background: var(--system-background, #f2f2f7);
         color-scheme: light;
       }
+      .boot-signal{position:fixed;inset:0;margin:auto;width:26px;height:26px;border:3px solid #85858c40;border-top-color:#929299;border-radius:50%;animation:boot-spin .85s linear infinite}
+      @keyframes boot-spin {to{transform:rotate(360deg)}}
+      @media(prefers-reduced-motion:reduce){.boot-signal{animation:none}}
     </style>
     <title>Local Workbench</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="boot-signal" role="status" aria-label="正在启动工作台"></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

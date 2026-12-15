@@ -473,7 +473,7 @@ export interface CloudAccount {
   passwordResetVerify(email: string, code: string): Promise<void>;
   passwordResetComplete(password: string): Promise<void>;
   changePasswordStart(): Promise<string>;
-  changePasswordComplete(code: string, newPassword: string): Promise<void>;
+  changePasswordVerify(code:string):Promise<(newPassword:string)=>Promise<void>>;
   completeLinkPassword(password: string): Promise<void>;
   updateAccountName(name: string): Promise<void>;
   updateAvatar(image: string | null): Promise<void>;
@@ -1209,12 +1209,13 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       if (error) throw new Error(messageFor(error));
       return email;
     },
-    async changePasswordComplete(code, newPassword) {
+    async changePasswordVerify(code) {
       if (state.status !== 'ready') throw new Error('请先登录账户。');
-      requirePassword(newPassword);
       const otp = normalizeOtp(code);
       const currentProfile = state.profile;
-      const transient = await getTransientClient();
+      // This recovery session belongs only to this open form, never the signed-in client.
+      const {createClient}=await import('@supabase/supabase-js')
+      const transient=createClient(projectUrl,publishableKey,{global:{fetch:resilientFetch},auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'workbench:password:'+crypto.randomUUID()}})
       const verified = await transient.auth.verifyOtp({
         email: currentProfile.email,
         token: otp,
@@ -1225,9 +1226,16 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         await transient.auth.signOut({ scope: 'local' }).catch(() => {});
         throw new Error('验证码对应的账户与当前登录账户不一致。');
       }
+      const expires=Date.now()+600000
+      let used=false
+      return async (newPassword:string)=>{
+      requirePassword(newPassword)
+      const active=await requireClient().auth.getSession()
+      if(used||Date.now()>expires||active.data.session?.user.id!==currentProfile.id)throw new Error('身份验证已失效，请关闭后重新验证。')
       const updated = await transient.auth.updateUser({ password: newPassword });
       if (updated.error) throw new Error(messageFor(updated.error));
 
+      used=true;
       const formal = await requireClient().auth.signInWithPassword({
         email: currentProfile.email,
         password: newPassword,
@@ -1242,6 +1250,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       await transient.auth.signOut({ scope: 'local' }).catch(() => {});
       setNotice('密码已更新，其他设备的登录状态已撤销。');
       await synchronize(formal.data.session);
+      }
     },
     async completeLinkPassword(password) {
       requirePassword(password);

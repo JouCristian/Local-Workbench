@@ -2,32 +2,6 @@ import { Bell, BellOff } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
 export function useReminderPush(uid?: string) {
-  const [titles, setTitles] = useState(false);
-  const [changing, change] = useState(false);
-  async function changeTitles() {
-    if (!uid || changing || busy) return;
-    change(true);
-    const next = !titles;
-    setTitles(next);
-    try {
-      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
-      if (!sub) throw Error();
-      await requireClient()
-        .from('workbench_push_devices')
-        .update({ show_title: next })
-        .eq('owner_id', uid)
-        .eq('endpoint', sub.endpoint)
-        .select('show_title')
-        .single()
-        .throwOnError();
-      setMessage('');
-    } catch {
-      setTitles(!next);
-      setMessage('通知标题设置未保存，请重试');
-    } finally {
-      change(false);
-    }
-  }
   const key = 'workbench:push:' + uid;
   const [pending, setPending] = useState<boolean>();
   const generation = useRef(0);
@@ -60,12 +34,11 @@ export function useReminderPush(uid?: string) {
       navigator.serviceWorker.ready
         .then(async (reg) => {
           const sub = await reg.pushManager.getSubscription();
-          let enabled = false,
-            details = false;
+          let enabled = false;
           if (sub && Notification.permission === 'granted') {
             const { data, error } = await requireClient()
               .from('workbench_push_devices')
-              .select('endpoint,show_title,item_links')
+              .select('endpoint,item_links')
               .eq('owner_id', uid!)
               .eq('endpoint', sub.endpoint)
               .maybeSingle();
@@ -78,11 +51,9 @@ export function useReminderPush(uid?: string) {
                 .eq('owner_id', uid!)
                 .eq('endpoint', sub.endpoint)
                 .throwOnError();
-            details = !!data?.show_title;
           }
           if (live && request === generation.current) {
             setActive(enabled);
-            setTitles(details);
             setMessage('');
             setBusy(false);
           }
@@ -167,7 +138,6 @@ export function useReminderPush(uid?: string) {
           }
           confirmed = true;
           setActive(true);
-          setTitles(false);
         }
       }
     } catch {
@@ -184,9 +154,6 @@ export function useReminderPush(uid?: string) {
     message,
     supported,
     toggle,
-    titles,
-    changeTitles,
-    changing,
   };
 }
 export function ReminderPush({
@@ -195,9 +162,6 @@ export function ReminderPush({
   message,
   supported,
   toggle,
-  titles,
-  changeTitles,
-  changing,
 }: ReturnType<typeof useReminderPush>) {
   return (
     <div className="rem-push">
@@ -225,33 +189,12 @@ export function ReminderPush({
         )}
       </div>
 
-      {active && (
-        <div className="rem-push-row">
-          <span>通知显示事项标题</span>
-          <button
-            className="ai-bell"
-            role="switch"
-            aria-label="通知显示事项标题"
-            aria-checked={titles}
-            disabled={changing || busy}
-            onClick={changeTitles}
-          >
-            <span>
-              <BellOff />
-              已关闭
-            </span>
-            <span>
-              <Bell />
-              已开启
-            </span>
-          </button>
-        </div>
-      )}
+
       <small role="status">
         {message ||
           (!supported
             ? 'iOS 16.4 及以上请添加到主屏幕后打开'
-            : '提前 15 分钟提醒日程、提前 24 小时提醒任务。早 8 点计划，晚 9 点回顾，23:00–08:00 免打扰。')}
+            : '开启后锁屏可能显示事项标题。提前 15 分钟提醒日程、提前 24 小时提醒任务。早 8 点计划，晚 9 点回顾，23:00–08:00 免打扰。')}
       </small>
     </div>
   );

@@ -1637,18 +1637,18 @@ try {
   const sheet = page.getByRole('dialog', { name: '修改密码' });
   assert.equal(await sheet.getByText('演示数据').count(),0);
   await sheet.getByRole('button', { name: '发送验证码' }).click();
-  await sheet.getByLabel('邮箱验证码').fill('000000');
+  const codePanel = page.getByRole('dialog',{name:'验证邮箱',exact:true})
+  const fieldOtp=codePanel.getByLabel('邮箱验证码')
+  await fieldOtp.fill('000000')
+  await codePanel.getByRole('alert').getByText(/验证码错误或已过期/).waitFor()
+  await fieldOtp.fill('654321')
+  await codePanel.getByRole('button',{name:'继续'}).click()
+  await codePanel.waitFor({state:'hidden'})
   const changedPassword = `${basePassword}-changed`;
   await sheet.getByLabel('新密码', { exact: true }).fill(changedPassword);
   await sheet.getByLabel('确认密码', { exact: true }).fill(changedPassword);
   await sheet.getByRole('button', { name: '保存新密码' }).click();
-  await sheet
-    .getByRole('alert')
-    .getByText(/验证码错误或已过期/)
-    .waitFor();
-
-  await sheet.getByLabel('邮箱验证码').fill('654321');
-  await sheet.getByRole('button', { name: '保存新密码' }).click();
+  await sheet.locator('[data-feedback="drawing"]').waitFor()
   await sheet.waitFor({ state: 'hidden' });
   await page
     .getByRole('status')

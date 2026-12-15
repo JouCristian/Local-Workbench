@@ -75,14 +75,15 @@ type Handoff = {
 };
 
 export function AuthEntry({
-  allowWelcome,
+  pending=false,allowWelcome,
   workspace,
   onWelcomeComplete,
 }: {
-  allowWelcome: boolean;
+  pending?:boolean;allowWelcome: boolean;
   workspace?: ReactNode;
   onWelcomeComplete?: () => void;
 }) {
+  const [queued,queue]=useState(false)
   const opensWorkspace = workspace !== undefined;
   const [phase, setPhase] = useState<'welcome' | 'leaving' | 'login'>(() =>
     allowWelcome ? 'welcome' : 'login',
@@ -97,6 +98,11 @@ export function AuthEntry({
   const polishedMark = useRef<HTMLImageElement>(null);
   const loginMark = useRef<HTMLImageElement>(null);
   const [visible, setVisible] = useState(() => !document.hidden);
+  const previousWorkspace = useRef(opensWorkspace);
+  useLayoutEffect(() => {
+    if (previousWorkspace.current && !opensWorkspace && allowWelcome) setPhase('welcome');
+    previousWorkspace.current = opensWorkspace;
+  }, [opensWorkspace, allowWelcome]);
   const showWelcome = allowWelcome && phase !== 'login';
   const leaving = showWelcome && phase === 'leaving';
 
@@ -117,6 +123,7 @@ export function AuthEntry({
 
   function continueToLogin() {
     if (phase !== 'welcome') return;
+    if(pending){queue(true);return}
     if (
       prefersReducedMotionNow() ||
       !floatingMark.current ||
@@ -142,6 +149,7 @@ export function AuthEntry({
     setPhase('leaving');
   }
 
+  useLayoutEffect(()=>{if(queued&&!pending){queue(false);continueToLogin()}},[pending,queued])
   useLayoutEffect(() => {
     if (!leaving) return;
     const start = handoff.current;
@@ -276,7 +284,7 @@ export function AuthEntry({
           <div ref={action} className="welcome-action">
             <p className="welcome-hint">欢迎使用您的智能工作台</p>
             <button className="welcome-continue" type="button" onClick={continueToLogin}>
-              继续
+              {queued?<span className="auth-spinner" style={{display:'inline-block',borderColor:'#9996',borderTopColor:'#111'}} aria-label="正在恢复会话"/>:'继续'}
             </button>
           </div>
         </main>

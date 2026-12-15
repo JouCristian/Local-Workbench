@@ -318,12 +318,18 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
   const locateNow=page.getByRole('link',{ name:'今天',exact:true });
-  await locateNow.tap();
-  await page.waitForFunction(el=>el.scrollTop>535,await timelineScroll.elementHandle());
-  const stoppedAt=await timelineScroll.evaluate(el=>{
-    el.dispatchEvent(new Event('touchstart'));
-    return el.scrollTop;
+  // Interrupt inside the browser so automation latency cannot skip the entire scroll.
+  await timelineScroll.evaluate(el=>{
+    el.addEventListener('scroll',function interrupt(){
+      if(el.scrollTop<=535)return;
+      el.removeEventListener('scroll',interrupt);
+      el.dispatchEvent(new Event('touchstart'));
+      window.stoppedAt=el.scrollTop;
+    });
   });
+  await locateNow.tap();
+  await page.waitForFunction(()=>window.stoppedAt>535);
+  const stoppedAt=await page.evaluate(()=>window.stoppedAt);
   assert(stoppedAt<950,'the timeline slides instead of jumping');
   await page.waitForTimeout(200);
   assert.equal(await timelineScroll.evaluate(el=>el.scrollTop),stoppedAt);
@@ -988,16 +994,18 @@ try {
   await newPage.getByRole('link', { name: '工作台', exact: true }).tap();
   await newPage.getByRole('heading', { name: '今天', level: 1 }).waitFor();
   const home = newPage.locator('.screen[data-current]');
-  const homeScroll = await home.evaluate(async (element) => {
+  await home.evaluate(async (element) => {
     await Promise.all(element.getAnimations().map((animation) => animation.finished));
-    element.scrollTop = 54;
-    return element.scrollTop;
+
   });
-  assert(homeScroll > 0);
+
   const allTasks = newPage.getByRole('button', { name: '查看全部' });
   const standaloneSheet = newPage.getByRole('dialog');
   const standalonePanel = standaloneSheet.locator('.workbench-sheet-panel');
   // Tap without Playwright auto-scrolling the opener into the middle of the viewport.
+  await allTasks.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+  const homeScroll = await home.evaluate(el=>el.scrollTop);
+  assert(homeScroll > 0);
   const opener = await allTasks.boundingBox();
   await newPage.touchscreen.tap(opener.x + opener.width / 2, opener.y + opener.height / 2);
   const travel = await standalonePanel.evaluate((panel) => {
