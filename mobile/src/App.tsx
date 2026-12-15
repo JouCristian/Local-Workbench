@@ -1,9 +1,10 @@
+import {MemoryPage} from './AssistantLibrary';
 import { WorkspaceFeedback } from './WorkspaceFeedback';
 import {OrbProvider} from './AssistantOrb';
 import {ReminderProvider} from './Reminders';
-import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useMemo, useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import {
-  CalendarDays,
+  CalendarDays, Plus,
   ChevronLeft,
   CircleUserRound,
   CloudOff,
@@ -46,7 +47,7 @@ import { ScheduleEditor, scheduleEditorTitle, type EditorTarget } from './Schedu
 import { ProjectStages } from './ProjectStages';
 import { TaskPlans } from './TaskPlans';
 import { AgendaMonthDrawer } from './AgendaMonthDrawer';
-import { AssistantPage } from './AssistantPage';
+import { AssistantPage, createAssistantCache } from './AssistantPage';
 import { type DeepSeekModel } from './assistant-deepseek';
 import { readDeepSeekCredential, readDeepSeekModel, rememberDeepSeekModel, writeDeepSeekCredential } from './assistant-credential';
 import { cloudAvatar, hasPendingCloudEmailLink, useCloudAccount } from './cloud-auth';
@@ -80,6 +81,7 @@ const screenTitle: Record<Screen, string> = {
   'project-stages': '编辑阶段',
   'task-schedules': '关联日程',
   assistant: 'AI 助手',
+  'assistant-memory':'长期记忆',
   me: '我的',
   'me-profile': '个人资料',
   'me-appearance': '外观与动效',
@@ -216,6 +218,9 @@ function WorkspaceShell({
   const credentialScope = demoUid ? `account:${demoUid}` : 'demo';
   const [deepSeekKey, setDeepSeekKey] = useState<string | null>();
   const [deepSeekModel, setDeepSeekModel] = useState(() => readDeepSeekModel(credentialScope));
+  const [addingMemory,setAddingMemory]=useState(false);
+  useLayoutEffect(()=>{if(screen!=='assistant-memory')setAddingMemory(false)},[screen]);
+  const assistantCache=useMemo(createAssistantCache,[credentialScope]);
   const assistantThread = useRef<string | null>(null);
   const deepSeek = deepSeekKey ? { key: deepSeekKey, model: deepSeekModel } : null;
   useLayoutEffect(() => {
@@ -312,7 +317,7 @@ function WorkspaceShell({
 
   function hidesDock(page: Route) {
     return (
-      isWorkbenchSubscreen(page.screen) ||
+      page.screen==='assistant-memory'||isWorkbenchSubscreen(page.screen) ||
       isMeSubscreen(page.screen) ||
       (page.screen === 'install' && page.installFrom !== 'today')
     );
@@ -421,6 +426,7 @@ function WorkspaceShell({
       }
       case 'month':
         return <ScheduleMonth date={page.date} today={today} workspace={workspace} />;
+      case 'assistant-memory':return <MemoryPage key={credentialScope} accountId={demoUid} adding={active&&addingMemory} finish={()=>setAddingMemory(false)}/>;
       case 'assistant':
         return (
           <AssistantPage
@@ -430,6 +436,7 @@ function WorkspaceShell({
             accountId={demoUid}
             deepSeek={deepSeek}
             restoringKey={deepSeekKey === undefined}
+            cache={assistantCache}
             selection={assistantThread}
             model={deepSeekModel}
             onModelChange={changeModel}
@@ -479,7 +486,7 @@ function WorkspaceShell({
 
   function renderHeader(page: Route, active: boolean) {
     const { screen, installFrom } = page;
-    const meSubpage = isMeSubscreen(screen);
+    const meSubpage = isMeSubscreen(screen)||screen==='assistant-memory';
     const editingSchedule = screen === 'schedule-editor';
     const workspaceSubpage = isWorkbenchSubscreen(screen);
     const editorTitle = editTarget
@@ -551,7 +558,7 @@ function WorkspaceShell({
           </span>
         )}
         <div className="top-nav-right">
-          {!online && (
+          {screen==="assistant-memory"?<button type="button" className="assistant-icon-button" aria-label="新增记忆" onClick={()=>setAddingMemory(true)}><Plus/></button>:!online && (
             <span className="offline-pill" role="status">
               <CloudOff aria-hidden="true" />
               离线

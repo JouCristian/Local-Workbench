@@ -315,3 +315,149 @@ dialog.ai-preview[open] {
   animation: none !important;
   transition: none !important;
 }
+
+dialog.ai-search-top:not([open]) {
+  display: none;
+}
+dialog.ai-search-top {
+  position: fixed;
+  inset: auto var(--inset-right) auto var(--inset-left);
+  margin: 0 auto;
+  width: auto;
+  max-width: 680px;
+  padding: 0;
+  border: 0;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  color: var(--text-primary);
+  box-shadow:
+    0 8px 38px #0003,
+    inset 0 0 0 1px var(--border-strong);
+  backdrop-filter: blur(24px);
+  transform-origin: top center;
+  animation: search-drop 0.46s var(--ease-ios-decel) both;
+}
+.ai-search-top::backdrop {
+  background: #0003;
+  animation: ai-dim 0.36s both;
+}
+.ai-search-top[data-closing]::backdrop {
+  animation: search-clear 0.28s both;
+}
+.ai-search-top > div {
+  padding: 7px;
+}
+.ai-search-top .ai-results {
+  height: 0;
+  max-height: min(48dvh, 420px, calc(var(--ai-room) - 60px));
+  padding: 0 10px;
+  transition: height 0.4s var(--ease-ios-decel);
+}
+.ai-search-top .ai-results > div {
+  display: flow-root;
+}
+.ai-search-top .ai-results p {
+  padding: 16px 0 10px;
+}
+.ai-search-top .ai-hit:last-child {
+  border: none !important;
+}
+@keyframes search-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.97);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes search-clear {
+  to {
+    opacity: 0;
+  }
+}
+.ai-memory {
+  padding-top: 14px;
+  gap: 8px;
+}
+.ai-memory-toggle,
+.ai-memory .ai-library-toggle,
+.ai-memory .ai-fact {
+  padding: 10px 14px !important;
+  border: 0 !important;
+  border-radius: 17px;
+  background: var(--bg-surface);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.ai-memory > p {
+  padding-inline: 6px;
+}
+.ai-memory-count {
+  margin: 18px 6px 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  display: flex;
+  justify-content: space-between;
+}
+.ai-memory-empty {
+  text-align: center;
+  padding: 12dvh 0;
+}
+.ai-memory-empty > svg {
+  color: var(--accent);
+  width: 32px;
+  height: 32px;
+  margin-bottom: 12px;
+}
+.ai-memory-editor {
+  display: grid;
+  gap: 14px;
+}
+.ai-memory-editor textarea {
+  background: var(--fill-press);
+  border: 0;
+  resize: none;
+  outline: none;
+  border-radius: 16px;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  padding: 14px;
+  line-height: 1.5;
+  width: 100%;
+  transition: box-shadow 0.32s;
+}
+.ai-memory-editor textarea:focus {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.ai-memory-editor .workbench-detail-button {
+  background: var(--accent);
+  color: white;
+  min-height: 48px;
+  border-radius: 24px;
+  border: none;
+  font-weight: 600;
+  transition: opacity 0.3s;
+}
+.ai-memory-editor button:disabled {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.ai-search-top,
+  .ai-search-top::backdrop,
+  .ai-search-top .ai-results {
+    animation: none;
+    transition: none;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(dialog.ai-search-top, .ai-search-top .ai-results) {
+  animation: none;
+  transition: none;
+}

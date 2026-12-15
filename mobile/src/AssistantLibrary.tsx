@@ -1,34 +1,33 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
-import { Plus, Trash2, Search, Pencil, Check } from 'lucide-react';
-import type { Profile } from './assistant-profile';
-import type { AssistantThread } from './assistant-conversations';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
+import { Trash2, Search, Pencil, X, Brain } from 'lucide-react';
+import { type Profile, readProfile } from './assistant-profile';
+import { deepSeekHistoryKey, type AssistantThread } from './assistant-conversations';
+import { scopedDemoKey } from './demo-storage';
 import { MobileSheet } from './MobileSheet';
 import { IosSwitch } from './IosSwitch';
+import { AssistantDeleteDialog } from './AssistantDeleteDialog';
+import { calendarMotionReduced } from './use-calendar-pager';
 
 export function AssistantLibrary({
-  mode,
+  header,
   threads,
-  profile,
-  save,
   jump,
   close,
 }: {
-  mode: 'memory' | 'search';
+  header: HTMLElement | null;
   threads: AssistantThread[];
-  profile: Profile;
-  save: (p: Profile) => boolean;
   jump: (thread: string, id: string) => void;
   close: () => void;
 }) {
   const [query, type] = useState('');
-  const [editing, edit] = useState(-1);
-  const [error, report] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const search = mode === 'search';
+  const closing = useRef(false);
+  const results = useRef<HTMLDivElement>(null);
   const term = query.trim().toLowerCase();
   const hits = useMemo(
     () =>
-      !search || !term
+      !term
         ? []
         : threads
             .flatMap((thread) =>
@@ -55,132 +54,267 @@ export function AssistantLibrary({
               }),
             )
             .sort((a, b) => b.at.localeCompare(a.at)),
-    [threads, term, search],
+    [threads, term],
   );
-  const persist = (next: Profile) => {
-    if (!save(next)) {
-      report('本机存储不可用，请检查可用空间');
+
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    const position = () => {
+      const top = (header?.getBoundingClientRect().bottom ?? 54) + 10;
+      el.style.top = top + 'px';
+      el.style.setProperty(
+        '--ai-room',
+        Math.max(52, (visualViewport?.height ?? innerHeight) - top - 22) + 'px',
+      );
+    };
+    position();
+    if (!el.open) el.showModal();
+    input.current?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    if (header) observer.observe(header);
+    window.visualViewport?.addEventListener('resize', position);
+    return () => {
+      observer.disconnect();
+      window.visualViewport?.removeEventListener('resize', position);
+      el.close();
+    };
+  }, [header]);
+  useLayoutEffect(() => {
+    const el = results.current!;
+    el.scrollTop = 0;
+    const rows = el.firstElementChild as HTMLElement;
+    if (calendarMotionReduced()) {
+      el.style.height = rows.offsetHeight + 'px';
       return;
     }
-    report('');
-    edit(-1);
-    type('');
-  };
-  useEffect(() => {
-    if (search) input.current?.focus({ preventScroll: true });
-  }, [search]);
+    el.style.height = rows.offsetHeight + 'px';
+    const observer = new ResizeObserver(() => (el.style.height = rows.offsetHeight + 'px'));
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [term, hits]);
+  function dismiss(hit?: (typeof hits)[number]) {
+    if (closing.current) return;
+    closing.current = true;
+    input.current?.blur();
+    const finish = () => {
+      dialog.current?.close();
+      close();
+      if (hit) jump(hit.thread, hit.id);
+    };
+    if (calendarMotionReduced()) {
+      finish();
+      return;
+    }
+    const el = dialog.current!;
+    el.dataset.closing = 'true';
+    el.animate(
+      [
+        { opacity: 1, transform: 'none' },
+        { opacity: 0, transform: 'translateY(-18px) scale(.98)' },
+      ],
+      { duration: 280, easing: 'ease-in', fill: 'forwards' },
+    ).onfinish = finish;
+  }
   return (
-    <MobileSheet
-      title={search ? '搜索对话' : '长期记忆'}
-      subtitle={null}
-      onDismiss={close}
-      swipeToClose
-      sizeKey={String(search ? (term ? hits.length : -1) : profile.items.length)}
+    <dialog
+      ref={dialog}
+      aria-label="搜索对话"
+      className="ai-library ai-search-top"
+      onCancel={(e) => {
+        e.preventDefault();
+        dismiss();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) dismiss();
+      }}
     >
-      {(dismiss) => (
-        <div className="ai-library">
-          {!search && (
-            <>
-              <div className="ai-library-toggle">
-                自动记忆
-                <IosSwitch
-                  label="自动记忆"
-                  checked={profile.auto}
-                  onChange={(auto) => persist({ ...profile, auto })}
-                />
-              </div>
-              <p>
-                仅保存在本机当前账户。发消息时，以下内容会提供给
-                DeepSeek。关闭自动记忆后不再自动新增。
-              </p>
-            </>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (search) return;
-              const text = query.trim();
-              if (text.length < 2 || profile.items.some((s, i) => s === text && i !== editing)) {
-                report('请填写至少两个字，且不要重复');
-                return;
-              }
-              if (editing < 0 && profile.items.length >= 24) {
-                report('最多 24 条，请先整理已有记忆');
-                return;
-              }
-              persist({
-                ...profile,
-                items:
-                  editing < 0
-                    ? [text, ...profile.items]
-                    : profile.items.map((s, i) => (i === editing ? text : s)),
-              });
-            }}
-          >
-            {search && <Search />}
-            <input
-              ref={input}
-              type={search ? 'search' : 'text'}
-              maxLength={140}
-              aria-label={search ? '搜索历史消息' : '记忆内容'}
-              value={query}
-              onChange={(e) => type(e.target.value)}
-              placeholder={search ? '搜索历史消息' : '添加偏好或长期目标'}
-            />
-            {!search && (
-              <button aria-label={editing < 0 ? '添加记忆' : '保存记忆'}>
-                {editing < 0 ? <Plus /> : <Check />}
-              </button>
-            )}
-          </form>
-          {error && <p role="alert">{error}</p>}
-          <div className="ai-results">
-            {search
-              ? term &&
-                (!hits.length ? (
-                  <p>没有匹配的消息</p>
-                ) : (
-                  hits.map((hit) => (
-                    <button
-                      className="ai-hit"
-                      key={hit.id}
-                      onClick={() => dismiss(() => jump(hit.thread, hit.id))}
-                    >
-                      <strong>{hit.title}</strong>
-                      <span>
-                        {hit.before}
-                        <mark>{hit.match}</mark>
-                        {hit.after}
-                      </span>
-                    </button>
-                  ))
+      <div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            input.current?.blur();
+          }}
+        >
+          <Search />
+          <input
+            type="search"
+            ref={input}
+            placeholder="搜索历史消息"
+            aria-label="搜索历史消息"
+            value={query}
+            maxLength={140}
+            onChange={(e) => type(e.target.value)}
+          />
+          <button type="button" aria-label="关闭搜索" onClick={() => dismiss()}>
+            <X />
+          </button>
+        </form>
+        <div className="ai-results" ref={results}>
+          <div>
+            {term &&
+              (!hits.length ? (
+                <p>没有匹配的消息</p>
+              ) : (
+                hits.map((hit) => (
+                  <button key={hit.id} className="ai-hit" onClick={() => dismiss(hit)}>
+                    <strong>{hit.title}</strong>
+                    <span>
+                      {hit.before}
+                      <mark>{hit.match}</mark>
+                      {hit.after}
+                    </span>
+                  </button>
                 ))
-              : profile.items.map((text, i) => (
-                  <div className="ai-fact" key={text}>
-                    <span>{text}</span>
-                    <button
-                      aria-label="编辑记忆"
-                      onClick={() => {
-                        edit(i);
-                        type(text);
-                        input.current?.focus();
-                      }}
-                    >
-                      <Pencil />
-                    </button>
-                    <button
-                      aria-label="删除记忆"
-                      onClick={() =>
-                        persist({ ...profile, items: profile.items.filter((_, n) => i !== n) })
-                      }
-                    >
-                      <Trash2 />
-                    </button>
-                  </div>
-                ))}
+              ))}
           </div>
         </div>
+      </div>
+    </dialog>
+  );
+}
+
+export function MemoryPage({
+  accountId,
+  adding,
+  finish,
+}: {
+  accountId?: string;
+  adding: boolean;
+  finish: () => void;
+}) {
+  const key = scopedDemoKey(deepSeekHistoryKey, accountId) + ':preferences';
+  const [profile, set] = useState(() => readProfile(key));
+  const [editing, edit] = useState<string | null>(null);
+  const [deleting, remove] = useState<string | null>(null);
+  const [error, report] = useState('');
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (e.key === key) set(readProfile(key));
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [key]);
+  function persist(next: Profile) {
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+      set(next);
+      report('');
+      return true;
+    } catch {
+      report('本机存储不可用，请检查可用空间');
+      return false;
+    }
+  }
+  return (
+    <div className="ai-library ai-memory">
+      <div className="ai-library-toggle">
+        自动记忆
+        <IosSwitch
+          label="自动记忆"
+          checked={profile.auto}
+          onChange={(auto) => persist({ ...profile, auto })}
+        />
+      </div>
+      <p>
+        仅保存在本机当前账户。发送消息时会向 DeepSeek 提供已有记忆。关闭自动记忆后不再自动新增。
+      </p>
+      <div className="ai-memory-count">
+        已保存的记忆 <span>{profile.items.length} / 24</span>
+      </div>
+      {profile.items.length === 0 && (
+        <div className="ai-memory-empty">
+          <Brain />
+          <p>还没有记忆，轻点右上角 ＋ 新增</p>
+        </div>
       )}
-    </MobileSheet>
+      {profile.items.map((text) => (
+        <div key={text} className="ai-fact">
+          <span>{text}</span>
+          <button aria-label="编辑记忆" onClick={() => edit(text)}>
+            <Pencil />
+          </button>
+          <button aria-label="删除记忆" onClick={() => remove(text)}>
+            <Trash2 />
+          </button>
+        </div>
+      ))}
+      {error && <p role="alert">{error}</p>}
+      {(adding || editing !== null) && (
+        <MobileSheet
+          title={editing ? '编辑记忆' : '新增记忆'}
+          subtitle={null}
+          onDismiss={() => {
+            finish();
+            edit(null);
+            report('');
+          }}
+          swipeToClose
+        >
+          {(dismiss) => (
+            <MemoryEditor
+              initial={editing ?? ''}
+              save={(value) => {
+                const current = readProfile(key);
+                if (editing && !current.items.includes(editing)) return '该记忆已更新，请重新打开';
+                if (current.items.includes(value) && value !== editing) return '已经有这条记忆了';
+                if (!editing && current.items.length >= 24) return '最多 24 条，请先整理已有记忆';
+                if (
+                  !persist({
+                    ...current,
+                    items: editing
+                      ? current.items.map((t) => (t === editing ? value : t))
+                      : [value, ...current.items],
+                  })
+                )
+                  return '暂时无法保存';
+                dismiss();
+                return '';
+              }}
+            />
+          )}
+        </MobileSheet>
+      )}
+      {deleting && (
+        <AssistantDeleteDialog
+          headingText="删除这条记忆？"
+          title={deleting}
+          description="删除后，AI 不会再从长期记忆中读取这条内容。原对话会保留。"
+          onSettled={(confirmed) => {
+            if (confirmed) {
+              const current = readProfile(key);
+              persist({ ...current, items: current.items.filter((t) => t !== deleting) });
+            }
+            remove(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function MemoryEditor({ initial, save }: { initial: string; save: (value: string) => string }) {
+  const [text, type] = useState(initial);
+  const [error, report] = useState('');
+  return (
+    <form
+      className="ai-memory-editor"
+      onSubmit={(e) => {
+        e.preventDefault();
+        report(save(text.trim()));
+      }}
+    >
+      <textarea
+        aria-label="记忆内容"
+        maxLength={140}
+        placeholder="添加偏好或长期目标"
+        rows={4}
+        value={text}
+        onChange={(e) => type(e.target.value)}
+      />
+      {error && <p role="alert">{error}</p>}
+      <button className="workbench-detail-button" disabled={text.trim().length < 2}>
+        {initial ? '保存记忆' : '添加记忆'}
+      </button>
+    </form>
   );
 }

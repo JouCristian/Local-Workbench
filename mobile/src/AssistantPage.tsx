@@ -212,7 +212,16 @@ const ChatMessage = memo(function ChatMessage({
   );
 });
 
+export function createAssistantCache() {
+  return {
+    drafts: {} as Record<string, string>,
+    files: {} as Record<string, MobileAttachment[]>,
+    previews: new Map<string, MobileAttachment[]>(),
+    retries: new Map<string, { reply: string; items: MobileAttachment[] }>(),
+  };
+}
 interface AssistantPageProps {
+  cache: ReturnType<typeof createAssistantCache>;
   active: boolean;
   header: HTMLElement | null;
   accountId?: string;
@@ -225,6 +234,7 @@ interface AssistantPageProps {
 }
 
 export function AssistantPage({
+  cache,
   active,
   header,
   accountId,
@@ -242,22 +252,16 @@ export function AssistantPage({
   }));
   const latest = useRef(store);
   const profileKey = storageKey + ':preferences';
-  const [profile, setProfile] = useState(() => readProfile(profileKey));
-  const [library, openLibrary] = useState<'search' | 'memory' | null>(null);
+
+  const [library, openLibrary] = useState<'search' | null>(null);
   const [jump, seek] = useState<{ thread: string; id: string } | null>(null);
   const [copied, copy] = useState('');
-  const filesByMessage = useRef(new Map<string, MobileAttachment[]>());
-  useEffect(() => {
-    const refresh = (e: StorageEvent) => {
-      if (e.key === profileKey) setProfile(readProfile(profileKey));
-    };
-    window.addEventListener('storage', refresh);
-    return () => window.removeEventListener('storage', refresh);
-  }, [profileKey]);
+  const filesByMessage = useRef(cache.previews);
+
   function saveProfile(next: Profile) {
     try {
       localStorage.setItem(profileKey, JSON.stringify(next));
-      setProfile(next);
+
       return true;
     } catch {
       return false;
@@ -272,10 +276,14 @@ export function AssistantPage({
   const canReadWorkspace = Boolean(workspace.inspect);
   const [openedOperation, setOpenedOperation] = useState<string | null>(null);
   const [departureLayer, setDepartureLayer] = useState<HTMLDivElement | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [drafts, setDrafts] = useState(cache.drafts);
   const [attachmentMenu, setAttachmentMenu] = useState(false);
-  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, MobileAttachment[]>>({});
-  const retryFiles = useRef(new Map<string, { reply: string; items: MobileAttachment[] }>());
+  const [attachmentDrafts, setAttachmentDrafts] = useState(cache.files);
+  useLayoutEffect(() => {
+    cache.drafts = drafts;
+    cache.files = attachmentDrafts;
+  }, [drafts, attachmentDrafts, cache]);
+  const retryFiles = useRef(cache.retries);
   const imagePicker = useRef<HTMLInputElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
@@ -1119,7 +1127,9 @@ export function AssistantPage({
           type="button"
           className="assistant-icon-button"
           aria-label="长期记忆"
-          onClick={() => openLibrary('memory')}
+          onClick={() => {
+            location.hash = '#/assistant/memory';
+          }}
         >
           <Brain />
         </button>
@@ -1466,9 +1476,7 @@ export function AssistantPage({
 
       {active && library && (
         <AssistantLibrary
-          mode={library}
-          profile={profile}
-          save={saveProfile}
+          header={header}
           threads={store.threads}
           jump={(thread, id) => {
             select(thread);

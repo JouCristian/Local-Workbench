@@ -11,7 +11,13 @@ export type MeSubscreen =
   | 'me-about';
 export type WorkbenchSubscreen = 'schedule-editor' | 'project-stages' | 'task-schedules';
 export type WorkbenchOrigin = 'today' | 'schedule';
-export type Screen = Tab | MeSubscreen | 'install' | 'month' | WorkbenchSubscreen;
+export type Screen =
+  | Tab
+  | 'assistant-memory'
+  | MeSubscreen
+  | 'install'
+  | 'month'
+  | WorkbenchSubscreen;
 
 export const tabLinks: Record<Tab, string> = {
   today: '#/',
@@ -39,8 +45,13 @@ const workbenchPaths = {
   'task-schedules': '/tasks/schedules',
 } as const;
 
-export function workbenchLink(screen: WorkbenchSubscreen, date: string, origin: WorkbenchOrigin,
-  projectId?: string, taskId?: string) {
+export function workbenchLink(
+  screen: WorkbenchSubscreen,
+  date: string,
+  origin: WorkbenchOrigin,
+  projectId?: string,
+  taskId?: string,
+) {
   const params = new URLSearchParams({ date });
   if (origin === 'today') params.set('from', origin);
   if (projectId) params.set('project', projectId);
@@ -61,6 +72,7 @@ export function isWorkbenchSubscreen(screen: Screen): screen is WorkbenchSubscre
 
 export function isSubpage(screen: Screen): boolean {
   return (
+    screen === 'assistant-memory' ||
     isMeSubscreen(screen) ||
     screen === 'install' ||
     screen === 'month' ||
@@ -76,7 +88,13 @@ type TransitionRoute = {
   projectId?: string;
 };
 
-export function activeTabForScreen({ screen, installFrom, fromAssistant, fromWorkbench }: TransitionRoute): Tab {
+export function activeTabForScreen({
+  screen,
+  installFrom,
+  fromAssistant,
+  fromWorkbench,
+}: TransitionRoute): Tab {
+  if (screen === 'assistant-memory') return 'assistant';
   if (screen === 'month') return 'schedule';
   if (isWorkbenchSubscreen(screen)) return fromWorkbench ? 'today' : 'schedule';
   if (screen === 'me-profile' && fromWorkbench) return 'today';
@@ -88,17 +106,17 @@ export function activeTabForScreen({ screen, installFrom, fromAssistant, fromWor
 
 function screenDepth({ screen, installFrom, projectId }: TransitionRoute): number {
   if (isWorkbenchSubscreen(screen)) return screen !== 'project-stages' && projectId ? 2 : 1;
-  if (isMeSubscreen(screen) || screen === 'month') return 1;
+  if (screen === 'assistant-memory' || isMeSubscreen(screen) || screen === 'month') return 1;
   if (screen === 'install') return installFrom === 'today' ? 1 : 2;
   return 0;
 }
 
-export function getScreenTransition(prev: TransitionRoute | null, next: TransitionRoute): ScreenTransition {
+export function getScreenTransition(
+  prev: TransitionRoute | null,
+  next: TransitionRoute,
+): ScreenTransition {
   if (!prev || prev.screen === next.screen) return 'fade';
-  if (
-    activeTabForScreen(prev) !== activeTabForScreen(next)
-  )
-    return 'tab';
+  if (activeTabForScreen(prev) !== activeTabForScreen(next)) return 'tab';
   const prevDepth = screenDepth(prev);
   const nextDepth = screenDepth(next);
   if (nextDepth > prevDepth) return 'push';
@@ -115,6 +133,7 @@ export function readLocation(hash: string, today: string) {
     [workbenchPaths['project-stages']]: 'project-stages',
     [workbenchPaths['task-schedules']]: 'task-schedules',
     '/assistant': 'assistant',
+    '/assistant/memory': 'assistant-memory',
     '/me': 'me',
     '/me/profile': 'me-profile',
     '/me/appearance': 'me-appearance',
@@ -139,9 +158,11 @@ export function readLocation(hash: string, today: string) {
     screen,
     date: valid ? requested : today,
     installFrom,
-    fromAssistant: path === '/me/ai' && fromParam === 'assistant',
-    fromWorkbench: fromParam === 'today' && (screen === 'me-profile' || isWorkbenchSubscreen(screen)),
-    projectId: isWorkbenchSubscreen(screen) ? params.get('project') ?? undefined : undefined,
-    taskId: screen === 'task-schedules' ? params.get('task') ?? undefined : undefined,
+    fromAssistant:
+      screen === 'assistant-memory' || (path === '/me/ai' && fromParam === 'assistant'),
+    fromWorkbench:
+      fromParam === 'today' && (screen === 'me-profile' || isWorkbenchSubscreen(screen)),
+    projectId: isWorkbenchSubscreen(screen) ? (params.get('project') ?? undefined) : undefined,
+    taskId: screen === 'task-schedules' ? (params.get('task') ?? undefined) : undefined,
   };
 }
