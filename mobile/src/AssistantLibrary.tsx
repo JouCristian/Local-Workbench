@@ -227,8 +227,8 @@ export function MemoryPage({
     );
     const collapse = node.animate(
       [
-        { height: node.offsetHeight + 'px', marginBottom: '0px' },
-        { height: '0px', marginBottom: '-8px' },
+        { height: node.getBoundingClientRect().height + 'px' },
+        { height: '0px' },
       ],
       {
         delay: 210,

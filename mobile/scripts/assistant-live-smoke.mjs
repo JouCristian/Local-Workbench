@@ -262,6 +262,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await page.locator('.ai-hit').first().waitFor()
     await page.waitForTimeout(450)
     assert(await page.locator('.ai-search-top').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight/2+1))
+    assert(await page.evaluate(()=>getComputedStyle(document.querySelector('.assistant-top-nav')).filter==='none' && getComputedStyle(document.querySelector('.assistant-page')).filter.includes('blur')))
     await page.locator('.ai-hit').first().tap()
     await page.locator('.ai-library').waitFor({state:'detached'})
     await button('编辑重发').tap()
@@ -283,12 +284,22 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(requests.at(-1).input.stream, true);
     assert.equal(await page.locator('.assistant-card').count(), 0);
 
-    await page.locator('.assistant-reply').nth(1).getByRole('button',{name:'重新回答'}).tap()
-    await page.locator('.assistant-reply').nth(2).locator('.ai-msg-tools').waitFor()
+    const answer=page.locator('.assistant-reply').nth(1)
+    await answer.getByRole('button',{name:'重新生成'}).waitFor()
+    assert.equal(await answer.locator('.ai-msg-tools button').count(),2)
+    assert.equal(await answer.locator('.assistant-reply-bubble .ai-msg-tools').count(),0)
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.testCopy=text}}}))
+    await answer.getByRole('button',{name:'复制回答'}).tap()
+    await answer.locator('.auth-stroke-tick').waitFor()
+    assert(await page.evaluate(()=>!!window.testCopy))
+    const previousRequests=requests.length
+    await answer.getByRole('button',{name:'重新生成'}).tap()
+    await page.waitForFunction(()=>document.querySelectorAll('.assistant-reply')[1]?.getAnimations().length>0)
+    await page.waitForTimeout(420)
+    await answer.locator('.ai-msg-tools').waitFor()
+    assert.equal(requests.length,previousRequests+1)
+    assert.equal(await page.locator('.assistant-reply').count(),2)
     assert.equal(requests.at(-1).input.messages.at(-1).content,'第二个问题')
-    await page.locator('.assistant-reply').nth(2).getByRole('button',{name:'继续生成'}).tap()
-    await page.locator('.assistant-reply').nth(3).locator('.ai-msg-tools').waitFor()
-    assert.match(requests.at(-1).input.messages.at(-1).content,/断点继续/)
     await send('等待后停止');
     await button('停止生成').tap();
     await page.getByText('已停止 · 回复未完成', { exact: true }).waitFor();

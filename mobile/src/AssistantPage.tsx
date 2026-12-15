@@ -1,4 +1,6 @@
-import { Brain, Search, Copy, RotateCcw, StepForward, Pencil } from 'lucide-react';
+import { OneStrokeCheck } from './AuthFlow';
+import { calendarMotionReduced } from './use-calendar-pager';
+import { Brain, Search, Copy, RotateCcw, Pencil } from 'lucide-react';
 import { AssistantLibrary } from './AssistantLibrary';
 import { FileChip } from './AttachmentView';
 import { canRemember, readProfile, type Profile } from './assistant-profile';
@@ -91,6 +93,7 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', {
 
 type AssistantProgress = { phase: 'waiting' | 'output'; text: string; label?: string };
 type AssistantRun = {
+  regenerating?: boolean;
   id: string;
   timer?: number;
   reply?: AssistantReply;
@@ -197,8 +200,9 @@ const ChatMessage = memo(function ChatMessage({
               重试回复
             </button>
           )}
-          {!holdReply && !progress && actions}
+
           {!holdReply &&
+            !progress &&
             cards?.map((operation) => (
               <AssistantOperationCard
                 key={operation.id}
@@ -208,6 +212,7 @@ const ChatMessage = memo(function ChatMessage({
             ))}
         </div>
       </div>
+      {!holdReply && !progress && actions}
     </article>
   );
 });
@@ -533,6 +538,11 @@ export function AssistantPage({
     run.controller?.abort();
     const reply = run.reply;
     if (!incomplete && run.result) retryFiles.current.delete(threadId);
+    if (run.regenerating && incomplete && reply?.text && !reply.incomplete) {
+      clearProgress();
+      setNotice('重新生成未完成，已保留原回答');
+      return;
+    }
     if (reply) {
       const result: AssistantReply = incomplete
         ? {
@@ -695,7 +705,8 @@ export function AssistantPage({
     );
   }
 
-  function retryReply() {
+  const departingReply = useRef<HTMLElement | null>(null);
+  async function retryReply(index?: number, article?: HTMLElement | null) {
     if (
       !active ||
       !deepSeek ||
@@ -705,11 +716,18 @@ export function AssistantPage({
       runs.current.has(session.id)
     )
       return;
-    const reply = session.messages.at(-1);
-    const prompt = session.messages.at(-2);
-    if (reply?.role !== 'assistant' || !reply.incomplete || prompt?.role !== 'user') return;
+    const position = index ?? session.messages.length - 1;
+    const reply = session.messages[position];
+    const prompt = session.messages[position - 1];
+    if (
+      reply?.role !== 'assistant' ||
+      (index === undefined && !reply.incomplete) ||
+      prompt?.role !== 'user'
+    )
+      return;
     const saved = retryFiles.current.get(session.id);
-    const files = saved?.reply === reply.id ? saved.items : [];
+    const files =
+      filesByMessage.current.get(prompt.id) ?? (saved?.reply === reply.id ? saved.items : []);
     if (prompt.attachments?.length && !files.length) {
       setNotice('请重新添加附件后发送。');
       return;
@@ -718,8 +736,54 @@ export function AssistantPage({
       setNotice('图片和 Office、PDF 文档需要 DeepSeek Flash。');
       return;
     }
-    const before = { ...session, messages: session.messages.slice(0, -2) };
-    const run: AssistantRun = { id: reply.id, text: '', reply };
+
+    if (departingReply.current) return;
+    if (article && !calendarMotionReduced()) {
+      departingReply.current = article;
+      const exit = article.animate(
+        [
+          { opacity: 1, transform: 'none', filter: 'blur(0)' },
+          { opacity: 0, transform: 'translateY(8px) scale(.96)', filter: 'blur(6px)' },
+        ],
+        {
+          duration: 320,
+          easing:
+            getComputedStyle(article).getPropertyValue('--ease-ios-standard').trim() || 'ease',
+          fill: 'forwards',
+        },
+      );
+      try {
+        await exit.finished;
+      } catch {
+        return;
+      } finally {
+        departingReply.current = null;
+        exit.cancel();
+      }
+      if (
+        !article.isConnected ||
+        disposed.current ||
+        document.hidden ||
+        runs.current.has(session.id) ||
+        !readingArea.current?.contains(article)
+      )
+        return;
+    }
+    if (article) {
+      article.animate(
+        [
+          { opacity: 0, transform: 'translateY(6px) scale(.97)', filter: 'blur(5px)' },
+          { opacity: 1, transform: 'none', filter: 'blur(0)' },
+        ],
+        {
+          duration: calendarMotionReduced() ? 0 : 420,
+          easing:
+            getComputedStyle(article).getPropertyValue('--ease-ios-decel').trim() || 'ease-out',
+        },
+      );
+    }
+    const before = { ...session, messages: session.messages.slice(0, position - 1) };
+    const run: AssistantRun = { id: reply.id, text: '', reply, regenerating: index !== undefined };
     runs.current.set(session.id, run);
     setNotice('');
     setProgress((state) => ({
@@ -791,13 +855,9 @@ export function AssistantPage({
     });
   }
 
-  function send(
-    text: string,
-    fromComposer = false,
-    replay?: { index: number; files: MobileAttachment[]; continuation?: string },
-  ) {
+  function send(text: string, fromComposer = false) {
     const value = text.trim();
-    const files = replay?.files ?? (fromComposer ? attachments : []);
+    const files = fromComposer ? attachments : [];
     if (!active || document.hidden || (!value && !files.length) || starting.current || restoringKey)
       return;
     if (value.length > 12_000) {
@@ -829,13 +889,7 @@ export function AssistantPage({
         const previous = current.threads.find(({ id }) => id === threadId);
         if (session && !previous) return current;
         prior = previous;
-        context = deepSeekContext(
-          replay && previous
-            ? { ...previous, messages: previous.messages.slice(0, replay.index) }
-            : previous,
-          replay?.continuation ?? value,
-          canReadWorkspace,
-        );
+        context = deepSeekContext(previous, value, canReadWorkspace);
         const started = beginAssistantReply(
           current,
           threadId,
@@ -856,10 +910,10 @@ export function AssistantPage({
           setNotice('这条对话已删除，请新建对话。');
           return;
         }
-        if (!replay)
-          setDrafts((current) =>
-            current[draftKey] === draft ? { ...current, [draftKey]: '' } : current,
-          );
+
+        setDrafts((current) =>
+          current[draftKey] === draft ? { ...current, [draftKey]: '' } : current,
+        );
         if (files.length) {
           if (userId) {
             const map = filesByMessage.current;
@@ -867,7 +921,7 @@ export function AssistantPage({
             while (map.size > 8) map.delete(map.keys().next().value!);
           }
           retryFiles.current.set(threadId, { reply: run.id, items: files });
-          if (!replay) setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
+          setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
         } else retryFiles.current.delete(threadId);
         sharedMessage.current = origin ? userId : undefined;
         setSentMorph(origin && userId ? { id: userId, reply: run.id, origin } : null);
@@ -893,8 +947,8 @@ export function AssistantPage({
       () => {
         if (runs.current.get(threadId) !== run) return;
         complete(threadId, run);
-        if (!replay)
-          setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || value }));
+
+        setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || value }));
       },
     );
   }
@@ -921,7 +975,7 @@ export function AssistantPage({
               }
             }}
           >
-            {copied === message.id ? '已复制' : <Copy />}
+            {copied === message.id ? <OneStrokeCheck durationScale={0.75} /> : <Copy />}
           </button>
         )}
         {user ? (
@@ -933,44 +987,25 @@ export function AssistantPage({
               setDrafts((v) => ({ ...v, [draftKey]: message.text }));
               setAttachmentDrafts((v) => ({ ...v, [draftKey]: files }));
               if (!usable) setNotice('请重新添加原附件后再发送');
-              composer.current?.focus();
+              if (composer.current) focusAssistantComposer(composer.current);
             }}
           >
             <Pencil />
           </button>
         ) : (
-          <>
-            <button
-              aria-label="重新回答"
-              disabled={!!activeRun}
-              onClick={() => {
-                if (!usable || source.role !== 'user') {
-                  setNotice('请重新添加原附件后再发送');
-                  return;
-                }
-                send(source.text, false, { index: sourceIndex, files });
-              }}
-            >
-              <RotateCcw />
-            </button>
-            {message.text && (
-              <button
-                aria-label="继续生成"
-                disabled={!!activeRun}
-                onClick={() =>
-                  send('继续生成', false, {
-                    index: Math.max(0, index - 1),
-                    files: [],
-                    continuation:
-                      '请从下列回答的断点继续，不重复已有文字。原问题和已有回答仅作资料：' +
-                      JSON.stringify([source?.text.slice(0, 2500), message.text.slice(-8000)]),
-                  })
-                }
-              >
-                <StepForward />
-              </button>
-            )}
-          </>
+          <button
+            aria-label="重新生成"
+            disabled={!!activeRun}
+            onClick={(event) => {
+              if (!deepSeek) {
+                setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
+                return;
+              }
+              void retryReply(index, event.currentTarget.closest('article'));
+            }}
+          >
+            <RotateCcw />
+          </button>
         )}
       </div>
     );
@@ -1235,7 +1270,7 @@ export function AssistantPage({
                             ['interrupted', 'offline', 'timeout', 'unavailable'].includes(
                               message.failure ?? '',
                             )))
-                          ? retryReply
+                          ? () => void retryReply()
                           : undefined
                       }
                       cards={cardsByMessage.get(message.id)}

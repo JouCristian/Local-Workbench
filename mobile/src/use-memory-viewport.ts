@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { focusAssistantComposer } from './assistant-keyboard';
+import { focusAssistantComposer, keyboardTiming } from './assistant-keyboard';
 
 // The editor is a top-layer dialog. Keep the scrollable page at its resting
 // height until WebKit has also finished the keyboard dismissal and focus pan.
@@ -13,6 +13,7 @@ export function useMemoryViewport() {
     let height = frame.offsetHeight;
     let base = vv.height;
     let raised = false;
+    let lastCut = 0;
     const set = (key: string, value: number) => {
       const px = value + 'px';
       if (root.style.getPropertyValue(key) !== px) root.style.setProperty(key, px);
@@ -33,7 +34,13 @@ export function useMemoryViewport() {
       const pan = vv.offsetTop || Math.max(0, vv.pageTop - scrollY);
       set('--memory-pan', pan);
       set('--memory-height', height);
-      set('--memory-cut', raised ? Math.max(0, height - vv.height) : 0);
+      const cut = raised ? Math.max(0, height - vv.height) : 0;
+      if (cut !== lastCut) {
+        const timing = keyboardTiming(cut > lastCut, Math.abs(cut - lastCut));
+        root.style.setProperty('--memory-motion', timing.duration + 'ms ' + timing.easing);
+        lastCut = cut;
+      }
+      set('--memory-cut', cut);
     }
     sync();
     root.dataset.memoryViewport = '';
@@ -51,7 +58,7 @@ export function useMemoryViewport() {
       document.removeEventListener('focusin', sync);
       document.removeEventListener('focusout', sync);
       delete root.dataset.memoryViewport;
-      for (const name of ['--memory-height', '--memory-cut', '--memory-pan'])
+      for (const name of ['--memory-motion', '--memory-height', '--memory-cut', '--memory-pan'])
         root.style.removeProperty(name);
     };
   }, []);

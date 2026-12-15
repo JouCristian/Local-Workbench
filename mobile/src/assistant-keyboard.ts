@@ -37,7 +37,7 @@ const batchedDistance = 96;
 const retargetLimit = 84;
 // Match mobile's global screen transition curve (gentle take-off, smooth settle) instead of an abrupt burst.
 const keyboardEasing = 'cubic-bezier(0.32, 0.14, 0.28, 1)';
-const keyboardTiming = (opening: boolean, travel: number): KeyframeAnimationOptions => ({
+export const keyboardTiming = (opening: boolean, travel: number): KeyframeAnimationOptions => ({
   duration: opening
     ? Math.round(Math.min(390, Math.max(320, 250 + travel * 0.36)))
     : Math.round(Math.min(350, Math.max(290, 220 + travel * 0.34))),

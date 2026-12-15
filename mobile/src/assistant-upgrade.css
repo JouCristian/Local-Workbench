@@ -341,13 +341,8 @@ dialog.ai-search-top {
 }
 .ai-search-top::backdrop {
   background: transparent;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  animation: ai-dim 0.36s both;
 }
-.ai-search-top[data-closing]::backdrop {
-  animation: search-clear 0.28s both;
-}
+
 .ai-search-top form {
   flex: none;
 }
@@ -393,7 +388,7 @@ dialog.ai-search-top {
 }
 .ai-memory {
   padding-top: 14px;
-  gap: 8px;
+  gap: 0;
 }
 .ai-memory-toggle,
 .ai-memory .ai-library-toggle,
@@ -486,8 +481,8 @@ dialog.ai-search-top {
   translate: 0 calc(-1 * var(--memory-cut));
   max-height: calc(100% - var(--memory-cut) - 12px);
   transition:
-    translate 340ms var(--ease-ios-standard),
-    max-height 340ms var(--ease-ios-standard);
+    translate var(--memory-motion, 360ms ease),
+    max-height var(--memory-motion, 360ms ease);
 }
 :root[data-memory-viewport]
   .workbench-sheet[data-kind='memory-editor'][data-closing]
@@ -522,4 +517,29 @@ dialog.ai-search-top {
 }
 :root:is([data-reduced-motion], [data-page-transition='off']) .ai-memory-empty > * {
   animation: none;
+}
+
+.ai-memory > :not(.ai-memory-row, .ai-memory-count):not(:first-child) {
+  margin-top: 8px;
+}
+.ai-memory-row {
+  display: flow-root;
+}
+.ai-memory-row .ai-fact {
+  margin-top: 8px;
+}
+.app-frame[data-screen='assistant'] :is(.assistant-page, .tab-bar) {
+  transition: filter 270ms var(--ease-ios-standard);
+}
+.app-frame[data-screen='assistant']:has(.ai-search-top[open]:not([data-closing]))
+  :is(.assistant-page, .tab-bar) {
+  filter: blur(8px);
+}
+.assistant-reply > .ai-msg-tools {
+  margin: -12px 0 0 33px;
+}
+.ai-msg-tools .auth-stroke {
+  color: #34c759;
+  width: 18px;
+  height: 18px;
 }
