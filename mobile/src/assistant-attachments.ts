@@ -106,7 +106,8 @@ async function imageUrl(file: File): Promise<string> {
 
 async function uploadDocument(file: File, settings: DeepSeekSession, signal: AbortSignal) {
   const form = new FormData();
-  form.append('purpose', 'text_recognition');
+  // The Files API converts spreadsheets to Markdown; OCR is for PDF, Word and PowerPoint.
+  form.append('purpose', /^xlsx?$/.test(extensionOf(file)) ? 'user_data' : 'text_recognition');
   form.append('expires_after[anchor]', 'created_at');
   form.append('expires_after[seconds]', '3600');
   form.append('file', file);
@@ -122,6 +123,8 @@ async function uploadDocument(file: File, settings: DeepSeekSession, signal: Abo
   });
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new DeepSeekFailure('auth');
+    if (response.status === 402) throw new DeepSeekFailure('quota');
+    if (response.status === 408 || response.status === 504) throw new DeepSeekFailure('timeout');
     if (response.status === 429) throw new DeepSeekFailure('limit');
     if (response.status >= 500) throw new DeepSeekFailure('unavailable');
     throw new DeepSeekFailure('attachment');
@@ -144,14 +147,15 @@ export async function prepareAttachments(
   signal.throwIfAborted();
   signal.addEventListener('abort', abort, { once: true });
   try {
-    for (const { file, kind } of attachments) {
-      signal.throwIfAborted();
+    async function processOne(index: number) {
+      controller.signal.throwIfAborted();
+      const { file, kind } = attachments[index];
       const text = kind === 'file' && textExtensions.includes(extensionOf(file));
       const upload = kind === 'file' && !text;
       stage(
-        (upload ? '正在上传文档' : text ? '正在读取文本' : '正在处理图片') +
+        (upload ? '正在上传并解析文档' : text ? '正在读取文本' : '正在处理图片') +
           ' · ' +
-          (parts.length + 1) +
+          (index + 1) +
           '/' +
           attachments.length,
       );
@@ -181,21 +185,29 @@ export async function prepareAttachments(
         timer = window.setTimeout(
           () => {
             reject(new DeepSeekFailure('timeout'));
-            controller.abort();
           },
           upload ? 35000 : 12000,
         );
       });
       try {
-        parts.push(await Promise.race([read(), guard]));
+        parts[index] = await Promise.race([read(), guard]);
       } finally {
         clearTimeout(timer);
         controller.signal.removeEventListener('abort', cancel);
       }
     }
+    // Keep photo decoding serial on iOS while overlapping independent document requests.
+    const indexes = attachments.map((_, i) => i);
+    const photos = indexes.filter((i) => attachments[i].kind === 'image');
+    const documents = indexes.filter((i) => attachments[i].kind !== 'image');
+    async function worker(queue: number[]) {
+      while (queue.length) await processOne(queue.shift()!);
+    }
+    await Promise.all([worker(photos), worker(documents), worker(documents)]);
     signal.throwIfAborted();
     return parts;
   } finally {
+    controller.abort();
     signal.removeEventListener('abort', abort);
   }
 }

@@ -153,7 +153,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       .waitFor();
     assert.equal(await key.inputValue(), '');
     await model.selectOption('deepseek-v4-pro');
-    await page.evaluate(()=>{document.addEventListener('animationstart',e=>{if(e.target.matches('.me-ai-notice'))window.noticeAnimated=true})})
+    const noticeEntrance = page.waitForFunction(()=>document.querySelector('.me-ai-notice[data-success]')?.getAnimations().length>0);
     await key.fill(fixtureKey);
     await button('测试并启用').tap();
     await page.getByText('DeepSeek 已启用').waitFor();
@@ -162,7 +162,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('移除密钥').waitFor();
     const success = page.getByText('连接通过，可以返回 AI 助手开始对话。', { exact: true });
     await success.waitFor();
-    assert(await success.evaluate((element) => window.noticeAnimated||element.getAnimations().length > 0));
+    await noticeEntrance;
     await success.waitFor({ state: 'detached', timeout: 8000 });
     assert(
       await button('测试并启用').isDisabled(),
