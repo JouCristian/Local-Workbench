@@ -965,6 +965,7 @@ try {
   const loginCaptcha = page.getByRole('dialog', { name: '人机验证' });
   const loginCaptchaCancel = loginCaptcha.getByRole('button', { name: '取消' });
   await loginCaptcha.getByRole('status').getByText('正在等待 Cloudflare 验证…').waitFor();
+  await loginCaptcha.locator('strong:focus').waitFor();
   assert.equal(await loginCaptcha.locator('strong:focus').count(), 1);
   if (!useWebKit) {
     await page.keyboard.press('Tab');
@@ -1175,8 +1176,8 @@ try {
    await saveAgenda(editor);
   }
   assert.equal(stored().tasks.length,4);
-  await page.getByRole('tab',{name:'任务清单'}).click();
-  assert.equal(await page.locator('.agenda-checklist button').count(),4);
+  await page.getByRole('tab',{name:'日程清单'}).click();
+  assert.equal(await page.locator('.agenda-checklist button').count(),2);
   await page.getByRole('tab',{name:'时间轴'}).click();
   await button('下一条全天事项').click();
   await page.locator('.all-day-line small').filter({hasText:'2 / 2'}).waitFor();
@@ -1203,6 +1204,9 @@ try {
   await editor.getByRole('button',{name:'仍然保存'}).click();
   await editor.waitFor({state:'detached'});
   assert.equal(stored().schedules.length,3);
+  await page.locator('.wb-toast button').click();
+  await page.locator('.wb-toast').filter({hasText:'已撤销'}).waitFor();
+  assert.equal(stored().schedules.length,2);
   mobileWorkspaces.get(bob.id).workspace=beforeSeries;
   mobileWorkspaces.get(bob.id).revision++;
   await page.reload();await continueFromWelcome();

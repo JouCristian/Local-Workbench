@@ -1,8 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, CheckCircle2, Circle, Clock3, ListChecks } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock3, ListChecks } from 'lucide-react';
 import { calendarMotionReduced } from './use-calendar-pager';
-import { dayDistance, formatDate } from '../../src/domain/dates';
-import type { Data, Task } from '../../src/domain/model';
 import './agenda-views.css';
 
 export function AllDayStrip({ items }: { items: ReactNode[] }) {
@@ -105,85 +103,8 @@ export function AgendaTabs({ list, change }: { list: boolean; change: (value: bo
       </button>
       <button role="tab" type="button" aria-selected={list} onClick={() => change(true)}>
         <ListChecks />
-        任务清单
+        日程清单
       </button>
-    </div>
-  );
-}
-
-export function TaskList({
-  data,
-  today,
-  open,
-}: {
-  data: Data;
-  today: string;
-  open: (t: Task) => void;
-}) {
-  const groups = ['已逾期', '今天', '明天', '未来 7 天', '稍后', '无截止日期', '已完成'].map(
-    (title) => ({ title, rows: [] as Task[] }),
-  );
-  const now = new Date().toTimeString().slice(0, 5);
-  for (const task of data.tasks) {
-    const n = task.due_date ? dayDistance(task.due_date, today) : Infinity;
-    const overdue = n < 0 || (n === 0 && task.due_time && task.due_time <= now);
-    const index =
-      task.status === 'done'
-        ? 6
-        : !task.due_date
-          ? 5
-          : overdue
-            ? 0
-            : n === 0
-              ? 1
-              : n === 1
-                ? 2
-                : n <= 7
-                  ? 3
-                  : 4;
-    groups[index].rows.push(task);
-  }
-  const projects = new Map(data.projects.map((p) => [p.id, p.title]));
-  const sortKey = (t: Task) => (t.due_date ?? '9999-12-31') + (t.due_time ?? '24:00');
-  return (
-    <div className="agenda-checklist" aria-label="全部任务">
-      {!data.tasks.length && <p className="agenda-empty">还没有任务</p>}
-      {groups.map(
-        ({ title, rows }, index) =>
-          rows.length > 0 && (
-            <section
-              key={title}
-              data-late={index === 0 || undefined}
-              data-done={index === 6 || undefined}
-            >
-              <h3>
-                {title}
-                <span>{rows.length}</span>
-              </h3>
-              {rows
-                .sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
-                .map((t) => (
-                  <button key={t.id} type="button" onClick={() => open(t)}>
-                    {index === 6 ? <CheckCircle2 /> : <Circle />}
-                    <span>
-                      <strong>{t.title}</strong>
-                      <small>
-                        {[
-                          t.due_date && formatDate(t.due_date),
-                          t.due_time,
-                          projects.get(t.project_id ?? ''),
-                          t.status === 'doing' ? '进行中' : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </small>
-                    </span>
-                    <ChevronRight />
-                  </button>
-                ))}
-            </section>
-          ),
-      )}
     </div>
   );
 }

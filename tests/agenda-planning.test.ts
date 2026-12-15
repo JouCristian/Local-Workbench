@@ -77,3 +77,13 @@ test('重叠检测覆盖跨日边界，排除自身、相邻时段及已完成�
     '',
   );
 });
+
+import { liveSchedule } from '../mobile/src/live-schedule';
+test('首页按本地时间进入及退出进行中，同时安排优先显示最先结束的日程', () => {
+  const at = (time: string) => new Date('2026-12-15T' + time + ':00');
+  const row = { ...night, end_time: '00:30' };
+  expect(liveSchedule([row], new Date('2026-12-14T23:30:00')).percent).toBe(0);
+  expect(liveSchedule([night, row], at('00:00'))).toEqual({ live: row, percent: 50 });
+  expect(liveSchedule([row], at('00:30')).live).toBeUndefined();
+  expect(liveSchedule([{ ...row, completed_at: stamp }], at('00:01')).live).toBeUndefined();
+});

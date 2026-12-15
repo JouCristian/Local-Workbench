@@ -19,6 +19,9 @@ export type WorkspaceView = {
   data?: Data;
   allData?: Data;
   syncedAt?: string;
+  refreshing?: boolean;
+  retry?: () => void;
+  undo?: { revision: number; run: () => Promise<void>; dismiss: () => void };
   inspect?: (signal: AbortSignal) => Promise<WorkspaceSnapshot>;
   commit?: (
     changes: WorkspaceChange[],
@@ -34,6 +37,10 @@ export function useCloudWorkspace(
   online: boolean,
 ): WorkspaceView {
   const [current, setCurrent] = useState<{ uid: string; revision?: number; view: WorkspaceView }>();
+  const [backup, saveBackup] = useState<{ owner: string; revision: number; data: Data }>();
+  const [reload, retry] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  useEffect(() => saveBackup(undefined), [uid]);
   const writing = useRef(false);
   const writeVersion = useRef(0);
   useEffect(() => {
@@ -51,6 +58,9 @@ export function useCloudWorkspace(
       controller = new AbortController();
       const { signal } = controller;
       const started = writeVersion.current;
+      const delay = window.setTimeout(() => {
+        if (!signal.aborted) setRefreshing(true);
+      }, 450);
       const stale = () => signal.aborted || started !== writeVersion.current;
       void readSyncedWorkspace(owner, signal, revision)
         .then(async (row) => {
@@ -104,6 +114,10 @@ export function useCloudWorkspace(
             uid: owner,
             view: { ...(previous?.uid === owner ? previous.view : {}), phase: 'error' },
           }));
+        })
+        .finally(() => {
+          clearTimeout(delay);
+          if (!signal.aborted) setRefreshing(false);
         });
     }
     refresh();
@@ -116,7 +130,7 @@ export function useCloudWorkspace(
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', refresh);
     };
-  }, [uid, routeKey, online]);
+  }, [uid, routeKey, online, reload]);
 
   if (!uid) return { phase: 'demo' };
   const view = current?.uid === uid ? current.view : undefined;
@@ -129,9 +143,10 @@ export function useCloudWorkspace(
     const receipt = syncedWorkspaceSchema.parse(row);
     return { data: receipt.workspace, revision: receipt.revision, writeId: receipt.write_id };
   }
-  async function commit(
+  async function write(
     changes: WorkspaceChange[],
     operation?: { submission: string; revision: number | null },
+    restore?: Data,
   ) {
     if (writing.current) throw new Error('上一笔保存仍在进行。');
     if (!navigator.onLine) throw new Error('当前离线，联网后可保存。');
@@ -143,7 +158,7 @@ export function useCloudWorkspace(
       if (operation && latest.writeId === operation.submission) return;
       if (operation && operation.revision !== null && latest.revision !== operation.revision)
         throw new WorkspacePublishConflict('预览后工作台已更新，请重新核对改动。');
-      const logical = applyWorkspaceChanges(latest.data, changes);
+      const logical = restore ?? applyWorkspaceChanges(latest.data, changes);
       const schedules = splitSpans(logical.schedules);
       const originals = new Set(logical.schedules.map((s) => s.id));
       const seen = new Set(logical.schedules.map(scheduleIdentity));
@@ -162,6 +177,7 @@ export function useCloudWorkspace(
         operation ? AbortSignal.timeout(18000) : undefined,
       );
       const receipt = syncedWorkspaceSchema.parse({ workspace: document, ...result });
+      saveBackup(restore ? undefined : { owner, revision: receipt.revision, data: latest.data });
       setCurrent((previous) => {
         if (previous?.uid === owner && (previous.revision ?? 0) > receipt.revision) return previous;
         return {
@@ -179,7 +195,24 @@ export function useCloudWorkspace(
       writing.current = false;
     }
   }
-  return { ...view, phase: view?.phase ?? 'loading', commit, inspect };
+  const undo =
+    backup?.owner === owner && backup.revision === current?.revision
+      ? {
+          revision: backup.revision,
+          run: () =>
+            write([], { revision: backup.revision, submission: crypto.randomUUID() }, backup.data),
+          dismiss: () => saveBackup((old) => (old === backup ? undefined : old)),
+        }
+      : undefined;
+  return {
+    ...view,
+    phase: view?.phase ?? 'loading',
+    commit: (changes, op) => write(changes, op),
+    inspect,
+    undo,
+    refreshing,
+    retry: () => retry((n) => n + 1),
+  };
 }
 
 export function workspaceLabel(view: WorkspaceView) {

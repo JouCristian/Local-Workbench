@@ -1,3 +1,4 @@
+import { WorkspaceFeedback } from './WorkspaceFeedback';
 import {OrbProvider} from './AssistantOrb';
 import {ReminderProvider} from './Reminders';
 import { useCallback, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
@@ -693,6 +694,7 @@ function WorkspaceShell({
           );
         })}
       </main>
+      {demoUid && <WorkspaceFeedback key={credentialScope} view={workspace} />}
       {!layered && renderDock(route)}
       {screen === 'schedule' && monthLayer && (
         <AgendaMonthDrawer

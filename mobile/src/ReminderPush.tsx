@@ -140,7 +140,37 @@ export function useReminderPush(uid?: string) {
       setBusy(false);
     }
   }
-  return { active: pending ?? active, busy, message, supported, toggle };
+  const [testing, test] = useState(false);
+  async function probe() {
+    if (testing || busy || !active) return;
+    test(true);
+    setMessage('正在向本机发送测试通知…');
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (!sub || Notification.permission !== 'granted') {
+        setMessage('请检查系统通知权限，重新开启通知');
+        return;
+      }
+      const { data, error } = await requireClient().functions.invoke('workbench-reminders', {
+        body: { endpoint: sub.endpoint },
+      });
+      if (error) throw error;
+      const states: Record<string, string> = {
+        accepted: '推送服务已接收。请查看通知中心，若没有横幅，请检查通知设置与专注模式。',
+        expired: '订阅已过期，请关闭再开启系统通知',
+        wait: '请等待一分钟后再试',
+        device: '本机订阅未登记，请重新开启系统通知',
+        auth: '请重新登录后再试',
+      };
+      setMessage(states[data.state] ?? '远程投递失败，请重新开启通知后再试');
+    } catch {
+      setMessage('测试未完成，请检查网络后重试');
+    } finally {
+      test(false);
+    }
+  }
+  return { active: pending ?? active, busy, message, supported, toggle, probe, testing };
 }
 export function ReminderPush({
   active,
@@ -148,6 +178,8 @@ export function ReminderPush({
   message,
   supported,
   toggle,
+  probe,
+  testing,
 }: ReturnType<typeof useReminderPush>) {
   return (
     <div className="rem-push">
@@ -159,6 +191,11 @@ export function ReminderPush({
           <span>{supported ? '核实中…' : '未支持'}</span>
         )}
       </div>
+      {supported && active && (
+        <button className="test-alert" disabled={busy || testing} onClick={probe}>
+          {testing ? '正在测试…' : '发送测试通知'}
+        </button>
+      )}
       <small role="status">
         {message ||
           (!supported

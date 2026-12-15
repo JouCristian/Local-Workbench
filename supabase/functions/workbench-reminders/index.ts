@@ -1,12 +1,18 @@
-import {joinSpans} from './spans.ts';
+import { joinSpans } from './spans.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.120.0';
 import push from 'npm:web-push@3.6.7';
 import { reminders, wall, scheduleSlot } from './rules.ts';
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
 const config = () => db.from('workbench_push_config');
 const devices = () => db.from('workbench_push_devices');
-const cors = { 'Access-Control-Allow-Origin': '*' };
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, apikey, x-client-info, content-type',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+};
+const probes = new Map<string, number>();
 Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   const { data: c } = await config().select().single();
   if (!c) return new Response(null, { status: 503 });
   if (!c.vapid) {
@@ -18,6 +24,56 @@ Deno.serve(async (req) => {
     c.vapid = data?.vapid ?? (await config().select('vapid').single()).data?.vapid;
   }
   if (req.method === 'GET') return Response.json({ key: c.vapid.publicKey }, { headers: cors });
+  if (
+    req.method === 'POST' &&
+    req.headers.has('authorization') &&
+    !req.headers.has('x-job-token')
+  ) {
+    const reply = (state: string) => Response.json({ state }, { headers: cors });
+    const input = await req.json().catch(() => null);
+    if (!input) return reply('device');
+    const token = req.headers.get('authorization')?.replace(/^Bearer /i, '');
+    const user = (await db.auth.getUser(token)).data.user;
+    if (!user) return reply('auth');
+    const { endpoint } = input;
+    if (typeof endpoint !== 'string' || endpoint.length > 1800) return reply('device');
+    const { data: d } = await devices()
+      .select('endpoint,keys')
+      .eq('owner_id', user.id)
+      .eq('endpoint', endpoint)
+      .maybeSingle();
+    if (!d) return reply('device');
+    try {
+      const url = new URL(d.endpoint);
+      if (
+        ![
+          'https://web.push.apple.com',
+          'https://fcm.googleapis.com',
+          'https://updates.push.services.mozilla.com',
+        ].includes(url.origin) ||
+        url.username ||
+        url.password
+      )
+        return reply('device');
+      if ((probes.get(user.id) ?? 0) > Date.now()) return reply('wait');
+      probes.set(user.id, Date.now() + 60000);
+      const r = push.generateRequestDetails(d, '这是一条测试通知，工作台提醒已送达。', {
+        TTL: 120,
+        vapidDetails: { subject: 'mailto:484182908@qq.com', ...c.vapid },
+      });
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: r.headers,
+        body: r.body,
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      });
+
+      return reply(res.ok ? 'accepted' : [404, 410].includes(res.status) ? 'expired' : 'rejected');
+    } catch {
+      return reply('failed');
+    }
+  }
   if (req.method !== 'POST' || req.headers.get('x-job-token') !== c.token)
     return new Response(null, { status: 403 });
   if (req.headers.get('x-check') === 'crypto') {
@@ -60,7 +116,7 @@ Deno.serve(async (req) => {
       ]);
       if (e || m) throw Error();
       if (!s) continue;
-      s.schedules=joinSpans(s.schedules);
+      s.schedules = joinSpans(s.schedules);
       const muted = new Set(marks.map((x) => x.slot));
       const rows = reminders(s, now).filter((r) => !muted.has(r.slot));
       const day = new Date(now).toISOString().slice(0, 10);
@@ -79,7 +135,10 @@ Deno.serve(async (req) => {
       );
       const schedules = s.schedules.filter(
         (x) =>
-          x.date === day &&
+          (x.date === day ||
+            (x.date < day &&
+              x.end_date &&
+              (x.end_date > day || (x.end_date === day && x.end_time !== '00:00')))) &&
           (!x.task_id || tasks.some((t) => t.id === x.task_id)) &&
           !marks.some((m) => m.slot === scheduleSlot(x) && m.state !== 'ignore'),
       );

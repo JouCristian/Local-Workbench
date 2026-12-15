@@ -1,0 +1,170 @@
+.wb-toast,
+.wb-skeleton,
+.wb-refresh {
+  position: fixed;
+  z-index: 90;
+  inset-inline: 0;
+  margin: auto;
+  pointer-events: none;
+}
+.wb-toast {
+  bottom: calc(env(safe-area-inset-bottom) + 86px);
+  width: fit-content;
+  max-width: 92%;
+  padding: 8px 16px;
+  min-height: 48px;
+  border-radius: 28px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow:
+    0 6px 26px #0003,
+    inset 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  pointer-events: auto;
+  touch-action: pan-y;
+  backdrop-filter: blur(16px);
+  animation: wb-rise 0.44s var(--ease-ios-decel);
+}
+.wb-toast svg {
+  width: 17px;
+  color: var(--accent);
+  pointer-events: none;
+}
+.wb-toast button,
+.wb-live-actions button,
+.rem-push .test-alert {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+}
+.wb-skeleton {
+  top: calc(env(safe-area-inset-top) + 65px);
+  width: calc(100% - 32px);
+  padding: 14px 0;
+  background: var(--mobile-background);
+}
+.wb-skeleton i {
+  display: block;
+  height: 84px;
+  margin: 12px 0;
+  border-radius: 18px;
+  background: var(--fill-press);
+  animation: wb-pulse 1s ease-in-out infinite alternate;
+}
+.wb-skeleton i:first-child {
+  height: 22px;
+  width: 44%;
+}
+.wb-refresh {
+  top: env(safe-area-inset-top);
+  height: 2px;
+  width: 36%;
+  background: var(--accent);
+  animation: wb-pulse 0.7s ease-in-out infinite alternate;
+}
+@keyframes wb-pulse {
+  from {
+    opacity: 0.32;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+@keyframes wb-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px) scale(0.96);
+    filter: blur(5px);
+  }
+}
+.workbench-next[data-tone],
+.workbench-task[data-tone],
+.workbench-deadline[data-tone] {
+  --accent: var(--agenda-tone);
+  background: color-mix(in srgb, var(--agenda-tone) 10%, var(--bg-surface));
+  border-radius: 15px;
+  transition: background-color 0.4s var(--ease-ios-standard);
+}
+.workbench-task[data-tone],
+.workbench-deadline[data-tone] {
+  padding-inline: 12px;
+  margin-block: 5px;
+  box-shadow: inset 3px 0 var(--agenda-tone);
+}
+.workbench-next[data-tone]::before {
+  background: var(--agenda-tone);
+}
+.wb-live,
+.wb-live-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--agenda-tone);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.wb-live progress {
+  height: 5px;
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--agenda-tone);
+}
+.wb-live-actions {
+  margin-top: 8px;
+  animation: wb-rise 0.42s var(--ease-ios-decel);
+}
+.wb-live-actions button {
+  flex: 1;
+  min-height: 44px;
+  border-radius: 22px;
+  background: var(--fill-press);
+  font-size: 15px;
+}
+.wb-live-actions button:first-child {
+  color: var(--text-primary);
+  background: color-mix(in srgb, #35bf83 24%, var(--bg-surface));
+}
+.agenda-checklist .agenda-untimed[data-tone] {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--agenda-fill);
+  border: 0;
+  border-inline-start: 3px solid var(--agenda-tone);
+  margin-bottom: 8px;
+  padding: 12px;
+  animation: wb-rise 0.42s var(--ease-ios-decel);
+}
+.agenda-checklist .agenda-untimed span {
+  flex: none;
+}
+.agenda-checklist .agenda-untimed small {
+  color: var(--agenda-tone);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-toast,
+  .wb-live-actions,
+  .wb-refresh,
+  .wb-skeleton i,
+  .agenda-checklist .agenda-untimed[data-tone] {
+    animation: none;
+  }
+}
+
+.agenda-collection-page > button[data-tone] {
+  --accent: var(--agenda-tone);
+  background: color-mix(in srgb, var(--agenda-tone) 10%, var(--bg-surface));
+  border-radius: 14px;
+  padding-inline: 12px;
+  margin: 3px 0;
+}

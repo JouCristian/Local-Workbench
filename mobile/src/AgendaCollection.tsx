@@ -1,3 +1,4 @@
+import {taskTone} from './task-tone';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, Folder, SquareCheck } from 'lucide-react';
 import type { Project, Task } from '../../src/domain/model';
@@ -65,7 +66,7 @@ export function AgendaCollection({ tasks, projects, archived, onTask, onProject 
       }}>
         <div className="agenda-actions agenda-collection-page" role="tabpanel" id={`${id}-page-0`} aria-labelledby={`${id}-tab-0`} inert={section !== 0}>
           {tasks.length ? tasks.map((item) => (
-            <button key={item.id} type="button" onClick={() => onTask(item)}>
+            <button key={item.id} type="button" data-tone={archived?"rest":taskTone(item)} onClick={() => onTask(item)}>
               <SquareCheck aria-hidden="true" /><span>{item.title}</span><ChevronRight aria-hidden="true" />
             </button>
           )) : <p>{archived ? '暂无归档任务' : '暂无任务'}</p>}

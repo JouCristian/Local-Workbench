@@ -1,4 +1,4 @@
-import { AllDayStrip, AgendaTabs, TaskList } from './AgendaViews';
+import { AllDayStrip, AgendaTabs } from './AgendaViews';
 import { onDay } from './agenda-planning';
 import { useReminders, scheduleSlot } from './Reminders';
 import {
@@ -90,7 +90,7 @@ function deadlineTone(item: Task, today: string, time: string) {
     (item.due_date < today || (item.due_date === today && item.due_time && item.due_time < time))
   )
     return 'urgent';
-  return 'deadline';
+  return item.status === 'doing' ? 'event' : 'deadline';
 }
 
 export function SchedulePage({
@@ -133,7 +133,7 @@ export function SchedulePage({
   const todaySelected = date === localDate(now);
 
   const [list, setList] = useState(false);
-  useLayoutEffect(() => setList(false), [date]);
+
   const [open, setOpen] = useState<Entry | null>(null);
   const [menu, setMenu] = useState<'create' | 'library' | null>(null);
   const [notice, setNotice] = useState('');
@@ -171,7 +171,8 @@ export function SchedulePage({
   function positionDay(panel: HTMLElement, day: string, content: ReturnType<typeof readDay>) {
     const axis = panel.querySelector<HTMLElement>('.agenda-axis');
     if (!axis) return;
-    const top = axis.offsetTop - (panel.querySelector<HTMLElement>('.all-day-expand')?.offsetHeight ?? 0);
+    const top =
+      axis.offsetTop - (panel.querySelector<HTMLElement>('.all-day-expand')?.offsetHeight ?? 0);
     const earlierTop = positioned.current.get(panel);
     if (earlierTop !== undefined) {
       // Preserve the visible time when sync changes the height of the all-day section.
@@ -268,15 +269,24 @@ export function SchedulePage({
     if (!active || !todaySelected || displayedDate !== date) return;
     const panel = scroll.current;
     if (!panel) return;
-    let frame = 0;
+    let frame = 0,
+      seeking = false;
+    const settle = () => {
+      seeking = false;
+    };
     const interrupt = () => {
-      cancelAnimationFrame(frame);
-      frame = 0;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      if (seeking) panel.scrollTo({ top: panel.scrollTop, behavior: 'instant' });
+      seeking = false;
     };
     const positionNow = () => {
       setList(false);
+      interrupt();
       const axis = panel.querySelector<HTMLElement>('.agenda-axis');
-      if (!axis || frame) return;
+      if (!axis) return;
       const start = panel.scrollTop;
       const target = Math.max(
         0,
@@ -290,39 +300,30 @@ export function SchedulePage({
         panel.scrollTop = target;
         return;
       }
-      // Invert x(u) for SWUST cubic-bezier(.22,1,.36,1); y(u) is monotonic.
-      const duration = 760;
-      let started: number | undefined;
-      let last = start;
-      const step = (time: number) => {
-        started ??= time;
-        const t = Math.min(1, (time - started) / duration);
-        let lo = 0,
-          hi = 1;
-        for (let i = 0; i < 16; i++) {
-          const u = (lo + hi) / 2;
-          const x = u * (0.66 + u * (-0.24 + 0.58 * u));
-          if (x < t) lo = u;
-          else hi = u;
-        }
-        const remaining = delta * (1 - hi) ** 3;
-        const done = t >= 1 || Math.abs(remaining) < 0.5;
-        // Safari can start at a fractional offset. Never round back across it.
-        const next = done
-          ? target
-          : delta > 0
-            ? Math.max(last, Math.floor(target - remaining))
-            : Math.min(last, Math.ceil(target - remaining));
-        if (next !== last) panel.scrollTop = next;
-        last = next;
-        frame = done ? 0 : requestAnimationFrame(step);
+      // WebKit hands momentum to the scrolling thread. Chromium may commit one
+      // extra compositor frame after cancellation, so drive it on the frame clock.
+      if (!/Chrome\//.test(navigator.userAgent)) {
+        seeking = true;
+        panel.scrollTo({ top: target, behavior: 'smooth' });
+        return;
+      }
+      cancelAnimationFrame(frame);
+      const duration = Math.min(1000, 460 + Math.sqrt(Math.abs(delta)) * 14);
+      let began: number | undefined;
+      const tick = (now: number) => {
+        began ??= now;
+        const t = Math.min(1, (now - began) / duration);
+        panel.scrollTop = target - delta * (1 - t) ** 3;
+        frame = t < 1 ? requestAnimationFrame(tick) : 0;
       };
-      frame = requestAnimationFrame(step);
+      frame = requestAnimationFrame(tick);
     };
-    const events = ['pointerdown', 'touchstart', 'wheel', 'keydown'];
+    panel.addEventListener('scrollend', settle);
+    const events = ['touchstart', 'wheel', 'keydown'];
     for (const type of events) panel.addEventListener(type, interrupt, { passive: true });
     window.addEventListener('workbench:schedule-today', positionNow);
     return () => {
+      panel.removeEventListener('scrollend', settle);
       interrupt();
       for (const type of events) panel.removeEventListener(type, interrupt);
       window.removeEventListener('workbench:schedule-today', positionNow);
@@ -365,7 +366,7 @@ export function SchedulePage({
     };
   }
 
-  function untimed(entry: Exclude<Entry, { kind: 'project' }>) {
+  function untimed(entry: Exclude<Entry, { kind: 'project' }>, detailed = false) {
     const { item, kind } = entry;
     const tone =
       kind === 'schedule'
@@ -381,7 +382,18 @@ export function SchedulePage({
         data-tone={tone}
         onClick={() => setOpen(entry)}
       >
-        <strong>{item.title}</strong>
+        <strong>
+          {item.title}
+          {detailed && (
+            <small>
+              {entry.kind === 'schedule'
+                ? scheduleTime(entry.item)
+                : entry.kind === 'deadline'
+                  ? entry.item.due_time || '全天'
+                  : '全天'}
+            </small>
+          )}
+        </strong>
         <span>
           {kind === 'schedule'
             ? entry.item.completed_at
@@ -596,11 +608,42 @@ export function SchedulePage({
           {next && renderTimeline(date, next, true)}
         </div>
         <div className="agenda-task-pane" aria-hidden={!list} inert={!list}>
-          <TaskList
-            data={data}
-            today={today}
-            open={(item) => setOpen({ kind: 'deadline', item })}
-          />
+          <div key={date} className="agenda-checklist" aria-label="当日安排">
+            {(
+              [
+                [
+                  '全天',
+                  (next ?? visible).events.map((item) => untimed({ kind: item.kind, item })),
+                ],
+                [
+                  '日程',
+                  (next ?? visible).schedules.map((item) =>
+                    untimed({ kind: 'schedule', item }, true),
+                  ),
+                ],
+                [
+                  '任务截止',
+                  (next ?? visible).deadlines.map((item) =>
+                    untimed({ kind: 'deadline', item }, true),
+                  ),
+                ],
+              ] as const
+            ).map(
+              ([label, rows]) =>
+                rows.length > 0 && (
+                  <section key={label}>
+                    <h3>
+                      {label}
+                      <span>{rows.length}</span>
+                    </h3>
+                    {rows}
+                  </section>
+                ),
+            )}
+            {!scheduleCount && !deadlineCount && !(next ?? visible).events.length && (
+              <p className="agenda-empty">当天暂无安排</p>
+            )}
+          </div>
         </div>
       </div>
 

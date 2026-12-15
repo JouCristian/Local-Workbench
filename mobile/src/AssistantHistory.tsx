@@ -42,7 +42,7 @@ function HistoryRow({
   const track = useRef<HTMLDivElement>(null);
   const latest = useRef({ onDeparted, onDeleteReady });
   const target = useRef<number | null>(null);
-  const [exposed,setExposed]=useState(false);
+  const [exposed, setExposed] = useState(false);
   const title = threadTitle(thread);
   const pinned = Boolean(thread.pinnedAt);
 
@@ -53,6 +53,10 @@ function HistoryRow({
     const node = row.current!;
     const x = open ? revealWidth : 0;
     setExposed(open && node.scrollLeft >= revealWidth - 1);
+    if (!pendingDelete && target.current === -1) {
+      target.current = null;
+      return;
+    }
     if (Math.abs(node.scrollLeft - x) < 1) {
       target.current = null;
       if (pendingDelete) latest.current.onDeleteReady();
@@ -110,19 +114,28 @@ function HistoryRow({
       data-revealed={open || undefined}
       data-departing={departing || undefined}
       inert={departing}
+      onTouchStart={() => {
+        if (!pendingDelete) target.current = null;
+      }}
       onPointerDown={() => {
         if (!pendingDelete) target.current = null;
       }}
       onScroll={(e) => {
         const x = e.currentTarget.scrollLeft;
         setExposed(x >= revealWidth - 1);
-        if (target.current !== null) {
+        if (target.current !== null && target.current !== -1) {
           if (Math.abs(target.current - x) < 1) target.current = null;
           return;
         }
         if (pendingDelete) return;
-        if (!open && x >= revealWidth - 1) toggle(true);
-        if (open && x <= 1) toggle(false);
+        if (!open && x >= revealWidth - 1) {
+          target.current = -1;
+          toggle(true);
+        }
+        if (open && x <= 1) {
+          target.current = -1;
+          toggle(false);
+        }
       }}
     >
       <div className="assistant-history-actions" inert={!open || !exposed}>
@@ -224,7 +237,11 @@ export function AssistantHistory({
               thread={thread}
               selected={thread.id === activeId}
               open={thread.id === revealed}
-              toggle={(open) => setRevealed(current => open ? thread.id : current === thread.id ? null : current)}
+              toggle={(open) =>
+                setRevealed((current) =>
+                  open ? thread.id : current === thread.id ? null : current,
+                )
+              }
               onSelect={() => onSelect(thread.id)}
               onPin={() => {
                 setRevealed(null);
