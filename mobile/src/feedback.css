@@ -1,6 +1,5 @@
 .wb-toast,
-.wb-skeleton,
-.wb-refresh {
+.wb-skeleton {
   position: fixed;
   z-index: 90;
   inset-inline: 0;
@@ -65,13 +64,7 @@
   height: 22px;
   width: 44%;
 }
-.wb-refresh {
-  top: env(safe-area-inset-top);
-  height: 2px;
-  width: 36%;
-  background: var(--accent);
-  animation: wb-pulse 0.7s ease-in-out infinite alternate;
-}
+
 @keyframes wb-pulse {
   from {
     opacity: 0.32;
@@ -113,12 +106,7 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.wb-live progress {
-  height: 5px;
-  flex: 1;
-  min-width: 0;
-  accent-color: var(--agenda-tone);
-}
+
 .wb-live-actions {
   margin-top: 8px;
   animation: wb-rise 0.42s var(--ease-ios-decel);
@@ -154,7 +142,6 @@
 @media (prefers-reduced-motion: reduce) {
   .wb-toast,
   .wb-live-actions,
-  .wb-refresh,
   .wb-skeleton i,
   .agenda-checklist .agenda-untimed[data-tone] {
     animation: none;
@@ -167,4 +154,126 @@
   border-radius: 14px;
   padding-inline: 12px;
   margin: 3px 0;
+}
+
+.wb-flow {
+  overflow: clip;
+  overflow-anchor: none;
+}
+.wb-flow > div {
+  display: flow-root;
+}
+.wb-flow-out {
+  animation: wb-leave 275ms var(--ease-ios-standard) both;
+}
+.wb-flow-in {
+  animation: wb-rise 460ms var(--ease-ios-decel) both;
+}
+.wb-flow .wb-flow {
+  overflow: clip;
+}
+.wb-flow .workbench-detail-meta {
+  padding: 10px 2px 2px;
+  margin: 0;
+  line-height: 1.5;
+}
+@keyframes wb-leave {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+    filter: blur(5px);
+  }
+}
+.wb-meter,
+.workbench-progress.wb-meter {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, currentColor 15%, transparent);
+  border: none;
+  box-shadow: none;
+  overflow: hidden;
+  color: var(--agenda-tone, var(--accent));
+}
+.wb-meter i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  border-radius: inherit;
+  transition: width 540ms var(--ease-ios-decel);
+}
+.wb-live {
+  width: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.wb-swipe {
+  display: flex;
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  gap: 8px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+}
+.wb-swipe::-webkit-scrollbar {
+  display: none;
+}
+.agenda-checklist .wb-swipe > .agenda-untimed[data-tone] {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  margin: 0;
+  min-width: 0;
+}
+.wb-swipe-actions {
+  display: flex;
+  gap: 5px;
+  scroll-snap-align: end;
+  flex: none;
+}
+.agenda-checklist .wb-swipe-actions button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 68px;
+  border: 0;
+  border-radius: 12px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 14%, var(--mobile-background));
+  transition: transform 220ms var(--ease-ios-decel);
+}
+.agenda-checklist .wb-swipe-actions button + button {
+  color: #43c995;
+}
+.agenda-checklist .wb-swipe-actions button > svg:first-child {
+  color: inherit;
+  width: 18px;
+  height: 18px;
+}
+.agenda-checklist .wb-swipe-actions button:active {
+  transform: scale(0.95);
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.wb-flow, .wb-flow-in, .wb-flow-out, .wb-meter i, .wb-swipe-actions button) {
+  transition: none;
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wb-flow,
+  .wb-flow-in,
+  .wb-flow-out,
+  .wb-meter i,
+  .wb-swipe-actions button {
+    transition: none;
+    animation: none;
+  }
 }

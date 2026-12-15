@@ -1177,7 +1177,17 @@ try {
   }
   assert.equal(stored().tasks.length,4);
   await page.getByRole('tab',{name:'日程清单'}).click();
-  assert.equal(await page.locator('.agenda-checklist button').count(),2);
+  assert.equal(await page.locator('.agenda-checklist .agenda-untimed').count(),2);
+  const swipeRow=page.locator('.agenda-checklist .wb-swipe').first()
+  await swipeRow.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'instant'}))
+  await page.waitForFunction(el=>el.scrollLeft>100,await swipeRow.elementHandle())
+  await swipeRow.getByRole('button',{name:'完成',exact:true}).click()
+  await swipeRow.getByRole('button',{name:'恢复',exact:true}).waitFor()
+  assert.equal(stored().tasks.filter(t=>t.status==='done').length,1)
+  await swipeRow.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'instant'}))
+  await swipeRow.getByRole('button',{name:'恢复',exact:true}).click()
+  await swipeRow.getByRole('button',{name:'完成',exact:true}).waitFor()
+  assert.equal(stored().tasks.filter(t=>t.status==='done').length,0)
   await page.getByRole('tab',{name:'时间轴'}).click();
   await button('下一条全天事项').click();
   await page.locator('.all-day-line small').filter({hasText:'2 / 2'}).waitFor();

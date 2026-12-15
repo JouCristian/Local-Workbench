@@ -8,6 +8,28 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
   const [message, show] = useState('');
   const [busy, lock] = useState(false);
   const start = useRef(0);
+  const toast = useRef<HTMLDivElement>(null);
+  const exit = useRef<Animation | null>(null);
+  function retire(done: () => void) {
+    const el = toast.current;
+    if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) {
+      done();
+      return;
+    }
+    const a = el.animate(
+      [
+        { opacity: 1, filter: 'blur(0)', transform: 'none' },
+        { opacity: 0, filter: 'blur(6px)', transform: 'translateY(12px) scale(.94)' },
+      ],
+      {
+        duration: 340,
+        easing: getComputedStyle(el).getPropertyValue('--ease-ios-standard').trim() || 'ease',
+        fill: 'forwards',
+      },
+    );
+    exit.current = a;
+    a.onfinish = done;
+  }
   useEffect(() => {
     if (!undo && !message && phase !== 'error' && !refreshing && phase !== 'loading') return;
     const check = () => setModal(!!document.querySelector('dialog[open],[aria-modal=true]'));
@@ -23,13 +45,19 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
   }, [undo?.revision, message, phase, refreshing]);
   useEffect(() => {
     if (!undo || modal || busy) return;
-    const timer = setTimeout(undo.dismiss, 7500);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => retire(undo.dismiss), 7160);
+    return () => {
+      clearTimeout(timer);
+      exit.current?.cancel();
+    };
   }, [undo?.revision, modal, busy]);
   useEffect(() => {
     if (!message) return;
-    const timer = setTimeout(() => show(''), 3000);
-    return () => clearTimeout(timer);
+    const timer = setTimeout(() => retire(() => show('')), 2660);
+    return () => {
+      clearTimeout(timer);
+      exit.current?.cancel();
+    };
   }, [message]);
   if (modal) return null;
   if (phase === 'loading' && !view.data)
@@ -41,8 +69,7 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
       </div>
     );
   const error = phase === 'error';
-  if (!undo && !error && !message && !busy)
-    return refreshing ? <div role="status" aria-label="正在刷新" className="wb-refresh" /> : null;
+  if (!undo && !error && !message && !busy) return null;
   async function act() {
     if (busy) return;
     if (error) {
@@ -63,6 +90,7 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
   }
   return (
     <div
+      ref={toast}
       key={undo?.revision ?? message}
       className="wb-toast"
       role="status"
@@ -85,6 +113,7 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
             { translate: exit ? Math.sign(dx) * 400 + 'px' : '0px', opacity: exit ? 0 : 1 },
           ],
           {
+            fill: exit ? 'forwards' : 'none',
             duration: matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : 340,
             easing: 'cubic-bezier(.22,1,.36,1)',
           },

@@ -1,3 +1,4 @@
+import { AgendaSwipe } from './AgendaSwipe';
 import { AllDayStrip, AgendaTabs } from './AgendaViews';
 import { onDay } from './agenda-planning';
 import { useReminders, scheduleSlot } from './Reminders';
@@ -374,7 +375,7 @@ export function SchedulePage({
         : kind === 'deadline'
           ? deadlineTone(entry.item, today, nowLabel)
           : kind;
-    return (
+    const card = (
       <button
         key={item.id}
         type="button"
@@ -411,8 +412,54 @@ export function SchedulePage({
         </span>
       </button>
     );
+    if (
+      !detailed ||
+      !canWrite ||
+      !commit ||
+      (entry.kind !== 'schedule' && entry.kind !== 'deadline')
+    )
+      return card;
+    const done =
+      entry.kind === 'schedule' ? !!entry.item.completed_at : entry.item.status === 'done';
+    const muted =
+      entry.kind === 'schedule' &&
+      ['skip', 'cancel'].includes(reminderMarks[scheduleSlot(entry.item)]);
+    async function update() {
+      const now = new Date().toISOString();
+      if (entry.kind === 'schedule')
+        await commit!([
+          {
+            table: 'schedules',
+            expected: entry.item.updated_at,
+            record: { ...entry.item, completed_at: done ? null : now, updated_at: now },
+          },
+        ]);
+      else if (entry.kind === 'deadline')
+        await commit!([
+          {
+            table: 'tasks',
+            expected: entry.item.updated_at,
+            record: { ...entry.item, status: done ? 'todo' : 'done', updated_at: now },
+          },
+        ]);
+    }
+    return (
+      <AgendaSwipe
+        key={item.id}
+        done={done}
+        toggle={muted ? undefined : update}
+        edit={() =>
+          openEditor(
+            entry.kind === 'schedule'
+              ? { table: 'schedules', item: entry.item }
+              : { table: 'tasks', item: entry.item },
+          )
+        }
+      >
+        {card}
+      </AgendaSwipe>
+    );
   }
-
   function renderTimeline(day: string, content: ReturnType<typeof readDay>, pending = false) {
     const { schedules, deadlines, events, timed } = content;
     const timelineToday = day === localDate(now);

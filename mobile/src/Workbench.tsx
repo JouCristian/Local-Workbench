@@ -1,3 +1,4 @@
+import { FlowSwap, Meter } from './FlowSwap';
 import { liveSchedule, timeOf } from './live-schedule';
 import { taskTone } from './task-tone';
 import { conflictText } from './agenda-planning';
@@ -361,12 +362,7 @@ export function Workbench({
         </dl>
         {tasks.length > 0 && (
           <div className="workbench-overview-progress">
-            <progress
-              className="workbench-progress"
-              aria-label="今日待办完成进度"
-              max={100}
-              value={progress(tasks)}
-            />
+            <Meter label="今日待办完成进度" value={progress(tasks)} />
             <span aria-live="polite">
               {completed} / {tasks.length} 已完成
             </span>
@@ -375,46 +371,50 @@ export function Workbench({
       </div>
 
       <section className="workbench-section" aria-labelledby="workbench-next-heading">
-        <h2 id="workbench-next-heading">{live ? '正在进行' : '接下来'}</h2>
-        {upcoming ? (
-          <button
-            type="button"
-            className="workbench-next workbench-open"
-            key={upcoming.id}
-            data-tone={live ? 'event' : 'work'}
-            onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
-          >
-            <span className="workbench-next-copy">
-              <span className="workbench-row-note">{time}</span>
-              <strong>{upcoming.title}</strong>
-              {live && (
-                <span className="wb-live">
-                  <progress max="100" value={percent} />
-                  {percent}%
-                </span>
-              )}
-              <span className="workbench-row-note">{upcoming.notes}</span>
-            </span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-        ) : (
-          <p className="workbench-empty">今天没有待执行的日程</p>
-        )}
-        {notice && (
-          <p className="workbench-detail-meta" role="status">
-            {notice}
-          </p>
-        )}
-        {live && canWrite && (
-          <div className="wb-live-actions">
-            <button disabled={!!saving} onClick={() => runLive(false)}>
-              {saving === 'done' ? '正在完成…' : '提前完成'}
+        <FlowSwap identity={(upcoming?.id ?? 'empty') + (live ? '-live' : '-next')}>
+          <h2 id="workbench-next-heading">{live ? '正在进行' : '接下来'}</h2>
+          {upcoming ? (
+            <button
+              type="button"
+              className="workbench-next workbench-open"
+              key={upcoming.id}
+              data-tone={live ? 'event' : 'work'}
+              onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
+            >
+              <span className="workbench-next-copy">
+                <span className="workbench-row-note">{time}</span>
+                <strong>{upcoming.title}</strong>
+                {live && (
+                  <span className="wb-live">
+                    <Meter live label="日程已进行" value={percent} />
+                    {percent}%
+                  </span>
+                )}
+                <span className="workbench-row-note">{upcoming.notes}</span>
+              </span>
+              <ChevronRight aria-hidden="true" />
             </button>
-            <button disabled={!!saving} onClick={() => runLive(true)}>
-              {saving === 'extend' ? '正在延长…' : '延长 15 分钟'}
-            </button>
-          </div>
-        )}
+          ) : (
+            <p className="workbench-empty">今天没有待执行的日程</p>
+          )}
+          <FlowSwap identity={notice}>
+            {notice && (
+              <p className="workbench-detail-meta" role="status">
+                {notice}
+              </p>
+            )}
+          </FlowSwap>
+          {live && canWrite && (
+            <div className="wb-live-actions">
+              <button disabled={!!saving} onClick={() => runLive(false)}>
+                {saving === 'done' ? '正在完成…' : '提前完成'}
+              </button>
+              <button disabled={!!saving} onClick={() => runLive(true)}>
+                {saving === 'extend' ? '正在延长…' : '延长 15 分钟'}
+              </button>
+            </div>
+          )}
+        </FlowSwap>
       </section>
       <section className="workbench-section" aria-labelledby="workbench-todos-heading">
         <div className="workbench-section-heading">
@@ -471,12 +471,7 @@ export function Workbench({
                   <span className="workbench-row-note">{percent}%</span>
                   <ChevronRight aria-hidden="true" />
                 </button>
-                <progress
-                  className="workbench-progress"
-                  aria-label={`${project.title}进度`}
-                  max={100}
-                  value={percent}
-                />
+                <Meter label={`${project.title}进度`} value={percent} />
               </div>
             );
           })
