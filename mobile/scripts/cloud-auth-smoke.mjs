@@ -131,68 +131,13 @@ let loseNextPublishReceipt = false;
 let hidePublishReceipt = false;
 let lastIssuedSignupOtpToken = '';
 let lastIssuedRecoveryOtpToken = '';
-const usedChallengeTokens = new Set();
-let solveChallenge = true;
-let interactiveChallenge = false;
-let challengeErrorCode = '';
-let challengeScriptFailures = 0;
-
-let directRejections = 0;
-let bridgeRejection = '';
 const challengeAttempts = [];
-
 async function installChallengeFixture(context) {
-  await context.exposeBinding('workbenchCaptchaFixture', ({ page, frame }, details) => {
-    const direct = frame === page.mainFrame();
-    challengeAttempts.push({ direct, ...details });
-    let code = challengeErrorCode || (direct ? '' : bridgeRejection);
-    if (direct && directRejections > 0) {
-      directRejections--;
-      code = '300010';
-    }
-    return { code, solve: solveChallenge, interactive: interactiveChallenge };
+  // A blocked challenge host must not affect email verification or password sign-in.
+  await context.route('https://challenges.cloudflare.com/**', route => {
+    challengeAttempts.push(route.request().url());
+    return route.abort();
   });
-  await context.route(
-    'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-    (route) => {
-      if (challengeScriptFailures > 0) {
-        challengeScriptFailures--;
-        return route.abort();
-      }
-      return route.fulfill({
-        contentType: 'application/javascript',
-        body: `const widgets = new Map();
-        const attempt = (id, phase) => {
-          const { container, options } = widgets.get(id);
-          void window.workbenchCaptchaFixture({
-            phase,
-            appearance: options.appearance,
-            visible: container.closest('dialog')?.matches(':modal') ?? false,
-          }).then(({ interactive, code, solve }) => {
-            if (!widgets.has(id)) return;
-            if (interactive) {
-              if (options.appearance !== 'interaction-only') throw new Error('expected interaction-only mode');
-              options['before-interactive-callback']();
-            } else if (code) {
-              options['error-callback'](code);
-            } else if (solve) {
-              options.callback('fixture-challenge-' + crypto.randomUUID());
-            }
-          });
-        };
-        window.turnstile = {
-          render(container, options) {
-            const id = crypto.randomUUID();
-            widgets.set(id, { container, options });
-            attempt(id, 'render');
-            return id;
-          },
-          reset(id) { attempt(id, 'reset'); },
-          remove(id) { widgets.delete(id); },
-        };`,
-      });
-    },
-  );
 }
 
 const occurrence = new Date();
@@ -224,21 +169,9 @@ try {
     if (cloudUnavailable)
       return send({ error_code: 'unexpected_failure', msg: 'fixture offline' }, 503);
 
-    const challengeRequired =
-      ['/auth/v1/signup', '/auth/v1/resend', '/auth/v1/recover'].includes(url.pathname) ||
-      (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password');
-    if (method === 'POST' && challengeRequired) {
-      const token = request.postDataJSON().gotrue_meta_security?.captcha_token;
-      if (
-        typeof token !== 'string' ||
-        !token.startsWith('fixture-challenge-') ||
-        usedChallengeTokens.has(token)
-      ) {
-        return send({ error_code: 'captcha_failed' }, 400);
-      }
-      usedChallengeTokens.add(token);
+    if(method==='POST'&&['/auth/v1/token','/auth/v1/signup','/auth/v1/resend','/auth/v1/recover'].includes(url.pathname)){
+      assert(!request.postDataJSON().gotrue_meta_security?.captcha_token)
     }
-
     const bearer = request.headers().authorization?.replace(/^Bearer /, '');
     const sessionId = bearer ? accessTokens.get(bearer) : undefined;
     const sess = sessionId ? sessions.get(sessionId) : undefined;
@@ -959,72 +892,14 @@ try {
   assert.equal(kbMetrics.afterVvTop, '0px');
   assert.match(kbMetrics.transitionProp, /transform/);
 
-  interactiveChallenge = true;
-  const beforeLoginCancel = usedChallengeTokens.size;
-  await login(alice.email, basePassword);
-  const loginCaptcha = page.getByRole('dialog', { name: '人机验证' });
-  const loginCaptchaCancel = loginCaptcha.getByRole('button', { name: '取消' });
-  await loginCaptcha.getByRole('status').getByText('正在等待 Cloudflare 验证…').waitFor();
-  await loginCaptcha.locator('strong:focus').waitFor();
-  assert.equal(await loginCaptcha.locator('strong:focus').count(), 1);
-  if (!useWebKit) {
-    await page.keyboard.press('Tab');
-    assert.equal(
-      await loginCaptchaCancel.evaluate((button) => button === document.activeElement),
-      true,
-    );
-  }
-  await loginCaptchaCancel.click();
-  await page.getByRole('alert').getByText('验证已取消。').waitFor();
-  assert.equal(usedChallengeTokens.size, beforeLoginCancel);
-  interactiveChallenge = false;
-
-  challengeErrorCode = '200500';
-  await login(alice.email, basePassword);
-  await page
-    .getByRole('alert')
-    .getByText(/验证组件加载失败.*200500/)
-    .waitFor();
-  assert.equal(usedChallengeTokens.size, beforeLoginCancel);
-  challengeErrorCode = '';
-
-  challengeScriptFailures = 1;
-  const loginChallenge = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname === '/security-check.html' &&
-      url.searchParams.get('appearance') === 'interaction-only'
-    );
-  });
-  await page.evaluate(() => {
-    window.__sawAuthChallengeModal = false;
-    const observer = new MutationObserver(() => {
-      if (document.querySelector('.auth-captcha-dialog:modal')) {
-        window.__sawAuthChallengeModal = true;
-        observer.disconnect();
-      }
-    });
-    observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['open'] });
-  });
-  await login(alice.email, 'incorrect-fixture-password');
-  await loginChallenge;
-  await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor();
-  assert.equal(challengeScriptFailures, 0, 'the blocked script must be retried');
-  await login(unverified.email, basePassword);
-  await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor();
-  assert.equal(await page.evaluate(() => window.__sawAuthChallengeModal), false);
-
-  bridgeRejection = '300010';
-  const beforeFallback = challengeAttempts.length;
-  const tokensBeforeFallback = usedChallengeTokens.size;
-  await login(alice.email, basePassword);
-  await page.getByText(workspaceTitle, { exact: true }).first().waitFor();
-  bridgeRejection = '';
-  assert.deepEqual(challengeAttempts.slice(beforeFallback), [
-    { direct: false, phase: 'render', appearance: 'interaction-only', visible: false },
-    { direct: true, phase: 'render', appearance: 'always', visible: true },
-  ]);
-  assert.equal(usedChallengeTokens.size, tokensBeforeFallback + 1);
+  const beforeLogin = challengeAttempts.length;
+  await login(alice.email,'incorrect-fixture-password')
+  await page.getByRole('alert').getByText('邮箱或密码不正确。').waitFor()
+  await login(unverified.email,basePassword)
+  await page.getByRole('alert').getByText('请先通过邮箱验证码完成验证，再登录。').waitFor()
+  await login(alice.email,basePassword)
+  await page.getByText(workspaceTitle,{exact:true}).first().waitFor()
+  assert.equal(challengeAttempts.length,beforeLogin)
   assert.equal(await button(`标记完成：${workspaceTitle}`).count(), 0);
 
   const tab = (name) =>
@@ -1746,28 +1621,9 @@ try {
   await oldDevice.getByLabel('密码', { exact: true }).fill(basePassword);
   const installedLogin = oldDevice.getByRole('button', { name: '登录', exact: true });
   const directBefore = challengeAttempts.length;
-  const installedTokensBefore = usedChallengeTokens.size;
-  directRejections = 2;
-  await installedLogin.click();
-  await oldDevice
-    .getByRole('alert')
-    .getByText(/300010/)
-    .waitFor();
-  assert.deepEqual(challengeAttempts.slice(directBefore), [
-    { direct: true, phase: 'render', appearance: 'always', visible: true },
-    { direct: true, phase: 'reset', appearance: 'always', visible: true },
-  ]);
-  assert.equal(usedChallengeTokens.size, installedTokensBefore);
-  assert.equal(await oldDevice.getByLabel('密码', { exact: true }).inputValue(), basePassword);
-  const recoveredFrom = challengeAttempts.length;
-  directRejections = 1;
-  await installedLogin.click();
-  await oldDevice.getByRole('heading', { name: 'FixtureBob_2' }).waitFor();
-  assert.deepEqual(challengeAttempts.slice(recoveredFrom), [
-    { direct: true, phase: 'render', appearance: 'always', visible: true },
-    { direct: true, phase: 'reset', appearance: 'always', visible: true },
-  ]);
-  assert.equal(usedChallengeTokens.size, installedTokensBefore + 1);
+  await installedLogin.click()
+  await oldDevice.getByRole('heading',{name:'FixtureBob_2'}).waitFor()
+  assert.equal(challengeAttempts.length,directBefore)
   assert.equal(await oldDevice.locator('html').getAttribute('data-theme'), 'light');
   await oldDevice.reload();
   await oldDevice.locator('.welcome-continue').waitFor();
@@ -1779,6 +1635,7 @@ try {
   // On primary device, Bob changes password via Email OTP
   await page.getByRole('button', { name: /修改密码.*邮箱验证/ }).click();
   const sheet = page.getByRole('dialog', { name: '修改密码' });
+  assert.equal(await sheet.getByText('演示数据').count(),0);
   await sheet.getByRole('button', { name: '发送验证码' }).click();
   await sheet.getByLabel('邮箱验证码').fill('000000');
   const changedPassword = `${basePassword}-changed`;
@@ -2041,33 +1898,10 @@ try {
   await reopened.goto(`${origin}/#/me/profile`);
   await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
   assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
-  solveChallenge = false;
+
   await reopened.getByRole('button', { name: '注销云端账户', exact: true }).click();
   await reopened.getByLabel('当前密码', { exact: true }).fill(newPassword);
-  const confirmedBeforeCancel = usedChallengeTokens.size;
-  await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
-  const cancelChallenge = reopened
-    .getByRole('dialog', { name: '人机验证' })
-    .getByRole('button', { name: '取消' });
-  assert.deepEqual(
-    await cancelChallenge.evaluate((element) => {
-      const { width, height } = getComputedStyle(element);
-      return [width, height];
-    }),
-    ['44px', '44px'],
-  );
-  await cancelChallenge.click();
-  const closingCaptcha = reopened.locator('.auth-captcha-dialog[data-closing]');
-  await closingCaptcha.waitFor({ state: 'attached' });
-  assert.equal(
-    await closingCaptcha.evaluate((dialog) => getComputedStyle(dialog, '::backdrop').animationName),
-    'auth-captcha-blur-out',
-  );
-  await closingCaptcha.waitFor({ state: 'detached' });
-  await reopened.getByRole('alert').getByText('验证已取消。').waitFor();
-  assert.equal(usedChallengeTokens.size, confirmedBeforeCancel);
-  assert(users.has(newEmail));
-  solveChallenge = true;
+  assert.equal(challengeAttempts.length,0);
   await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert(!users.has(newEmail));
