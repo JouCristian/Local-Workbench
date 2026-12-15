@@ -120,14 +120,15 @@ Deno.serve(async (req) => {
       const muted = new Set(marks.map((x) => x.slot));
       const rows = reminders(s, now).filter((r) => !muted.has(r.slot));
       const day = new Date(now).toISOString().slice(0, 10);
-      const keys = rows
+      const candidates = rows
         .filter(
           (r) => r.trigger >= wall(new Date(d.since_at), d.zone) && now - r.trigger < 86400000,
         )
-        .map((r) => r.slot + ':' + r.late);
+        .filter((r) => !d.sent.includes(r.slot + ':' + r.late))
+        .slice(0, 4);
       const digest = hour === 8 ? '早间计划' : hour === 21 ? '晚间回顾' : '';
-      if (digest) keys.push(day + digest);
-      if (!keys.some((k) => !d.sent.includes(k))) continue;
+      const includeDigest = digest && !d.sent.includes(day + digest);
+      if (!candidates.length && !includeDigest) continue;
       const late = rows.filter((r) => r.late).length;
       const activeProjects = new Set(s.projects.filter((p) => !p.archived_at).map((p) => p.id));
       const tasks = s.tasks.filter(
@@ -154,7 +155,7 @@ Deno.serve(async (req) => {
             ' / ' +
             schedules.length +
             ' 项日程';
-      const text = [
+      const digestText = [
         digest,
         digest ? summary : '',
         late ? late + ' 项待处理' : '',
@@ -162,26 +163,80 @@ Deno.serve(async (req) => {
       ]
         .filter(Boolean)
         .join(' · ');
-      const request = push.generateRequestDetails({ endpoint: d.endpoint, keys: d.keys }, text, {
-        TTL: 900,
-        vapidDetails: { subject: 'mailto:484182908@qq.com', ...c.vapid },
-      });
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: request.headers,
-        body: request.body,
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      });
-      const match = { owner_id: d.owner_id, endpoint: d.endpoint };
-      if ([404, 410].includes(response.status)) await devices().delete().match(match);
-      else if (response.ok) {
-        await devices()
-          .update({ sent: [...new Set([...d.sent, ...keys])].slice(-512) })
-          .match(match)
-          .throwOnError();
-        sent++;
-      } else failed++;
+
+      const delivered: string[] = [];
+      for (const row of candidates.length ? candidates : [null]) {
+        const kind = row?.kind;
+        const item =
+          row &&
+          (kind === 'schedule' ? s.schedules : kind === 'deadline' ? s.tasks : s.projects).find(
+            (x) => x.id === row.id,
+          );
+        const status =
+          kind === 'schedule'
+            ? row?.late
+              ? '日程已结束'
+              : '日程即将开始'
+            : (kind === 'project' ? '项目' : '任务') + (row?.late ? '已逾期' : '即将截止');
+        const period: Record<string, string> = {
+          morning: '上午',
+          afternoon: '下午',
+          evening: '晚上',
+          anytime: '全天',
+        };
+        const when = row
+          ? row.date +
+            ' ' +
+            (kind === 'schedule'
+              ? (item?.start_time ?? period[item?.period] ?? '全天') +
+                (item?.end_time
+                  ? ' – ' + (item.end_date ? item.end_date + ' ' : '') + item.end_time
+                  : '')
+              : (item?.due_time ?? '全天'))
+          : '';
+        const text = !d.item_links
+          ? row
+            ? status + ' · ' + when
+            : digestText
+          : JSON.stringify({
+              title: row
+                ? status + (d.show_title && item?.title ? ' · ' + item.title : '')
+                : digest,
+              body: row
+                ? [when, includeDigest && !delivered.length ? summary : '']
+                    .filter(Boolean)
+                    .join(' · ')
+                : digestText,
+              count: late,
+              owner: d.owner_id,
+              kind,
+              id: row?.id,
+            });
+        const request = push.generateRequestDetails({ endpoint: d.endpoint, keys: d.keys }, text, {
+          TTL: 900,
+          vapidDetails: { subject: 'mailto:484182908@qq.com', ...c.vapid },
+        });
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: request.headers,
+          body: request.body,
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+        });
+        const match = { owner_id: d.owner_id, endpoint: d.endpoint };
+        if ([404, 410].includes(response.status)) {
+          await devices().delete().match(match);
+          break;
+        } else if (response.ok) {
+          if (row) delivered.push(row.slot + ':' + row.late);
+          if (includeDigest && !delivered.includes(day + digest)) delivered.push(day + digest);
+          await devices()
+            .update({ sent: [...new Set([...d.sent, ...delivered])].slice(-512) })
+            .match(match)
+            .throwOnError();
+          sent++;
+        } else failed++;
+      }
     } catch {
       failed++;
     }

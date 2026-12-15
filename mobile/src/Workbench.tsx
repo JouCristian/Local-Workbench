@@ -1,14 +1,22 @@
 import { FlowSwap, Meter } from './FlowSwap';
-import { liveSchedule, timeOf } from './live-schedule';
+import { liveSchedule, nextFreeSlot } from './live-schedule';
 import { taskTone } from './task-tone';
-import { conflictText } from './agenda-planning';
+
 import { useEffect } from 'react';
 import { onDay } from './agenda-planning';
 import { ReminderBell, useReminders, scheduleSlot } from './Reminders';
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { ArrowDownToLine, Check, ChevronRight, CloudOff, UserRound } from 'lucide-react';
 import {
-  localDate,
+  ArrowDownToLine,
+  Check,
+  ChevronRight,
+  CloudOff,
+  UserRound,
+  CalendarPlus,
+  Sparkles,
+  Clock3,
+} from 'lucide-react';
+import {
   dayDistance,
   compareSchedules,
   formatDate,
@@ -119,6 +127,7 @@ export function Workbench({
   demoUid,
   workspace,
   onEdit,
+  onPlan,
   onStages,
   onPlans,
 }: {
@@ -126,6 +135,7 @@ export function Workbench({
   active: boolean;
   demoUid?: string;
   workspace: WorkspaceView;
+  onPlan?: (prompt: string) => void;
   onEdit: (target: EditorTarget) => void;
   onStages: (id: string) => void;
   onPlans: (id: string) => void;
@@ -138,6 +148,7 @@ export function Workbench({
   const [notice, setNotice] = useState('');
   useLayoutEffect(() => {
     if (!active) {
+      plan(false);
       setList(null);
       setEntry(undefined);
     }
@@ -167,7 +178,7 @@ export function Workbench({
     };
   }, [demo, workspace.data, sample, taskChanges, demoCompletions]);
   const [, tick] = useState(0);
-  const [saving, save] = useState('');
+  const [planning, plan] = useState(false);
   useEffect(() => {
     if (!active) return;
     const update = () => {
@@ -238,34 +249,7 @@ export function Workbench({
   const canWrite = workspace.phase === 'ready' ? workspace.commit : undefined;
   const showEntry = (record: AgendaEntry, back?: WorkbenchList) => setEntry({ record, back });
 
-  async function runLive(extend: boolean) {
-    if (!live || !canWrite || saving) return;
-    const stamp = new Date().toISOString();
-    const record = { ...live, updated_at: stamp };
-    if (extend) {
-      const finish = new Date(timeOf(live, true) + 900000);
-      const day = localDate(finish);
-      record.end_date = day === live.date ? undefined : day;
-      record.end_time = finish.toTimeString().slice(0, 5);
-      const conflict = conflictText(
-        [record],
-        data.schedules.filter((s) => !['skip', 'cancel'].includes(marks[scheduleSlot(s)])),
-      );
-      if (conflict) {
-        setNotice('延长后与其他日程冲突，请打开日程编辑结束时间');
-        return;
-      }
-    } else record.completed_at = stamp;
-    save(extend ? 'extend' : 'done');
-    setNotice('');
-    try {
-      await canWrite([{ table: 'schedules', expected: live.updated_at, record }]);
-    } catch (e) {
-      setNotice((e as Error).message);
-    } finally {
-      save('');
-    }
-  }
+  const free = workspace.data || demo ? nextFreeSlot(todaySchedules, today, now) : null;
   function taskContext(task: Task) {
     return [
       data.projects.find(({ id }) => id === task.project_id)?.title,
@@ -404,18 +388,74 @@ export function Workbench({
               </p>
             )}
           </FlowSwap>
-          {live && canWrite && (
-            <div className="wb-live-actions">
-              <button disabled={!!saving} onClick={() => runLive(false)}>
-                {saving === 'done' ? '正在完成…' : '提前完成'}
+        </FlowSwap>
+      </section>
+
+      {free && (
+        <button className="wb-free workbench-open" onClick={() => plan(true)}>
+          <Clock3 />
+          <span>
+            <small>下一段空闲时间</small>
+            <strong>
+              {free.start} – {free.end}
+            </strong>
+          </span>
+          <span>
+            {free.minutes >= 60 ? Math.floor(free.minutes / 60) + '小时' : ''}
+            {free.minutes % 60 ? (free.minutes % 60) + '分钟' : ''}
+          </span>
+          <ChevronRight />
+        </button>
+      )}
+      {planning && free && (
+        <MobileSheet
+          title="安排空闲时间"
+          subtitle={
+            today +
+            ' · ' +
+            free.start +
+            ' – ' +
+            free.end +
+            (todaySchedules.some((s) => !s.completed_at && s.period === 'anytime')
+              ? ' · 未扣除全天事项'
+              : '')
+          }
+          onDismiss={() => plan(false)}
+        >
+          {(close) => (
+            <div className="wb-plan">
+              <button
+                onClick={() =>
+                  close(() => onEdit({ table: 'schedules', time: free.start, endTime: free.end }))
+                }
+              >
+                <CalendarPlus />
+                自由安排
+                <ChevronRight />
               </button>
-              <button disabled={!!saving} onClick={() => runLive(true)}>
-                {saving === 'extend' ? '正在延长…' : '延长 15 分钟'}
+              <button
+                onClick={() =>
+                  close(() =>
+                    onPlan?.(
+                      '请结合我的工作台任务、优先级和截止时间，帮我规划 ' +
+                        today +
+                        ' ' +
+                        free.start +
+                        '–' +
+                        free.end +
+                        ' 的空闲时间。请避开已有安排，给出可确认的日程草稿。',
+                    ),
+                  )
+                }
+              >
+                <Sparkles />
+                AI 帮忙规划
+                <ChevronRight />
               </button>
             </div>
           )}
-        </FlowSwap>
-      </section>
+        </MobileSheet>
+      )}
       <section className="workbench-section" aria-labelledby="workbench-todos-heading">
         <div className="workbench-section-heading">
           <h2 id="workbench-todos-heading">今日待办</h2>

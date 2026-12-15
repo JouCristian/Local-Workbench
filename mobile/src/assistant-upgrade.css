@@ -578,3 +578,24 @@ dialog.ai-search-top {
   background-color: color-mix(in srgb, var(--accent) 55%, transparent);
   color: var(--text-primary);
 }
+
+.assistant-user p + .assistant-attachment-names {
+  margin-top: 10px;
+}
+.assistant-file-flight {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 100;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 10px;
+}
+.assistant-file-flight li {
+  width: 100%;
+  height: 100%;
+}
+.assistant-page .ai-file > svg.lucide-image {
+  width: 38px;
+  height: 38px;
+  padding: 9px;
+}

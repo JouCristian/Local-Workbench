@@ -2,9 +2,44 @@ import { useEffect, useRef, useState } from 'react';
 import { FileText, X, Image as Photo } from 'lucide-react';
 import type { MobileAttachment } from './assistant-attachments';
 import { calendarMotionReduced } from './use-calendar-pager';
+// Files are scoped by the conversation cache. Keep only a small decoded preview on tab changes.
+const thumbs = new WeakMap<File, string>();
 export function FileChip({ item }: { item: MobileAttachment }) {
   const { kind, file } = item;
   const [url, set] = useState('');
+  const [thumb, setThumb] = useState(() => thumbs.get(file));
+  useEffect(() => {
+    if (!image || thumbs.has(file)) return;
+    const src = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      const size = Math.min(img.naturalWidth, img.naturalHeight);
+      c.width = c.height = 114;
+      const ctx = c.getContext('2d');
+      if (!ctx || !size) return;
+      ctx.drawImage(
+        img,
+        (img.naturalWidth - size) / 2,
+        (img.naturalHeight - size) / 2,
+        size,
+        size,
+        0,
+        0,
+        114,
+        114,
+      );
+      const small = c.toDataURL('image/png');
+      thumbs.set(file, small);
+      setThumb(small);
+    };
+    img.src = src;
+    return () => {
+      img.onload = null;
+      URL.revokeObjectURL(src);
+    };
+  }, [file, kind]);
   const [text, read] = useState('');
   const image = kind === 'image',
     pdf = /\.pdf$/i.test(file.name),
@@ -12,6 +47,7 @@ export function FileChip({ item }: { item: MobileAttachment }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, toggle] = useState(false);
   useEffect(() => {
+    if (!open) return;
     const src = URL.createObjectURL(
       file.slice(
         0,
@@ -21,7 +57,7 @@ export function FileChip({ item }: { item: MobileAttachment }) {
     );
     set(src);
     return () => URL.revokeObjectURL(src);
-  }, [file]);
+  }, [file, open]);
   function dismiss() {
     const node = dialog.current!;
     if (node.hasAttribute('data-closing')) return;
@@ -57,7 +93,13 @@ export function FileChip({ item }: { item: MobileAttachment }) {
           dialog.current!.showModal();
         }}
       >
-        {image && url ? <img src={url} alt="" /> : image ? <Photo /> : <FileText />}
+        {image && thumb ? (
+          <img src={thumb} decoding="async" alt="" />
+        ) : image ? (
+          <Photo width={38} height={38} />
+        ) : (
+          <FileText />
+        )}
         <span>{file.name}</span>
       </button>
       <dialog

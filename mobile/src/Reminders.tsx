@@ -37,7 +37,8 @@ export function executionLabel(
   if (state === 'skip') return '已跳过';
   if (state === 'cancel') return '已取消';
   const start = s.start_time ? Date.parse(s.date + 'T' + s.start_time + ':00Z') : Infinity;
-  const end = Date.parse((s.end_date??s.date) +
+  const end = Date.parse(
+    (s.end_date ?? s.date) +
       'T' +
       (s.end_time ??
         (s.period === 'morning' ? '12:00' : s.period === 'afternoon' ? '18:00' : '24:00')) +
@@ -49,7 +50,7 @@ export function ReminderBell() {
   const { count, open } = useReminders();
   return (
     <button className="agenda-archive rem-bell" aria-label="提醒中心" onClick={open}>
-      <Bell key={count} className={count?"ai-ring":undefined}/>
+      <Bell key={count} className={count ? 'ai-ring' : undefined} />
       {count > 0 && <i />}
     </button>
   );
@@ -70,7 +71,14 @@ export function ReminderProvider({
   onStages: (id: string) => void;
 }) {
   const push = useReminderPush(uid);
-  const [marks, setMarks] = useState<Marks>({}),
+  const marksKey = 'workbench:reminder-marks:' + uid;
+  const [marks, setMarks] = useState<Marks>(() => {
+      try {
+        return uid ? (JSON.parse(localStorage.getItem(marksKey) || '{}') ?? {}) : {};
+      } catch {
+        return {};
+      }
+    }),
     [now, tick] = useState(() => wall(new Date())),
     [opened, show] = useState(false),
     [detail, select] = useState<AgendaEntry>(),
@@ -79,15 +87,39 @@ export function ReminderProvider({
     [confirm, ask] = useState(false);
   const generation = useRef(0);
   const data = workspace.data;
+  const [target, setTarget] = useState<{ owner: string; kind: string; id: string }>();
+  const [marksReady, ready] = useState(false);
+  useEffect(() => {
+    if (!target || !uid || !data || workspace.phase === 'loading') return;
+    setTarget(undefined);
+    if (target.owner !== uid) return;
+    const { kind, id } = target;
+    const schedule = data.schedules.find((x) => x.id === id),
+      task = data.tasks.find((x) => x.id === id),
+      project = data.projects.find((x) => x.id === id);
+    if (kind === 'schedule' && schedule) select({ kind, item: schedule });
+    else if (kind === 'deadline' && task) select({ kind, item: task });
+    else if (kind === 'project' && project) select({ kind, item: project });
+    else show(true);
+  }, [target, data, uid, workspace.phase]);
+
   useEffect(() => {
     const update = () => tick(wall(new Date()));
     const timer = setInterval(update, 15000);
     const receive = (event: MessageEvent) => {
       if (event.data === 'reminders') show(true);
+      else if (event.data?.type === 'reminders') setTarget(event.data);
     };
-    if (location.hash === '#/?reminders') {
+    if (location.hash.startsWith('#/?reminders')) {
+      const params = new URLSearchParams(location.hash.slice(3));
+      if (params.has('owner'))
+        setTarget({
+          owner: params.get('owner')!,
+          kind: params.get('kind') ?? '',
+          id: params.get('id') ?? '',
+        });
+      else show(true);
       history.replaceState(null, '', '#/');
-      show(true);
     }
     navigator.serviceWorker?.addEventListener('message', receive);
     document.addEventListener('visibilitychange', update);
@@ -111,6 +143,7 @@ export function ReminderProvider({
         warn('提醒状态暂时无法同步');
         return;
       }
+      ready(true);
       setMarks(Object.fromEntries(data.map((x) => [x.slot, x.state])));
       warn('');
     };
@@ -140,9 +173,33 @@ export function ReminderProvider({
       return next;
     });
   }
+  useEffect(() => {
+    if (uid && marksReady)
+      try {
+        localStorage.setItem(marksKey, JSON.stringify(marks));
+      } catch {}
+  }, [marks, marksReady, uid, marksKey]);
   const liveRows = useMemo(
     () => (data && uid ? reminders(data, now).filter((r) => !marks[r.slot]) : []),
     [data, marks, now, uid],
+  );
+  const pendingCount = liveRows.filter((r) => r.late).length;
+  useEffect(() => {
+    if (!uid || !marksReady || !data || !navigator.setAppBadge) return;
+    const sync = () => {
+      void (pendingCount ? navigator.setAppBadge(pendingCount) : navigator.clearAppBadge()).catch(
+        () => {},
+      );
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [uid, marksReady, !!data, pendingCount]);
+  useEffect(
+    () => () => {
+      if (uid) void navigator.clearAppBadge?.().catch(() => {});
+    },
+    [uid],
   );
   const [held, hold] = useState<typeof liveRows>();
   const [success, finish] = useState('');

@@ -74,15 +74,27 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+
 self.addEventListener('push', event=>{
- event.waitUntil(self.registration.showNotification('Local Workbench',{body:event.data?.text()||'打开提醒中心',tag:'workbench-reminders'}))
+ const raw=event.data?.text()||'打开提醒中心'
+ let packet
+ try{packet=JSON.parse(raw)}catch{}
+ const {owner,kind,id,count}=packet||{}
+ const data={owner,kind,id,type:'reminders'}
+ const notify=self.registration.showNotification(packet?.title||'Local Workbench',{
+ body:packet?.body||raw,tag:id?'workbench-'+kind+'-'+id:'workbench-reminders',data
+ })
+ const badge=Number.isSafeInteger(count)&&self.navigator.setAppBadge?(count?self.navigator.setAppBadge(count):self.navigator.clearAppBadge()).catch(()=>{}):null
+ event.waitUntil(Promise.all([notify,badge]))
 })
 self.addEventListener('notificationclick',event=>{
  event.notification.close()
  event.waitUntil((async()=>{
  const [client]=await self.clients.matchAll({type:'window'})
- if(!client)return self.clients.openWindow('/#/?reminders')
+ const data=event.notification.data
+ const route=data?.owner?'&'+new URLSearchParams({owner:data.owner,kind:data.kind||'',id:data.id||''}):''
+ if(!client)return self.clients.openWindow('/#/?reminders'+route)
  await client.focus()
- client.postMessage('reminders')
+ client.postMessage(data?.owner?data:'reminders')
  })())
 })

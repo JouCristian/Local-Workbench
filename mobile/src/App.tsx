@@ -194,6 +194,59 @@ function AppContent() {
   );
 }
 
+function TabDock({page,blocked}:{page:Route;blocked:boolean}){
+
+    const routeTab=activeTabForScreen(page)
+ const [pending,preview]=useState<typeof routeTab>()
+ useLayoutEffect(()=>{preview(undefined)},[page.screen])
+ const selected=pending??routeTab
+    return (
+      <nav
+        className="tab-bar"
+        inert={blocked}
+        aria-label="主要导航"
+      >
+        <div
+          className="tab-inner"
+          style={
+            { '--selected-tab': navigation.findIndex(({ id }) => id === selected) } as CSSProperties
+          }
+        >
+          <span className="tab-indicator" aria-hidden="true" />
+          {navigation.map(({ id, label, Icon }) => {
+            const active = selected === id;
+            return (
+              <a
+                key={id}
+                href={tabLinks[id]} onClick={event=>{if(!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey&&event.button===0)preview(id)}}
+                className="tab-link"
+                data-tab={id}
+                aria-current={active ? 'page' : undefined}
+              >
+                <span className="tab-icon" aria-hidden="true">
+                  <Icon strokeWidth={1.7} />
+                  {id === 'today' || id === 'me' ? (
+                    <svg className="tab-icon-fill" viewBox="0 0 24 24" fill="none" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+                      {id === 'today' ? <>
+                        <path className="tab-icon-silhouette" d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                        <path className="tab-icon-interior" d="M9 19v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6" />
+                      </> : <>
+                        <circle className="tab-icon-silhouette" cx="12" cy="12" r="10" />
+                        <circle className="tab-icon-interior" cx="12" cy="10" r="3.6" />
+                        <path className="tab-icon-interior" d="M6.4 18.5a6 6 0 0 1 11.2 0" />
+                      </>}
+                    </svg>
+                  ) : <Icon className="tab-icon-fill" strokeWidth={1.7} />}
+                </span>
+                <span className="tab-label">{label}</span>
+              </a>
+            );
+          })}
+        </div>
+      </nav>
+    );
+  }
+
 function WorkspaceShell({
   preferences,
   resolvedTheme,
@@ -360,6 +413,7 @@ function WorkspaceShell({
             active={active}
             demoUid={demoUid}
             workspace={workspace}
+            onPlan={prompt=>{assistantThread.current=null;assistantCache.plan=prompt;location.hash=tabLinks.assistant}}
             onEdit={(target) => openEditor(page, target)}
             onStages={(id) => { location.hash = workbenchRoute(page, 'project-stages', id); }}
             onPlans={(id) => { location.hash = workbenchRoute(page, 'task-schedules', undefined, id); }}
@@ -569,56 +623,9 @@ function WorkspaceShell({
     );
   }
 
-  function renderDock(page: Route) {
-    if (hidesDock(page)) return null;
-    const selected = activeTabForScreen(page);
-    return (
-      <nav
-        className="tab-bar"
-        inert={monthLayer !== null}
-        aria-label="主要导航"
-      >
-        <div
-          className="tab-inner"
-          style={
-            { '--selected-tab': navigation.findIndex(({ id }) => id === selected) } as CSSProperties
-          }
-        >
-          <span className="tab-indicator" aria-hidden="true" />
-          {navigation.map(({ id, label, Icon }) => {
-            const active = selected === id;
-            return (
-              <a
-                key={id}
-                href={tabLinks[id]}
-                className="tab-link"
-                data-tab={id}
-                aria-current={active ? 'page' : undefined}
-              >
-                <span className="tab-icon" aria-hidden="true">
-                  <Icon strokeWidth={1.7} />
-                  {id === 'today' || id === 'me' ? (
-                    <svg className="tab-icon-fill" viewBox="0 0 24 24" fill="none" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-                      {id === 'today' ? <>
-                        <path className="tab-icon-silhouette" d="M3 10a2 2 0 0 1 .71-1.53l7-6a2 2 0 0 1 2.58 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-                        <path className="tab-icon-interior" d="M9 19v-6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6" />
-                      </> : <>
-                        <circle className="tab-icon-silhouette" cx="12" cy="12" r="10" />
-                        <circle className="tab-icon-interior" cx="12" cy="10" r="3.6" />
-                        <path className="tab-icon-interior" d="M6.4 18.5a6 6 0 0 1 11.2 0" />
-                      </>}
-                    </svg>
-                  ) : <Icon className="tab-icon-fill" strokeWidth={1.7} />}
-                </span>
-                <span className="tab-label">{label}</span>
-              </a>
-            );
-          })}
-        </div>
-      </nav>
-    );
-  }
-
+  function renderDock(page:Route){
+ return hidesDock(page)?null:<TabDock page={page} blocked={monthLayer!==null}/>
+ }
   return (
     <ReminderProvider key={credentialScope} uid={demoUid} workspace={workspace} onEdit={target=>openEditor(route,target)}
  onPlans={id=>{location.hash=workbenchRoute(route,'task-schedules',undefined,id)}} onStages={id=>{location.hash=workbenchRoute(route,'project-stages',id)}}>

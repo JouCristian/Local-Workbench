@@ -270,6 +270,7 @@ const ChatMessage = memo(function ChatMessage({
 
 export function createAssistantCache() {
   return {
+    plan: '' as string,
     drafts: {} as Record<string, string>,
     files: {} as Record<string, MobileAttachment[]>,
     previews: new Map<string, MobileAttachment[]>(),
@@ -362,8 +363,9 @@ export function AssistantPage({
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
   const draftKey = session?.id ?? 'welcome';
-  const draft = drafts[draftKey] ?? '';
-  const attachments = attachmentDrafts[draftKey] ?? [];
+  const [planning, setPlanning] = useState(cache.plan);
+  const draft = planning || drafts[draftKey] || '';
+  const attachments = planning ? [] : (attachmentDrafts[draftKey] ?? []);
   const activeRun = session && runs.current.get(session.id);
   const operation = session?.operations?.find(({ id }) => id === openedOperation);
   const cardsByMessage = useMemo(() => {
@@ -386,6 +388,9 @@ export function AssistantPage({
     composer.current?.blur();
     setOpenedOperation(id);
   }, []);
+  useEffect(() => {
+    if (active && planning) cache.plan = '';
+  }, [active, planning, cache]);
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
   useEffect(() => {
@@ -417,8 +422,11 @@ export function AssistantPage({
   useLayoutEffect(() => {
     if (!sentMorph || !active) return;
     const area = readingArea.current;
-    const destination = area?.querySelector<HTMLElement>(
-      `.content-fade-layer > .assistant-chat [data-message-id="${CSS.escape(sentMorph.id)}"] > p`,
+    const article = area?.querySelector<HTMLElement>(
+      `.content-fade-layer > .assistant-chat [data-message-id="${CSS.escape(sentMorph.id)}"]`,
+    );
+    const destination = article?.querySelector<HTMLElement>(
+      ':scope > p,.assistant-attachment-names',
     );
     const form = composer.current?.form;
     const settle = () => setSentMorph((value) => (value === sentMorph ? null : value));
@@ -426,7 +434,9 @@ export function AssistantPage({
       settle();
       return;
     }
-    if (destination.getBoundingClientRect().bottom > area.getBoundingClientRect().bottom) {
+    if (
+      (article ?? destination).getBoundingClientRect().bottom > area.getBoundingClientRect().bottom
+    ) {
       area.dispatchEvent(new Event(assistantFollowLatestEvent));
     }
     return morphSentMessage(sentMorph.origin, destination, form, settle);
@@ -926,7 +936,8 @@ export function AssistantPage({
     const threadId = session?.id ?? crypto.randomUUID();
     if (runs.current.has(threadId)) return;
     const run: AssistantRun = { id: crypto.randomUUID(), text: '' };
-    const origin = fromComposer && value ? captureSendOrigin(composer.current) : null;
+    const origin =
+      fromComposer && (value || files.length) ? captureSendOrigin(composer.current) : null;
     runs.current.set(threadId, run);
     starting.current = threadId;
     setAnimatedReply(run.id);
@@ -1076,8 +1087,26 @@ export function AssistantPage({
       workspace,
     ],
   );
+
+  useEffect(() => {
+    if (!planning || !active || restoringKey) return;
+    const timer = setTimeout(() => {
+      if (document.hidden) return;
+      if (!deepSeek) {
+        setNotice('请先设置模型，再发送规划请求');
+        return;
+      }
+      send(planning, true);
+      setPlanning('');
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [active, planning, restoringKey, deepSeek?.key, deepSeek?.model]);
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (planning) {
+      cache.plan = '';
+      setPlanning('');
+    }
     if (activeRun && session) complete(session.id, activeRun, 'stopped');
     else if (!composing.current) send(draft, true);
   }
@@ -1467,6 +1496,10 @@ export function AssistantPage({
               value={draft}
               onChange={(event) => {
                 const text = event.target.value;
+                if (planning) {
+                  cache.plan = '';
+                  setPlanning('');
+                }
                 setDrafts((current) => ({ ...current, [draftKey]: text }));
               }}
               onCompositionStart={() => {
@@ -1485,6 +1518,7 @@ export function AssistantPage({
                 )
                   return;
                 event.preventDefault();
+                if (planning) setPlanning('');
                 send(draft, true);
               }}
             />

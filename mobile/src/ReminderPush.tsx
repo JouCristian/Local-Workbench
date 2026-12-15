@@ -2,6 +2,32 @@ import { Bell, BellOff } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
 export function useReminderPush(uid?: string) {
+  const [titles, setTitles] = useState(false);
+  const [changing, change] = useState(false);
+  async function changeTitles() {
+    if (!uid || changing || busy) return;
+    change(true);
+    const next = !titles;
+    setTitles(next);
+    try {
+      const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+      if (!sub) throw Error();
+      await requireClient()
+        .from('workbench_push_devices')
+        .update({ show_title: next })
+        .eq('owner_id', uid)
+        .eq('endpoint', sub.endpoint)
+        .select('show_title')
+        .single()
+        .throwOnError();
+      setMessage('');
+    } catch {
+      setTitles(!next);
+      setMessage('通知标题设置未保存，请重试');
+    } finally {
+      change(false);
+    }
+  }
   const key = 'workbench:push:' + uid;
   const [pending, setPending] = useState<boolean>();
   const generation = useRef(0);
@@ -34,19 +60,29 @@ export function useReminderPush(uid?: string) {
       navigator.serviceWorker.ready
         .then(async (reg) => {
           const sub = await reg.pushManager.getSubscription();
-          let enabled = false;
+          let enabled = false,
+            details = false;
           if (sub && Notification.permission === 'granted') {
             const { data, error } = await requireClient()
               .from('workbench_push_devices')
-              .select('endpoint')
+              .select('endpoint,show_title,item_links')
               .eq('owner_id', uid!)
               .eq('endpoint', sub.endpoint)
               .maybeSingle();
             if (error) throw error;
             enabled = !!data;
+            if (data && !data.item_links && live)
+              await requireClient()
+                .from('workbench_push_devices')
+                .update({ item_links: true })
+                .eq('owner_id', uid!)
+                .eq('endpoint', sub.endpoint)
+                .throwOnError();
+            details = !!data?.show_title;
           }
           if (live && request === generation.current) {
             setActive(enabled);
+            setTitles(details);
             setMessage('');
             setBusy(false);
           }
@@ -121,6 +157,7 @@ export function useReminderPush(uid?: string) {
                 owner_id: uid,
                 endpoint: sub.endpoint,
                 keys: sub.toJSON().keys,
+                item_links: true,
                 zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
               })
               .throwOnError();
@@ -130,6 +167,7 @@ export function useReminderPush(uid?: string) {
           }
           confirmed = true;
           setActive(true);
+          setTitles(false);
         }
       }
     } catch {
@@ -140,37 +178,16 @@ export function useReminderPush(uid?: string) {
       setBusy(false);
     }
   }
-  const [testing, test] = useState(false);
-  async function probe() {
-    if (testing || busy || !active) return;
-    test(true);
-    setMessage('正在向本机发送测试通知…');
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (!sub || Notification.permission !== 'granted') {
-        setMessage('请检查系统通知权限，重新开启通知');
-        return;
-      }
-      const { data, error } = await requireClient().functions.invoke('workbench-reminders', {
-        body: { endpoint: sub.endpoint },
-      });
-      if (error) throw error;
-      const states: Record<string, string> = {
-        accepted: '推送服务已接收。请查看通知中心，若没有横幅，请检查通知设置与专注模式。',
-        expired: '订阅已过期，请关闭再开启系统通知',
-        wait: '请等待一分钟后再试',
-        device: '本机订阅未登记，请重新开启系统通知',
-        auth: '请重新登录后再试',
-      };
-      setMessage(states[data.state] ?? '远程投递失败，请重新开启通知后再试');
-    } catch {
-      setMessage('测试未完成，请检查网络后重试');
-    } finally {
-      test(false);
-    }
-  }
-  return { active: pending ?? active, busy, message, supported, toggle, probe, testing };
+  return {
+    active: pending ?? active,
+    busy,
+    message,
+    supported,
+    toggle,
+    titles,
+    changeTitles,
+    changing,
+  };
 }
 export function ReminderPush({
   active,
@@ -178,8 +195,9 @@ export function ReminderPush({
   message,
   supported,
   toggle,
-  probe,
-  testing,
+  titles,
+  changeTitles,
+  changing,
 }: ReturnType<typeof useReminderPush>) {
   return (
     <div className="rem-push">
@@ -206,10 +224,28 @@ export function ReminderPush({
           <span>{supported ? '核实中…' : '未支持'}</span>
         )}
       </div>
-      {supported && active && (
-        <button className="test-alert" disabled={busy || testing} onClick={probe}>
-          {testing ? '正在测试…' : '发送测试通知'}
-        </button>
+
+      {active && (
+        <div className="rem-push-row">
+          <span>通知显示事项标题</span>
+          <button
+            className="ai-bell"
+            role="switch"
+            aria-label="通知显示事项标题"
+            aria-checked={titles}
+            disabled={changing || busy}
+            onClick={changeTitles}
+          >
+            <span>
+              <BellOff />
+              已关闭
+            </span>
+            <span>
+              <Bell />
+              已开启
+            </span>
+          </button>
+        </div>
       )}
       <small role="status">
         {message ||

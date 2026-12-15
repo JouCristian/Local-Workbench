@@ -15,6 +15,7 @@ export type EditorTarget = {
     projectId?: string;
     stageId?: string;
     time?: string;
+    endTime?: string;
   };
 }[EditorTable];
 
@@ -27,6 +28,7 @@ const nouns: Record<EditorTable, string> = {
 };
 
 export function scheduleEditorTitle(target: EditorTarget) {
+  if (target.endTime) return '安排日程';
   return `${target.item ? '编辑' : '新建'}${nouns[target.table]}`;
 }
 
@@ -316,7 +318,7 @@ export function ScheduleEditor({
                       <NativeScheduleInput
                         type="time"
                         name="end_time"
-                        defaultValue={schedule?.end_time ?? ''}
+                        defaultValue={schedule?.end_time ?? target.endTime ?? ''}
                       />
                     </label>
                     <label>

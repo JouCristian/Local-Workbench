@@ -2,6 +2,7 @@ import { prefersReducedMotion } from './preferences';
 
 export type SendOrigin = {
   bounds: DOMRect;
+  files: DOMRect[];
   composerHeight: number;
   color: string;
   background: string;
@@ -36,6 +37,10 @@ export function captureSendOrigin(input: HTMLTextAreaElement | null): SendOrigin
       });
   return {
     bounds,
+    files: Array.from(
+      form.closest('.assistant-page')?.querySelectorAll('.assistant-attachment-drafts li') ?? [],
+      (el) => el.getBoundingClientRect(),
+    ),
     composerHeight: form.getBoundingClientRect().height,
     color: style.color,
     background: getComputedStyle(form).backgroundColor,
@@ -55,6 +60,7 @@ export function morphSentMessage(
   form: HTMLFormElement,
   settle: () => void,
 ) {
+  const fileOnly = bubble.matches('.assistant-attachment-names');
   const target = bubble.getBoundingClientRect();
   if (
     !target.width ||
@@ -95,6 +101,7 @@ export function morphSentMessage(
     left: '0',
   });
   copy.append(initialText, finalText);
+  if (fileOnly) copy.style.visibility = 'hidden';
   document.body.append(copy);
   const timing = { duration: 760, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'both' } as const;
   const textShift = `translate(${style.paddingLeft}, ${style.paddingTop})`;
@@ -134,6 +141,44 @@ export function morphSentMessage(
       timing,
     ),
   ];
+  const trays: HTMLElement[] = [];
+  const page = form.closest('.assistant-page');
+  const items = bubble
+    .closest('.assistant-user')
+    ?.querySelectorAll<HTMLElement>('.assistant-attachment-names li');
+  items?.forEach((item, i) => {
+    const from = origin.files[i],
+      to = item.getBoundingClientRect();
+    if (!page || !from || !to.width || !from.width) return;
+    const tray = document.createElement('ul');
+    tray.className = 'assistant-attachment-names assistant-file-flight';
+    tray.setAttribute('aria-hidden', 'true');
+    tray.inert = true;
+    const clone = item.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('dialog').forEach((node) => node.remove());
+    tray.append(clone);
+    page.append(tray);
+    trays.push(tray);
+    const parent = tray.getBoundingClientRect();
+    Object.assign(tray.style, {
+      left: from.left - parent.left + 'px',
+      top: from.top - parent.top + 'px',
+    });
+    animations.push(
+      tray.animate(
+        [
+          { width: from.width + 'px', height: from.height + 'px', transform: 'none' },
+          {
+            width: to.width + 'px',
+            height: to.height + 'px',
+            transform:
+              'translate3d(' + (to.left - from.left) + 'px,' + (to.top - from.top) + 'px,0)',
+          },
+        ],
+        { ...timing, id: 'assistant-file-flight' },
+      ),
+    );
+  });
   const finalHeight = form.getBoundingClientRect().height;
   const reading = bubble.closest<HTMLElement>('.assistant-reading');
   const previous =
@@ -180,6 +225,7 @@ export function morphSentMessage(
     viewport?.removeEventListener('scroll', finish);
     reduced.removeEventListener('change', finish);
     animations.forEach((animation) => animation.cancel());
+    trays.forEach((t) => t.remove());
     copy.remove();
   };
   const finish = () => {

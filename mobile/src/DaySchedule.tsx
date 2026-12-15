@@ -380,6 +380,11 @@ export function SchedulePage({
         key={item.id}
         type="button"
         className="agenda-untimed"
+        data-muted={
+          (entry.kind === 'schedule' &&
+            ['skip', 'cancel'].includes(reminderMarks[scheduleSlot(entry.item)])) ||
+          undefined
+        }
         data-tone={tone}
         onClick={() => setOpen(entry)}
       >

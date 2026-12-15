@@ -155,7 +155,7 @@
   }
 }
 
-.agenda-entry[data-muted] {
+:is(.agenda-entry,.agenda-untimed)[data-muted] {
   opacity: 0.55;
   filter: grayscale(1);
 }

@@ -366,7 +366,16 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(uploads, 0);
     assert.equal(requests.length, beforeFiles);
     await button('发送消息').tap();
+    await page.waitForFunction(()=>document.querySelectorAll('.assistant-file-flight').length===3)
     await page.getByText('已收到附件。', { exact: true }).waitFor();
+    const thumb=page.locator('.assistant-attachment-names img').last()
+    const cachedThumb=await thumb.getAttribute('src')
+    await page.locator('.tab-link[data-tab="today"]').tap()
+    await page.locator('.assistant-page').waitFor({state:'detached'})
+    await page.locator('.tab-link[data-tab="assistant"]').tap()
+    await thumb.waitFor()
+    assert.equal(await thumb.getAttribute('src'),cachedThumb)
+    await page.locator('main:not([data-transition])').waitFor()
     assert.equal(uploads, 1);
     const content = requests.at(-1).input.messages.at(-1).content;
     assert(content.some((part) => part.type === 'image_url' && part.image_url.url.startsWith('data:image/png;base64,')));

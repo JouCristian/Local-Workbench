@@ -741,10 +741,7 @@
     opacity: 0;
     filter: blur(3px);
   }
-  to {
-    opacity: 1;
-    filter: none;
-  }
+
 }
 @keyframes agenda-now-reveal {
   from {
@@ -760,9 +757,7 @@
   from {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
+
 }
 :root:is([data-reduced-motion], [data-page-transition='off'])
   .agenda-scroll:not([data-agenda-pending])
