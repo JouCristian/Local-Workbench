@@ -11,7 +11,7 @@ export function AssistantDeleteDialog({
   title: string;
   description?: string;
   headingText?: string;
-  kind?: 'conversation' | 'agenda';
+  kind?: 'conversation' | 'agenda' | 'memory';
   onSettled: (confirm: boolean) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);

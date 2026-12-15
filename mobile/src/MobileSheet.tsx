@@ -19,7 +19,7 @@ export function MobileSheet({
   title: string;
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
-  kind?: 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
+  kind?: 'memory-editor' | 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   sizeKey?: string;
@@ -98,6 +98,7 @@ export function MobileSheet({
         getComputedStyle(scrim.current).opacity,
       );
     }
+    if(kind==='memory-editor'&&document.activeElement instanceof HTMLTextAreaElement)document.activeElement.blur()
     setClosing(true);
   }
 

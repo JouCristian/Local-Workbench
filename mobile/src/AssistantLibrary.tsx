@@ -1,3 +1,4 @@
+import { useMemoryViewport, useMemoryFocus } from './use-memory-viewport';
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { Trash2, Search, Pencil, X, Brain } from 'lucide-react';
 import { type Profile, readProfile } from './assistant-profile';
@@ -60,12 +61,12 @@ export function AssistantLibrary({
   useLayoutEffect(() => {
     const el = dialog.current!;
     const position = () => {
+      const vv = window.visualViewport;
+      const pan = vv?.offsetTop ?? 0;
       const top = (header?.getBoundingClientRect().bottom ?? 54) + 10;
+      const limit = pan + Math.min(innerHeight / 2, (vv?.height ?? innerHeight) - 12);
       el.style.top = top + 'px';
-      el.style.setProperty(
-        '--ai-room',
-        Math.max(52, (visualViewport?.height ?? innerHeight) - top - 22) + 'px',
-      );
+      el.style.setProperty('--ai-room', Math.max(60, limit - top) + 'px');
     };
     position();
     if (!el.open) el.showModal();
@@ -73,9 +74,13 @@ export function AssistantLibrary({
     const observer = new ResizeObserver(position);
     if (header) observer.observe(header);
     window.visualViewport?.addEventListener('resize', position);
+    window.visualViewport?.addEventListener('scroll', position);
+    window.addEventListener('resize', position);
     return () => {
       observer.disconnect();
       window.visualViewport?.removeEventListener('resize', position);
+      window.visualViewport?.removeEventListener('scroll', position);
+      window.removeEventListener('resize', position);
       el.close();
     };
   }, [header]);
@@ -182,6 +187,9 @@ export function MemoryPage({
   adding: boolean;
   finish: () => void;
 }) {
+  useMemoryViewport();
+  const list = useRef<HTMLDivElement>(null);
+  const [retiring, retire] = useState<string | null>(null);
   const key = scopedDemoKey(deepSeekHistoryKey, accountId) + ':preferences';
   const [profile, set] = useState(() => readProfile(key));
   const [editing, edit] = useState<string | null>(null);
@@ -194,10 +202,52 @@ export function MemoryPage({
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, [key]);
-  function persist(next: Profile) {
+  useLayoutEffect(() => {
+    if (!retiring) return;
+    const node = list.current?.querySelector<HTMLElement>('[data-retiring]');
+    function finishExit() {
+      retire(null);
+      set(readProfile(key));
+    }
+    if (!node || calendarMotionReduced()) {
+      finishExit();
+      return;
+    }
+    const timing = getComputedStyle(node);
+    const exit = node.animate(
+      [
+        { opacity: 1, filter: 'blur(0)', transform: 'none' },
+        { opacity: 0, filter: 'blur(6px)', transform: 'translateY(9px) scale(.95)' },
+      ],
+      {
+        duration: 360,
+        easing: timing.getPropertyValue('--ease-ios-standard').trim() || 'ease',
+        fill: 'forwards',
+      },
+    );
+    const collapse = node.animate(
+      [
+        { height: node.offsetHeight + 'px', marginBottom: '0px' },
+        { height: '0px', marginBottom: '-8px' },
+      ],
+      {
+        delay: 210,
+        duration: 390,
+        fill: 'both',
+        easing: timing.getPropertyValue('--ease-ios-decel').trim() || 'ease-out',
+      },
+    );
+    collapse.onfinish = finishExit;
+    return () => {
+      exit.cancel();
+      collapse.cancel();
+    };
+  }, [retiring, key]);
+  function persist(next: Profile, depart?: string) {
     try {
       localStorage.setItem(key, JSON.stringify(next));
-      set(next);
+      if (depart) retire(depart);
+      else set(next);
       report('');
       return true;
     } catch {
@@ -206,7 +256,7 @@ export function MemoryPage({
     }
   }
   return (
-    <div className="ai-library ai-memory">
+    <div className="ai-library ai-memory" ref={list} inert={!!retiring}>
       <div className="ai-library-toggle">
         自动记忆
         <IosSwitch
@@ -228,19 +278,22 @@ export function MemoryPage({
         </div>
       )}
       {profile.items.map((text) => (
-        <div key={text} className="ai-fact">
-          <span>{text}</span>
-          <button aria-label="编辑记忆" onClick={() => edit(text)}>
-            <Pencil />
-          </button>
-          <button aria-label="删除记忆" onClick={() => remove(text)}>
-            <Trash2 />
-          </button>
+        <div key={text} className="ai-memory-row" data-retiring={retiring === text || undefined}>
+          <div className="ai-fact">
+            <span>{text}</span>
+            <button aria-label="编辑记忆" onClick={() => edit(text)}>
+              <Pencil />
+            </button>
+            <button aria-label="删除记忆" onClick={() => remove(text)}>
+              <Trash2 />
+            </button>
+          </div>
         </div>
       ))}
       {error && <p role="alert">{error}</p>}
       {(adding || editing !== null) && (
         <MobileSheet
+          kind="memory-editor"
           title={editing ? '编辑记忆' : '新增记忆'}
           subtitle={null}
           onDismiss={() => {
@@ -276,13 +329,14 @@ export function MemoryPage({
       )}
       {deleting && (
         <AssistantDeleteDialog
+          kind="memory"
           headingText="删除这条记忆？"
           title={deleting}
           description="删除后，AI 不会再从长期记忆中读取这条内容。原对话会保留。"
           onSettled={(confirmed) => {
             if (confirmed) {
               const current = readProfile(key);
-              persist({ ...current, items: current.items.filter((t) => t !== deleting) });
+              persist({ ...current, items: current.items.filter((t) => t !== deleting) }, deleting);
             }
             remove(null);
           }}
@@ -293,6 +347,7 @@ export function MemoryPage({
 }
 
 function MemoryEditor({ initial, save }: { initial: string; save: (value: string) => string }) {
+  const input = useMemoryFocus();
   const [text, type] = useState(initial);
   const [error, report] = useState('');
   return (
@@ -304,6 +359,7 @@ function MemoryEditor({ initial, save }: { initial: string; save: (value: string
       }}
     >
       <textarea
+        ref={input}
         aria-label="记忆内容"
         maxLength={140}
         placeholder="添加偏好或长期目标"

@@ -320,6 +320,8 @@ dialog.ai-search-top:not([open]) {
   display: none;
 }
 dialog.ai-search-top {
+  max-height: var(--ai-room);
+  overflow: clip;
   position: fixed;
   inset: auto var(--inset-right) auto var(--inset-left);
   margin: 0 auto;
@@ -338,18 +340,28 @@ dialog.ai-search-top {
   animation: search-drop 0.46s var(--ease-ios-decel) both;
 }
 .ai-search-top::backdrop {
-  background: #0003;
+  background: transparent;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   animation: ai-dim 0.36s both;
 }
 .ai-search-top[data-closing]::backdrop {
   animation: search-clear 0.28s both;
 }
+.ai-search-top form {
+  flex: none;
+}
 .ai-search-top > div {
+  display: flex;
+  flex-direction: column;
+  max-height: var(--ai-room);
+  min-height: 0;
   padding: 7px;
 }
 .ai-search-top .ai-results {
   height: 0;
-  max-height: min(48dvh, 420px, calc(var(--ai-room) - 60px));
+  min-height: 0;
+  max-height: none;
   padding: 0 10px;
   transition: height 0.4s var(--ease-ios-decel);
 }
@@ -460,4 +472,54 @@ dialog.ai-search-top {
   :is(dialog.ai-search-top, .ai-search-top .ai-results) {
   animation: none;
   transition: none;
+}
+
+:root[data-memory-viewport] .app-frame[data-screen='assistant-memory'],
+:root[data-memory-viewport] dialog.workbench-sheet[data-kind='memory-editor'] {
+  inset: var(--memory-pan) 0 auto;
+  height: var(--memory-height);
+}
+.app-frame[data-screen='assistant-memory'] .screen {
+  overflow-anchor: none;
+}
+:root[data-memory-viewport] .workbench-sheet[data-kind='memory-editor'] .workbench-sheet-panel {
+  translate: 0 calc(-1 * var(--memory-cut));
+  max-height: calc(100% - var(--memory-cut) - 12px);
+  transition:
+    translate 340ms var(--ease-ios-standard),
+    max-height 340ms var(--ease-ios-standard);
+}
+:root[data-memory-viewport]
+  .workbench-sheet[data-kind='memory-editor'][data-closing]
+  .workbench-sheet-panel {
+  translate: 0 0;
+}
+.ai-memory-row[data-retiring] {
+  overflow: clip;
+  min-height: 0;
+}
+.ai-memory-empty > * {
+  animation: wb-rise 480ms var(--ease-ios-decel) both;
+}
+.ai-memory-empty > p {
+  animation-delay: 85ms;
+}
+.assistant-delete-dialog[data-confirm-kind='memory'][data-closing]::backdrop {
+  animation: search-clear var(--delete-exit) both;
+}
+.assistant-delete-dialog[data-confirm-kind='memory']::backdrop {
+  animation: ai-dim var(--delete-enter) both;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-memory-empty > * {
+    animation: none;
+  }
+  :root[data-memory-viewport] .workbench-sheet[data-kind='memory-editor'] .workbench-sheet-panel {
+    transition: none;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) .ai-memory-empty > * {
+  animation: none;
 }

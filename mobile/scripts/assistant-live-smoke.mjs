@@ -219,6 +219,25 @@ export async function checkLiveAssistant(browser, origin, options) {
     await page.locator('main:not([data-transition])').waitFor()
     await button('新增记忆').tap()
     await page.getByLabel('记忆内容').fill('我喜欢简洁回复')
+    const memoryFrame = page.locator('.app-frame[data-screen="assistant-memory"]')
+    const resting = await memoryFrame.evaluate(el=>el.offsetHeight)
+    await page.evaluate(()=>{
+      const vv=visualViewport
+      Object.defineProperties(vv,{height:{value:vv.height-320,configurable:true},offsetTop:{value:100,configurable:true}})
+      vv.dispatchEvent(new Event('resize'))
+    })
+    await page.waitForTimeout(550)
+    assert(await memoryFrame.evaluate((el,h)=>{
+      const rect=el.getBoundingClientRect()
+      const panel=document.querySelector('[data-kind="memory-editor"] .workbench-sheet-panel').getBoundingClientRect()
+      return el.offsetHeight===h && Math.abs(rect.top-100)<2 && Math.abs(panel.bottom-100-visualViewport.height)<3
+    },resting),'keyboard moves only the editor')
+    await page.evaluate(()=>{
+      delete visualViewport.height
+      delete visualViewport.offsetTop
+      visualViewport.dispatchEvent(new Event('resize'))
+    })
+    await page.waitForTimeout(380)
     await button('添加记忆').tap()
     await button('编辑记忆').tap()
     await page.getByLabel('记忆内容').fill('我喜欢表格')
@@ -240,6 +259,9 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('搜索对话').tap()
     await page.waitForFunction(()=>Math.abs(document.querySelector('.ai-search-top')?.getBoundingClientRect().top-document.querySelector('.assistant-top-nav').getBoundingClientRect().bottom-10)<1)
     await page.getByLabel('搜索历史消息').fill('第一条')
+    await page.locator('.ai-hit').first().waitFor()
+    await page.waitForTimeout(450)
+    assert(await page.locator('.ai-search-top').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight/2+1))
     await page.locator('.ai-hit').first().tap()
     await page.locator('.ai-library').waitFor({state:'detached'})
     await button('编辑重发').tap()
