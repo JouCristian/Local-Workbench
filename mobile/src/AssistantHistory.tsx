@@ -19,8 +19,8 @@ function HistoryRow({
   onSelect,
   onPin,
   onDelete,
-  pendingDelete,
-  onDeleteReady,
+  closingRow,
+  onClosed,
   departing,
   onDeparted,
   formatTime,
@@ -32,47 +32,47 @@ function HistoryRow({
   onSelect: () => void;
   onPin: () => void;
   onDelete: () => void;
-  pendingDelete: boolean;
-  onDeleteReady: () => void;
+  closingRow: boolean;
+  onClosed: () => void;
   departing: boolean;
   onDeparted: () => void;
   formatTime: (at: string) => string;
 }) {
   const row = useRef<HTMLLIElement>(null);
   const track = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onDeparted, onDeleteReady });
+  const latest = useRef({ onDeparted, onClosed });
   const target = useRef<number | null>(null);
   const [exposed, setExposed] = useState(false);
   const title = threadTitle(thread);
   const pinned = Boolean(thread.pinnedAt);
 
   useLayoutEffect(() => {
-    latest.current = { onDeparted, onDeleteReady };
+    latest.current = { onDeparted, onClosed };
   });
   useLayoutEffect(() => {
     const node = row.current!;
     const x = open ? revealWidth : 0;
     setExposed(open && node.scrollLeft >= revealWidth - 1);
-    if (!pendingDelete && target.current === -1) {
+    if (!closingRow && target.current === -1) {
       target.current = null;
       return;
     }
     if (Math.abs(node.scrollLeft - x) < 1) {
       target.current = null;
-      if (pendingDelete) latest.current.onDeleteReady();
+      if (closingRow) latest.current.onClosed();
       return;
     }
     target.current = x;
     node.scrollTo({ left: x, behavior: calendarMotionReduced() ? 'instant' : 'smooth' });
-    if (!pendingDelete) return;
+    if (!closingRow) return;
     let raf = 0;
     function check() {
-      if (node.scrollLeft <= 1) latest.current.onDeleteReady();
+      if (node.scrollLeft <= 1) latest.current.onClosed();
       else raf = requestAnimationFrame(check);
     }
     raf = requestAnimationFrame(check);
     return () => cancelAnimationFrame(raf);
-  }, [open, pendingDelete]);
+  }, [open, closingRow]);
   useLayoutEffect(() => {
     const item = row.current;
     const slide = track.current;
@@ -115,10 +115,10 @@ function HistoryRow({
       data-departing={departing || undefined}
       inert={departing}
       onTouchStart={() => {
-        if (!pendingDelete) target.current = null;
+        if (!closingRow) target.current = null;
       }}
       onPointerDown={() => {
-        if (!pendingDelete) target.current = null;
+        if (!closingRow) target.current = null;
       }}
       onScroll={(e) => {
         const x = e.currentTarget.scrollLeft;
@@ -127,7 +127,7 @@ function HistoryRow({
           if (Math.abs(target.current - x) < 1) target.current = null;
           return;
         }
-        if (pendingDelete) return;
+        if (closingRow) return;
         if (!open && x >= revealWidth - 1) {
           target.current = -1;
           toggle(true);
@@ -196,6 +196,7 @@ export function AssistantHistory({
   notice: string;
 }) {
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [pinning, setPinning] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [departure, setDeparture] = useState<{
@@ -204,7 +205,7 @@ export function AssistantHistory({
     animate: boolean;
   } | null>(null);
   const target = threads.find(({ id }) => id === deleting);
-  const pending = threads.some(({ id }) => id === queued);
+  const pending = threads.some(({ id }) => id === queued || id === pinning);
   const sorted = [...threads].sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? ''));
   if (departure && !sorted.some(({ id }) => id === departure.thread.id)) {
     sorted.splice(departure.index, 0, departure.thread);
@@ -245,14 +246,19 @@ export function AssistantHistory({
               onSelect={() => onSelect(thread.id)}
               onPin={() => {
                 setRevealed(null);
-                onPin(thread.id, !thread.pinnedAt);
+                setPinning(thread.id);
               }}
               onDelete={() => {
                 setRevealed(null);
                 setQueued(thread.id);
               }}
-              pendingDelete={queued === thread.id}
-              onDeleteReady={() => {
+              closingRow={queued === thread.id || pinning === thread.id}
+              onClosed={() => {
+                if (pinning === thread.id) {
+                  setPinning(null);
+                  onPin(thread.id, !thread.pinnedAt);
+                  return;
+                }
                 setQueued(null);
                 setDeleting(thread.id);
               }}

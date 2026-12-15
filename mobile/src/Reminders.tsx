@@ -49,7 +49,7 @@ export function ReminderBell() {
   const { count, open } = useReminders();
   return (
     <button className="agenda-archive rem-bell" aria-label="提醒中心" onClick={open}>
-      <Bell />
+      <Bell key={count} className={count?"ai-ring":undefined}/>
       {count > 0 && <i />}
     </button>
   );

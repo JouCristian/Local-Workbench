@@ -1,3 +1,8 @@
+import { Brain, Search, Copy, RotateCcw, StepForward, Pencil } from 'lucide-react';
+import { AssistantLibrary } from './AssistantLibrary';
+import { FileChip } from './AttachmentView';
+import { canRemember, readProfile, type Profile } from './assistant-profile';
+import './assistant-upgrade.css';
 import {
   lazy,
   memo,
@@ -37,10 +42,23 @@ import { AssistantHistory } from './AssistantHistory';
 import { AssistantSuggestions } from './AssistantSuggestions';
 import { AssistantOperationCard, AssistantOperationDetails } from './AssistantOperation';
 import { runAssistantAgent, type AssistantMemory } from './assistant-agent';
-import { operationChanges, prepareOperation, type MobileOperation, type OperationAction } from './assistant-operations';
+import {
+  operationChanges,
+  prepareOperation,
+  type MobileOperation,
+  type OperationAction,
+} from './assistant-operations';
 import { WorkspacePublishConflict, WorkspacePublishUnconfirmed } from './cloud-auth';
 import type { WorkspaceView } from './cloud-workspace';
-import { acceptedFiles, attachmentLimit, needsFlash, prepareAttachments, stageAttachment, type AttachmentKind, type MobileAttachment } from './assistant-attachments';
+import {
+  acceptedFiles,
+  attachmentLimit,
+  needsFlash,
+  prepareAttachments,
+  stageAttachment,
+  type AttachmentKind,
+  type MobileAttachment,
+} from './assistant-attachments';
 import { assistantSettingsLink } from './navigation';
 import {
   DeepSeekFailure,
@@ -95,6 +113,8 @@ const ChatMessage = memo(function ChatMessage({
   morphing,
   holdReply,
   onRetry,
+  actions,
+  rawFiles,
 }: {
   message: AssistantMessage;
   animate: boolean;
@@ -104,6 +124,8 @@ const ChatMessage = memo(function ChatMessage({
   morphing?: boolean;
   holdReply?: boolean;
   onRetry?: () => void;
+  actions: import('react').ReactNode;
+  rawFiles?: MobileAttachment[];
 }) {
   if (message.role === 'user') {
     return (
@@ -116,9 +138,23 @@ const ChatMessage = memo(function ChatMessage({
       >
         <time dateTime={message.at}>{timestamps.format(new Date(message.at))}</time>
         {message.text && <p>{message.text}</p>}
-        {message.attachments?.length ? <ul className="assistant-attachment-names">
-          {message.attachments.map((name, index) => <li key={index}><Paperclip aria-hidden="true" /><span>{name}</span></li>)}
-        </ul> : null}
+        {message.attachments?.length ? (
+          <ul className="assistant-attachment-names">
+            {message.attachments.map((name, index) => (
+              <li key={index}>
+                {rawFiles?.[index] ? (
+                  <FileChip item={rawFiles[index]} />
+                ) : (
+                  <>
+                    <Paperclip aria-hidden="true" />
+                    <span>{name}</span>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {actions}
       </article>
     );
   }
@@ -135,7 +171,9 @@ const ChatMessage = memo(function ChatMessage({
         <Sparkles aria-hidden="true" />
         <div className="assistant-reply-bubble">
           {holdReply || progress?.phase === 'waiting' ? (
-            <p className="assistant-reply-status">{progress?.label ?? '正在等待 DeepSeek…'}</p>
+            <p className="assistant-reply-status ai-thinking" key={progress?.label}>
+              {progress?.label ?? '正在等待 DeepSeek…'}
+            </p>
           ) : (progress?.text ?? message.text) ? (
             <Suspense
               fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
@@ -149,17 +187,25 @@ const ChatMessage = memo(function ChatMessage({
                 ? message.failure === 'interrupted' && !message.text.trim()
                   ? 'DeepSeek 未返回完整回复，请重试。'
                   : Object.hasOwn(deepSeekFailureText, message.failure ?? '')
-                  ? deepSeekFailureText[message.failure as DeepSeekFailureCode]
-                  : deepSeekFailureText.interrupted
+                    ? deepSeekFailureText[message.failure as DeepSeekFailureCode]
+                    : deepSeekFailureText.interrupted
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
           {!holdReply && !progress && onRetry && (
-            <button type="button" className="assistant-retry" onClick={onRetry}>重试回复</button>
+            <button type="button" className="assistant-retry" onClick={onRetry}>
+              重试回复
+            </button>
           )}
-          {!holdReply && cards?.map((operation) => (
-            <AssistantOperationCard key={operation.id} operation={operation} onOpen={() => openCard(operation.id)} />
-          ))}
+          {!holdReply && !progress && actions}
+          {!holdReply &&
+            cards?.map((operation) => (
+              <AssistantOperationCard
+                key={operation.id}
+                operation={operation}
+                onOpen={() => openCard(operation.id)}
+              />
+            ))}
         </div>
       </div>
     </article>
@@ -190,10 +236,38 @@ export function AssistantPage({
   workspace,
 }: AssistantPageProps) {
   const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
-  const [store, setStore] = useState<AssistantStore>(
-    () => ({ threads: readAssistantStore(storageKey)?.threads ?? [], activeId: selection.current }),
-  );
+  const [store, setStore] = useState<AssistantStore>(() => ({
+    threads: readAssistantStore(storageKey)?.threads ?? [],
+    activeId: selection.current,
+  }));
   const latest = useRef(store);
+  const profileKey = storageKey + ':preferences';
+  const [profile, setProfile] = useState(() => readProfile(profileKey));
+  const [library, openLibrary] = useState<'search' | 'memory' | null>(null);
+  const [jump, seek] = useState<{ thread: string; id: string } | null>(null);
+  const [copied, copy] = useState('');
+  const filesByMessage = useRef(new Map<string, MobileAttachment[]>());
+  useEffect(() => {
+    const refresh = (e: StorageEvent) => {
+      if (e.key === profileKey) setProfile(readProfile(profileKey));
+    };
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, [profileKey]);
+  function saveProfile(next: Profile) {
+    try {
+      localStorage.setItem(profileKey, JSON.stringify(next));
+      setProfile(next);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => copy(''), 1700);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const canReadWorkspace = Boolean(workspace.inspect);
   const [openedOperation, setOpenedOperation] = useState<string | null>(null);
@@ -206,7 +280,11 @@ export function AssistantPage({
   const filePicker = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<Record<string, AssistantProgress>>({});
   const [animatedReply, setAnimatedReply] = useState<string | null>(null);
-  const [sentMorph, setSentMorph] = useState<{ id: string; reply: string; origin: SendOrigin } | null>(null);
+  const [sentMorph, setSentMorph] = useState<{
+    id: string;
+    reply: string;
+    origin: SendOrigin;
+  } | null>(null);
   const sharedMessage = useRef<string | undefined>(undefined);
   const [notice, setNotice] = useState('');
   const runs = useRef(new Map<string, AssistantRun>());
@@ -227,7 +305,8 @@ export function AssistantPage({
   const cardsByMessage = useMemo(() => {
     const placements = new Map<string, string>();
     for (const message of session?.messages ?? []) {
-      if (message.role === 'assistant') message.operationIds?.forEach((id) => placements.set(id, message.id));
+      if (message.role === 'assistant')
+        message.operationIds?.forEach((id) => placements.set(id, message.id));
     }
     const result = new Map<string, MobileOperation[]>();
     for (const card of session?.operations ?? []) {
@@ -245,13 +324,44 @@ export function AssistantPage({
   }, []);
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
+  useEffect(() => {
+    if (!jump || !active || jump.thread !== session?.id) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      const el = readingArea.current?.querySelector<HTMLElement>(
+        '.content-fade-layer:not([inert]) [data-message-id="' + CSS.escape(jump.id) + '"]',
+      );
+      if (!el && ++tries < 32) return;
+      clearInterval(timer);
+      seek(null);
+      el?.scrollIntoView({
+        block: 'center',
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      });
+      el?.animate(
+        [
+          { backgroundColor: 'transparent' },
+          { backgroundColor: 'rgba(86,160,255,.22)' },
+          { backgroundColor: 'transparent' },
+        ],
+        { duration: 1600 },
+      );
+    }, 50);
+    return () => clearInterval(timer);
+  }, [active, session?.id, jump, readingArea]);
+
   useLayoutEffect(() => {
     if (!sentMorph || !active) return;
     const area = readingArea.current;
-    const destination = area?.querySelector<HTMLElement>(`.content-fade-layer > .assistant-chat [data-message-id="${CSS.escape(sentMorph.id)}"] > p`);
+    const destination = area?.querySelector<HTMLElement>(
+      `.content-fade-layer > .assistant-chat [data-message-id="${CSS.escape(sentMorph.id)}"] > p`,
+    );
     const form = composer.current?.form;
-    const settle = () => setSentMorph((value) => value === sentMorph ? null : value);
-    if (!area || !destination || !form) { settle(); return; }
+    const settle = () => setSentMorph((value) => (value === sentMorph ? null : value));
+    if (!area || !destination || !form) {
+      settle();
+      return;
+    }
     if (destination.getBoundingClientRect().bottom > area.getBoundingClientRect().bottom) {
       area.dispatchEvent(new Event(assistantFollowLatestEvent));
     }
@@ -347,7 +457,8 @@ export function AssistantPage({
         const saved = inMemoryOnly.current
           ? latest.current
           : (readAssistantStore(storageKey) ?? latest.current);
-        const current = saved.activeId === selection.current ? saved : { ...saved, activeId: selection.current };
+        const current =
+          saved.activeId === selection.current ? saved : { ...saved, activeId: selection.current };
         const next = change(current);
         if (next === current) {
           onApplied?.();
@@ -416,7 +527,14 @@ export function AssistantPage({
     if (!incomplete && run.result) retryFiles.current.delete(threadId);
     if (reply) {
       const result: AssistantReply = incomplete
-        ? { id: reply.id, at: reply.at, role: 'assistant', text: run.text || reply.text, incomplete, failure }
+        ? {
+            id: reply.id,
+            at: reply.at,
+            role: 'assistant',
+            text: run.text || reply.text,
+            incomplete,
+            failure,
+          }
         : reply;
       update(
         (current) => {
@@ -426,14 +544,21 @@ export function AssistantPage({
           if (!thread) return current;
           const operations = new Map(thread.operations?.map((op) => [op.id, op]));
           for (const { operation, expected } of agent.changes) {
-            if (operations.get(operation.id)?.revision === expected) operations.set(operation.id, operation);
+            if (operations.get(operation.id)?.revision === expected)
+              operations.set(operation.id, operation);
           }
           const next = finishAssistantReply(current, threadId, {
-            ...result, operationIds: agent.presented.filter((id) => operations.has(id)),
+            ...result,
+            operationIds: agent.presented.filter((id) => operations.has(id)),
           });
-          return { ...next, threads: next.threads.map((entry) => entry.id === threadId
-            ? { ...entry, memory: agent.memory, operations: [...operations.values()] }
-            : entry) };
+          return {
+            ...next,
+            threads: next.threads.map((entry) =>
+              entry.id === threadId
+                ? { ...entry, memory: agent.memory, operations: [...operations.values()] }
+                : entry,
+            ),
+          };
         },
         false,
         clearProgress,
@@ -479,16 +604,41 @@ export function AssistantPage({
       }, 45);
     };
     async function respond() {
-      const history: DeepSeekMessage[] = files.length ? [
-        ...context.slice(0, -1),
-        { role: 'user', content: [
-          { type: 'text', text: prompt || '请查看我添加的附件。' },
-          ...await prepareAttachments(files, settings, controller.signal),
-        ] },
-      ] : context;
+      const history: DeepSeekMessage[] = files.length
+        ? [
+            ...context.slice(0, -1),
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt || '请查看我添加的附件。' },
+                ...(await prepareAttachments(files, settings, controller.signal)),
+              ],
+            },
+          ]
+        : context;
+      const saved = readProfile(profileKey);
+      let remembered = false;
       return runAssistantAgent({
-        session: settings, history, workspace, memory, operations,
-        signal: controller.signal, onDelta,
+        profile: saved.items,
+        remember:
+          saved.auto && !files.length
+            ? (text) => {
+                if (!current() || remembered || !canRemember(text, prompt ?? '')) return false;
+                const prefs = readProfile(profileKey);
+                if (!prefs.auto || prefs.items.includes(text) || prefs.items.length >= 24)
+                  return false;
+                remembered = saveProfile({ ...prefs, items: [text, ...prefs.items] });
+                if (remembered) setNotice('已加入长期记忆，可在右上角管理');
+                return remembered;
+              }
+            : undefined,
+        session: settings,
+        history,
+        workspace,
+        memory,
+        operations,
+        signal: controller.signal,
+        onDelta,
         onTool: (label) => {
           if (!current()) return;
           clearTimeout(run.timer);
@@ -538,7 +688,15 @@ export function AssistantPage({
   }
 
   function retryReply() {
-    if (!active || !deepSeek || !session || document.hidden || starting.current || runs.current.has(session.id)) return;
+    if (
+      !active ||
+      !deepSeek ||
+      !session ||
+      document.hidden ||
+      starting.current ||
+      runs.current.has(session.id)
+    )
+      return;
     const reply = session.messages.at(-1);
     const prompt = session.messages.at(-2);
     if (reply?.role !== 'assistant' || !reply.incomplete || prompt?.role !== 'user') return;
@@ -556,8 +714,20 @@ export function AssistantPage({
     const run: AssistantRun = { id: reply.id, text: '', reply };
     runs.current.set(session.id, run);
     setNotice('');
-    setProgress((state) => ({ ...state, [reply.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined } }));
-    streamReply(session.id, run, deepSeek, deepSeekContext(before, prompt.text, canReadWorkspace), session.memory, session.operations, files, prompt.text);
+    setProgress((state) => ({
+      ...state,
+      [reply.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined },
+    }));
+    streamReply(
+      session.id,
+      run,
+      deepSeek,
+      deepSeekContext(before, prompt.text, canReadWorkspace),
+      session.memory,
+      session.operations,
+      files,
+      prompt.text,
+    );
   }
 
   function addFiles(input: HTMLInputElement, kind: AttachmentKind, close: () => void) {
@@ -565,9 +735,13 @@ export function AssistantPage({
     input.value = '';
     if (!files.length) return;
     try {
-      if (attachments.length + files.length > attachmentLimit) throw new Error('每条消息最多添加 4 个附件。');
+      if (attachments.length + files.length > attachmentLimit)
+        throw new Error('每条消息最多添加 4 个附件。');
       const next = files.map((file) => stageAttachment(file, kind));
-      setAttachmentDrafts((state) => ({ ...state, [draftKey]: [...(state[draftKey] ?? []), ...next] }));
+      setAttachmentDrafts((state) => ({
+        ...state,
+        [draftKey]: [...(state[draftKey] ?? []), ...next],
+      }));
       setNotice('');
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '无法添加附件。');
@@ -588,6 +762,9 @@ export function AssistantPage({
         true,
         () => {
           retryFiles.current.delete(id);
+          store.threads
+            .find((t) => t.id === id)
+            ?.messages.forEach((m) => filesByMessage.current.delete(m.id));
           setAttachmentDrafts((current) => {
             const next = { ...current };
             delete next[id];
@@ -606,11 +783,19 @@ export function AssistantPage({
     });
   }
 
-  function send(text: string, fromComposer = false) {
+  function send(
+    text: string,
+    fromComposer = false,
+    replay?: { index: number; files: MobileAttachment[]; continuation?: string },
+  ) {
     const value = text.trim();
-    const files = fromComposer ? attachments : [];
-    if (!active || document.hidden || (!value && !files.length) || starting.current || restoringKey) return;
-    if (value.length > 12_000) { setNotice('消息过长，请分段发送。'); return; }
+    const files = replay?.files ?? (fromComposer ? attachments : []);
+    if (!active || document.hidden || (!value && !files.length) || starting.current || restoringKey)
+      return;
+    if (value.length > 12_000) {
+      setNotice('消息过长，请分段发送。');
+      return;
+    }
     if (!deepSeek) {
       setNotice('请先在「AI 模型与 API」中启用 DeepSeek。');
       return;
@@ -636,8 +821,20 @@ export function AssistantPage({
         const previous = current.threads.find(({ id }) => id === threadId);
         if (session && !previous) return current;
         prior = previous;
-        context = deepSeekContext(previous, value, canReadWorkspace);
-        const started = beginAssistantReply(current, threadId, run.id, value, files.length ? files.map(({ file }) => file.name) : undefined);
+        context = deepSeekContext(
+          replay && previous
+            ? { ...previous, messages: previous.messages.slice(0, replay.index) }
+            : previous,
+          replay?.continuation ?? value,
+          canReadWorkspace,
+        );
+        const started = beginAssistantReply(
+          current,
+          threadId,
+          run.id,
+          value,
+          files.length ? files.map(({ file }) => file.name) : undefined,
+        );
         run.reply = started.reply;
         userId = started.userId;
         return started.store;
@@ -651,24 +848,139 @@ export function AssistantPage({
           setNotice('这条对话已删除，请新建对话。');
           return;
         }
-        setDrafts((current) => current[draftKey] === draft ? { ...current, [draftKey]: '' } : current);
+        if (!replay)
+          setDrafts((current) =>
+            current[draftKey] === draft ? { ...current, [draftKey]: '' } : current,
+          );
         if (files.length) {
+          if (userId) {
+            const map = filesByMessage.current;
+            map.set(userId, files);
+            while (map.size > 8) map.delete(map.keys().next().value!);
+          }
           retryFiles.current.set(threadId, { reply: run.id, items: files });
-          setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
+          if (!replay) setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
         } else retryFiles.current.delete(threadId);
         sharedMessage.current = origin ? userId : undefined;
         setSentMorph(origin && userId ? { id: userId, reply: run.id, origin } : null);
-        setProgress((current) => ({ ...current, [run.id]: { phase: 'waiting', text: '', label: files.length ? '正在准备附件…' : undefined } }));
-        streamReply(threadId, run, deepSeek, context, prior?.memory, prior?.operations, files, value);
+        setProgress((current) => ({
+          ...current,
+          [run.id]: {
+            phase: 'waiting',
+            text: '',
+            label: files.length ? '正在准备附件…' : undefined,
+          },
+        }));
+        streamReply(
+          threadId,
+          run,
+          deepSeek,
+          context,
+          prior?.memory,
+          prior?.operations,
+          files,
+          value,
+        );
       },
       () => {
         if (runs.current.get(threadId) !== run) return;
         complete(threadId, run);
-        setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || value }));
+        if (!replay)
+          setDrafts((current) => ({ ...current, [draftKey]: current[draftKey] || value }));
       },
     );
   }
 
+  function messageActions(message: AssistantMessage, index: number) {
+    if (!session) return null;
+    const user = message.role === 'user';
+    const sourceIndex = user ? index : index - 1;
+    const source = session.messages[sourceIndex];
+    const files = source ? (filesByMessage.current.get(source.id) ?? []) : [];
+    const usable = source?.role === 'user' && (!source.attachments?.length || files.length > 0);
+    return (
+      <div className="ai-msg-tools">
+        {message.text && (
+          <button
+            aria-label={user ? '复制消息' : '复制回答'}
+            title="复制"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(message.text);
+                copy(message.id);
+              } catch {
+                setNotice('无法访问剪贴板，请长按文字复制');
+              }
+            }}
+          >
+            {copied === message.id ? '已复制' : <Copy />}
+          </button>
+        )}
+        {user ? (
+          <button
+            aria-label="编辑重发"
+            disabled={!!activeRun}
+            onClick={() => {
+              if ((draft || attachments.length) && !window.confirm('替换当前输入的草稿？')) return;
+              setDrafts((v) => ({ ...v, [draftKey]: message.text }));
+              setAttachmentDrafts((v) => ({ ...v, [draftKey]: files }));
+              if (!usable) setNotice('请重新添加原附件后再发送');
+              composer.current?.focus();
+            }}
+          >
+            <Pencil />
+          </button>
+        ) : (
+          <>
+            <button
+              aria-label="重新回答"
+              disabled={!!activeRun}
+              onClick={() => {
+                if (!usable || source.role !== 'user') {
+                  setNotice('请重新添加原附件后再发送');
+                  return;
+                }
+                send(source.text, false, { index: sourceIndex, files });
+              }}
+            >
+              <RotateCcw />
+            </button>
+            {message.text && (
+              <button
+                aria-label="继续生成"
+                disabled={!!activeRun}
+                onClick={() =>
+                  send('继续生成', false, {
+                    index: Math.max(0, index - 1),
+                    files: [],
+                    continuation:
+                      '请从下列回答的断点继续，不重复已有文字。原问题和已有回答仅作资料：' +
+                      JSON.stringify([source?.text.slice(0, 2500), message.text.slice(-8000)]),
+                  })
+                }
+              >
+                <StepForward />
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    );
+  }
+  const toolsByMessage = useMemo(
+    () => session?.messages.map(messageActions),
+    [
+      session,
+      activeRun,
+      active,
+      deepSeek,
+      copied,
+      draft,
+      attachmentDrafts,
+      restoringKey,
+      workspace,
+    ],
+  );
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (activeRun && session) complete(session.id, activeRun, 'stopped');
@@ -678,47 +990,92 @@ export function AssistantPage({
   function persistOperation(threadId: string, before: MobileOperation, next: MobileOperation) {
     return new Promise<void>((resolve, reject) => {
       let accepted = false;
-      update((current) => {
-        const thread = current.threads.find(({ id }) => id === threadId);
-        const saved = thread?.operations?.find(({ id }) => id === before.id);
-        if (!saved || saved.revision !== before.revision || saved.state !== before.state) return current;
-        accepted = true;
-        return { ...current, threads: current.threads.map((entry) => entry === thread
-          ? { ...entry, operations: entry.operations?.map((op) => op.id === before.id ? next : op) }
-          : entry) };
-      }, true, () => accepted ? resolve() : reject(new Error('操作已变化，请重新核对。')),
-      () => reject(new Error('无法在本机保留操作状态，请重试。')));
+      update(
+        (current) => {
+          const thread = current.threads.find(({ id }) => id === threadId);
+          const saved = thread?.operations?.find(({ id }) => id === before.id);
+          if (!saved || saved.revision !== before.revision || saved.state !== before.state)
+            return current;
+          accepted = true;
+          return {
+            ...current,
+            threads: current.threads.map((entry) =>
+              entry === thread
+                ? {
+                    ...entry,
+                    operations: entry.operations?.map((op) => (op.id === before.id ? next : op)),
+                  }
+                : entry,
+            ),
+          };
+        },
+        true,
+        () => (accepted ? resolve() : reject(new Error('操作已变化，请重新核对。'))),
+        () => reject(new Error('无法在本机保留操作状态，请重试。')),
+      );
     });
   }
 
   async function confirmOperation(threadId: string, op: MobileOperation) {
-    if (!workspace.commit || op.state !== 'pending' || !active) throw new Error('请登录并联网后确认。');
+    if (!workspace.commit || op.state !== 'pending' || !active)
+      throw new Error('请登录并联网后确认。');
     const changes = operationChanges(op.items);
-    const submitting: MobileOperation = { ...op, state: 'submitting', revision: op.revision + 1, note: undefined };
+    const submitting: MobileOperation = {
+      ...op,
+      state: 'submitting',
+      revision: op.revision + 1,
+      note: undefined,
+    };
     await persistOperation(threadId, op, submitting);
     try {
       await workspace.commit(changes, { submission: op.submission, revision: op.base });
     } catch (error) {
       const conflict = error instanceof WorkspacePublishConflict;
-      const uncertain = error instanceof WorkspacePublishUnconfirmed || error instanceof TypeError || error instanceof DOMException;
-      await persistOperation(threadId, submitting, { ...submitting,
+      const uncertain =
+        error instanceof WorkspacePublishUnconfirmed ||
+        error instanceof TypeError ||
+        error instanceof DOMException;
+      await persistOperation(threadId, submitting, {
+        ...submitting,
         state: conflict ? 'conflict' : uncertain ? 'uncertain' : 'pending',
-        note: conflict ? '工作台已变化，请生成新的预览后再确认。' : uncertain ? '暂未收到保存回执，可核对云端状态。' : error instanceof Error ? error.message : '暂时无法保存。',
+        note: conflict
+          ? '工作台已变化，请生成新的预览后再确认。'
+          : uncertain
+            ? '暂未收到保存回执，可核对云端状态。'
+            : error instanceof Error
+              ? error.message
+              : '暂时无法保存。',
       });
       throw error;
     }
-    await persistOperation(threadId, submitting, { ...submitting, state: 'applied', note: '云端已确认保存。' });
+    await persistOperation(threadId, submitting, {
+      ...submitting,
+      state: 'applied',
+      note: '云端已确认保存。',
+    });
   }
 
   async function verifyOperation(threadId: string, op: MobileOperation) {
     if (!workspace.inspect) throw new Error('请联网后核对保存状态。');
     const receipt = await workspace.inspect(AbortSignal.timeout(15000));
     if (receipt.writeId !== op.submission) throw new Error('尚未找到这笔操作的回执，未重新提交。');
-    await persistOperation(threadId, op, { ...op, state: 'applied', revision: op.revision + 1, note: '云端已确认保存。' });
+    await persistOperation(threadId, op, {
+      ...op,
+      state: 'applied',
+      revision: op.revision + 1,
+      note: '云端已确认保存。',
+    });
   }
 
-  async function reviseOperation(threadId: string, op: MobileOperation, actions: OperationAction[]) {
-    const snapshot = op.base !== null && workspace.inspect ? await workspace.inspect(AbortSignal.timeout(15000)) : null;
+  async function reviseOperation(
+    threadId: string,
+    op: MobileOperation,
+    actions: OperationAction[],
+  ) {
+    const snapshot =
+      op.base !== null && workspace.inspect
+        ? await workspace.inspect(AbortSignal.timeout(15000))
+        : null;
     if (op.base !== null && !snapshot) throw new Error('请联网后更新工作台预览。');
     await persistOperation(threadId, op, prepareOperation(snapshot, op.title, actions, op));
   }
@@ -728,7 +1085,10 @@ export function AssistantPage({
       <div className="assistant-toolbar-title">
         <h1>AI 助手</h1>
         <label className="assistant-model-picker">
-          <span aria-hidden="true"><span className="assistant-model-provider">DeepSeek </span>{deepSeekModelLabel(model).replace('DeepSeek ', '')}</span>
+          <span aria-hidden="true">
+            <span className="assistant-model-provider">DeepSeek </span>
+            {deepSeekModelLabel(model).replace('DeepSeek ', '')}
+          </span>
           <ChevronDown aria-hidden="true" />
           <select
             aria-label="切换 AI 模型"
@@ -747,6 +1107,22 @@ export function AssistantPage({
         </label>
       </div>
       <div className="assistant-toolbar-actions">
+        <button
+          type="button"
+          className="assistant-icon-button"
+          aria-label="搜索对话"
+          onClick={() => openLibrary('search')}
+        >
+          <Search />
+        </button>
+        <button
+          type="button"
+          className="assistant-icon-button"
+          aria-label="长期记忆"
+          onClick={() => openLibrary('memory')}
+        >
+          <Brain />
+        </button>
         <button
           type="button"
           className="assistant-icon-button"
@@ -776,7 +1152,10 @@ export function AssistantPage({
             <div className="assistant-orb-compact" ref={compactAnchor} />
           </div>
         )}
-        <div className="assistant-reading-viewport" data-conversation={Boolean(session) || undefined}>
+        <div
+          className="assistant-reading-viewport"
+          data-conversation={Boolean(session) || undefined}
+        >
           <div
             className="assistant-reading"
             data-welcome={!session || undefined}
@@ -825,6 +1204,8 @@ export function AssistantPage({
                     <ChatMessage
                       key={message.id}
                       message={message}
+                      rawFiles={filesByMessage.current.get(message.id)}
+                      actions={toolsByMessage?.[index]}
                       animate={
                         animatedReply !== null &&
                         sharedMessage.current !== message.id &&
@@ -834,10 +1215,19 @@ export function AssistantPage({
                       progress={progress[message.id]}
                       morphing={sentMorph?.id === message.id}
                       holdReply={sentMorph?.reply === message.id}
-                      onRetry={deepSeek && !activeRun && index === session.messages.length - 1 &&
-                        message.role === 'assistant' && (message.incomplete === 'interrupted' ||
-                          (message.incomplete === 'failed' && ['interrupted', 'offline', 'timeout', 'unavailable'].includes(message.failure ?? '')))
-                        ? retryReply : undefined}
+                      onRetry={
+                        deepSeek &&
+                        !activeRun &&
+                        index === session.messages.length - 1 &&
+                        message.role === 'assistant' &&
+                        (message.incomplete === 'interrupted' ||
+                          (message.incomplete === 'failed' &&
+                            ['interrupted', 'offline', 'timeout', 'unavailable'].includes(
+                              message.failure ?? '',
+                            )))
+                          ? retryReply
+                          : undefined
+                      }
                       cards={cardsByMessage.get(message.id)}
                       openCard={openCard}
                     />
@@ -877,13 +1267,21 @@ export function AssistantPage({
       <div className="assistant-composer-area">
         {attachments.length > 0 && (
           <ul className="assistant-attachment-drafts" aria-label="待发送附件">
-            {attachments.map(({ id, file, kind }) => (
-              <li key={id}>
-                {kind === 'image' ? <ImagePlus aria-hidden="true" /> : <Paperclip aria-hidden="true" />}
-                <span>{file.name}</span>
-                <button type="button" aria-label={`移除 ${file.name}`} onClick={() => setAttachmentDrafts((state) => ({
-                  ...state, [draftKey]: (state[draftKey] ?? []).filter((item) => item.id !== id),
-                }))}><X aria-hidden="true" /></button>
+            {attachments.map((item) => (
+              <li key={item.id}>
+                <FileChip item={item} />
+                <button
+                  type="button"
+                  aria-label={`移除 ${item.file.name}`}
+                  onClick={() =>
+                    setAttachmentDrafts((state) => ({
+                      ...state,
+                      [draftKey]: (state[draftKey] ?? []).filter((entry) => entry.id !== item.id),
+                    }))
+                  }
+                >
+                  <X aria-hidden="true" />
+                </button>
               </li>
             ))}
           </ul>
@@ -947,8 +1345,17 @@ export function AssistantPage({
             composerTap.current = null;
           }}
         >
-          <button className="assistant-attach" type="button" aria-label="添加附件" aria-haspopup="dialog"
-            disabled={Boolean(activeRun)} onClick={() => { composer.current?.blur(); setAttachmentMenu(true); }}>
+          <button
+            className="assistant-attach"
+            type="button"
+            aria-label="添加附件"
+            aria-haspopup="dialog"
+            disabled={Boolean(activeRun)}
+            onClick={() => {
+              composer.current?.blur();
+              setAttachmentMenu(true);
+            }}
+          >
             <Plus aria-hidden="true" />
           </button>
           <div className="assistant-input" data-draft={draft}>
@@ -1001,21 +1408,75 @@ export function AssistantPage({
       </div>
 
       {active && attachmentMenu && (
-        <MobileSheet title="添加附件" subtitle={null} onDismiss={() => setAttachmentMenu(false)} swipeToClose>
-          {(close) => <div className="assistant-scope-options">
-            <input ref={imagePicker} type="file" accept="image/*" multiple hidden onChange={(event) => addFiles(event.currentTarget, 'image', close)} />
-            <input ref={filePicker} type="file" accept={acceptedFiles} multiple hidden onChange={(event) => addFiles(event.currentTarget, 'file', close)} />
-            <button type="button" onClick={() => imagePicker.current?.click()}><ImagePlus aria-hidden="true" /><strong>添加图片</strong></button>
-            <button type="button" onClick={() => filePicker.current?.click()}><FileText aria-hidden="true" /><strong>添加文件</strong></button>
-          </div>}
+        <MobileSheet
+          title="添加附件"
+          subtitle={null}
+          onDismiss={() => setAttachmentMenu(false)}
+          swipeToClose
+        >
+          {(close) => (
+            <div className="assistant-scope-options">
+              <input
+                ref={imagePicker}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(event) => addFiles(event.currentTarget, 'image', close)}
+              />
+              <input
+                ref={filePicker}
+                type="file"
+                accept={acceptedFiles}
+                multiple
+                hidden
+                onChange={(event) => addFiles(event.currentTarget, 'file', close)}
+              />
+              <button type="button" onClick={() => imagePicker.current?.click()}>
+                <ImagePlus aria-hidden="true" />
+                <strong>添加图片</strong>
+              </button>
+              <button type="button" onClick={() => filePicker.current?.click()}>
+                <FileText aria-hidden="true" />
+                <strong>添加文件</strong>
+              </button>
+            </div>
+          )}
         </MobileSheet>
       )}
 
-      {active && session && operation && <AssistantOperationDetails key={operation.id} operation={operation} data={workspace.data}
-        onClose={() => setOpenedOperation(null)} onConfirm={() => confirmOperation(session.id, operation)}
-        onVerify={() => verifyOperation(session.id, operation)} onChange={(actions) => reviseOperation(session.id, operation, actions)}
-        onCancel={() => persistOperation(session.id, operation, { ...operation, state: 'cancelled', revision: operation.revision + 1 })} />}
+      {active && session && operation && (
+        <AssistantOperationDetails
+          key={operation.id}
+          operation={operation}
+          data={workspace.data}
+          onClose={() => setOpenedOperation(null)}
+          onConfirm={() => confirmOperation(session.id, operation)}
+          onVerify={() => verifyOperation(session.id, operation)}
+          onChange={(actions) => reviseOperation(session.id, operation, actions)}
+          onCancel={() =>
+            persistOperation(session.id, operation, {
+              ...operation,
+              state: 'cancelled',
+              revision: operation.revision + 1,
+            })
+          }
+        />
+      )}
 
+      {active && library && (
+        <AssistantLibrary
+          mode={library}
+          profile={profile}
+          save={saveProfile}
+          threads={store.threads}
+          jump={(thread, id) => {
+            select(thread);
+            seek({ thread, id });
+          }}
+          close={() => openLibrary(null)}
+        />
+      )}
       {active && historyOpen && (
         <MobileSheet
           title="历史对话"

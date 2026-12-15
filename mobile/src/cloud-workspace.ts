@@ -1,3 +1,4 @@
+import { guardAssistantTimes } from './agenda-planning';
 import { splitSpans } from '../../supabase/functions/workbench-reminders/spans';
 import { scheduleIdentity } from '../../src/domain/records';
 import { useEffect, useRef, useState } from 'react';
@@ -159,6 +160,7 @@ export function useCloudWorkspace(
       if (operation && operation.revision !== null && latest.revision !== operation.revision)
         throw new WorkspacePublishConflict('预览后工作台已更新，请重新核对改动。');
       const logical = restore ?? applyWorkspaceChanges(latest.data, changes);
+      if (operation && !restore) guardAssistantTimes(changes, activeData(logical));
       const schedules = splitSpans(logical.schedules);
       const originals = new Set(logical.schedules.map((s) => s.id));
       const seen = new Set(logical.schedules.map(scheduleIdentity));

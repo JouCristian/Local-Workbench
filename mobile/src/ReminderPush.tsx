@@ -1,4 +1,4 @@
-import { IosSwitch } from './IosSwitch';
+import { Bell, BellOff } from 'lucide-react';
 import { useState, useEffect, useRef } from 'react';
 import { requireClient } from './cloud-auth';
 export function useReminderPush(uid?: string) {
@@ -186,7 +186,22 @@ export function ReminderPush({
       <div className="rem-push-row" aria-busy={busy}>
         <span>系统通知</span>
         {supported && active !== undefined ? (
-          <IosSwitch label="系统通知" checked={active} onChange={toggle} />
+          <button
+            className="ai-bell"
+            role="switch"
+            aria-label="系统通知"
+            aria-checked={active}
+            onClick={() => toggle(!active)}
+          >
+            <span>
+              <BellOff />
+              已关闭
+            </span>
+            <span>
+              <Bell />
+              已开启
+            </span>
+          </button>
         ) : (
           <span>{supported ? '核实中…' : '未支持'}</span>
         )}

@@ -1,3 +1,4 @@
+import { guardAssistantTimes } from './agenda-planning';
 import { z } from 'zod';
 import { addDays } from '../../src/domain/dates';
 import {
@@ -238,6 +239,7 @@ export function prepareOperation(
   if (items.length > 250) throw new Error('本组改动影响超过 250 条记录，请分批处理。');
   const result: Data = applyWorkspaceChanges(data, operationChanges(items));
   const active = activeData(result);
+  guardAssistantTimes(operationChanges(items), active);
   for (const { table, action, id } of items) {
     if (action === 'restore' && !active[table].some((row) => row.id === id))
       throw new Error('请先恢复所属项目。');

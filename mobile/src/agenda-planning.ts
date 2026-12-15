@@ -111,3 +111,49 @@ export function conflictText(proposed: Schedule[], existing: Schedule[]) {
     '。可调整时间，或再次确认保存。'
   );
 }
+
+export function guardAssistantTimes(
+  changes: WorkspaceChange[],
+  result: import('../../src/domain/model').Data,
+) {
+  const ids = new Set(
+    changes.flatMap((c) => ('record' in c && c.table === 'schedules' ? [c.record.id] : [])),
+  );
+  if (!ids.size) return;
+  const conflict = conflictText(
+    result.schedules.filter((s) => ids.has(s.id)),
+    result.schedules,
+  );
+  if (!conflict) return;
+  const hint = conflict.split('。可调整')[0];
+  const changed = result.schedules.filter((s) => ids.has(s.id));
+  for (const row of changed) {
+    const range = bounds(row);
+    if (!range || row.completed_at || !conflictText([row], result.schedules)) continue;
+    const duration = range[1] - range[0];
+    if (!duration) continue;
+    let next = range[0];
+    const occupied = result.schedules
+      .filter((s) => s.id !== row.id && !s.completed_at)
+      .flatMap((s) => {
+        const slot = bounds(s);
+        return slot ? [slot] : [];
+      })
+      .sort((a, b) => a[0] - b[0]);
+    for (const [start, end] of occupied) {
+      if (start >= next + duration) break;
+      if (next < end || next === start) next = Math.max(end, start + 60000);
+    }
+    const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+    if (next > range[0] && stamp(next + duration).startsWith(row.date))
+      throw Error(
+        hint +
+          '。同一天可考虑 ' +
+          stamp(next) +
+          '–' +
+          stamp(next + duration).slice(-5) +
+          '，固定时间需先询问用户。',
+      );
+  }
+  throw Error(hint + '。请改用空闲时段。');
+}

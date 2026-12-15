@@ -213,6 +213,22 @@ export async function checkLiveAssistant(browser, origin, options) {
     ), [['13px', 'none', true], ['13px', 'none', true]]);
     await headerModel.selectOption('deepseek-v4-pro');
     const firstId = (await read()).activeId;
+    await button('长期记忆').tap()
+    const memory=page.getByRole('dialog',{name:'长期记忆'})
+    await memory.getByLabel('记忆内容').fill('我喜欢简洁回复')
+    await button('添加记忆').tap()
+    await button('编辑记忆').tap()
+    await memory.getByLabel('记忆内容').fill('我喜欢表格')
+    await button('保存记忆').tap()
+    await memory.getByText('我喜欢表格').waitFor()
+    await button('关闭详情').tap()
+    await memory.waitFor({state:'hidden'})
+    await button('搜索对话').tap()
+    await page.getByLabel('搜索历史消息').fill('第一条')
+    await page.locator('.ai-hit').first().tap()
+    await page.locator('.ai-library').waitFor({state:'detached'})
+    await button('编辑重发').tap()
+    assert.equal(await field.inputValue(),'第一条真实对话')
     await send('第二个问题');
     await page
       .getByRole('article', { name: 'DeepSeek 回复' })
@@ -220,6 +236,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       .getByText('这是真实链路测试回复。')
       .waitFor();
     await button('发送消息').waitFor();
+    assert(requests.at(-1).input.messages[0].content.includes("我喜欢表格"));
     assert.deepEqual(
       requests.at(-1).input.messages.filter(({ role }) => role !== 'system').map(({ content }) => content),
       ['第一条真实对话', '这是真实链路测试回复。', '第二个问题'],
@@ -229,6 +246,12 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(requests.at(-1).input.stream, true);
     assert.equal(await page.locator('.assistant-card').count(), 0);
 
+    await page.locator('.assistant-reply').nth(1).getByRole('button',{name:'重新回答'}).tap()
+    await page.locator('.assistant-reply').nth(2).locator('.ai-msg-tools').waitFor()
+    assert.equal(requests.at(-1).input.messages.at(-1).content,'第二个问题')
+    await page.locator('.assistant-reply').nth(2).getByRole('button',{name:'继续生成'}).tap()
+    await page.locator('.assistant-reply').nth(3).locator('.ai-msg-tools').waitFor()
+    assert.match(requests.at(-1).input.messages.at(-1).content,/断点继续/)
     await send('等待后停止');
     await button('停止生成').tap();
     await page.getByText('已停止 · 回复未完成', { exact: true }).waitFor();
@@ -282,6 +305,14 @@ export async function checkLiveAssistant(browser, origin, options) {
       { name: '说明.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 fixture') },
     ]);
     await attachmentSheet.waitFor({ state: 'detached' });
+    await button('截图.png').tap()
+    await page.locator('dialog[open].ai-preview img').waitFor()
+    await button('关闭预览').tap()
+    await page.locator('dialog[open].ai-preview').waitFor({state:'detached'})
+    await button('计划.txt').tap()
+    await page.locator('dialog[open].ai-preview pre').getByText('工作台文件内容').waitFor()
+    await button('关闭预览').tap()
+    await page.locator('dialog[open].ai-preview').waitFor({state:'detached'})
     assert.equal(uploads, 0);
     assert.equal(requests.length, beforeFiles);
     await button('发送消息').tap();

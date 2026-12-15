@@ -1,0 +1,317 @@
+.schedule-heading button.schedule-month-link:focus,
+.schedule-month-link:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.schedule-month-link {
+  -webkit-tap-highlight-color: transparent;
+}
+.assistant-toolbar-actions .assistant-icon-button {
+  width: clamp(34px, 10.4vw, 44px);
+}
+@media (max-width: 460px) {
+  .assistant-toolbar-title .assistant-model-provider {
+    display: none;
+  }
+  .assistant-toolbar-title:has(.assistant-model-picker) {
+    gap: 4px;
+  }
+}
+@media (max-width: 360px) {
+  .assistant-toolbar-title h1:first-child {
+    font-size: 17px;
+  }
+  .assistant-toolbar-title .assistant-model-picker {
+    padding: 0;
+    gap: 1px;
+  }
+}
+.ai-library {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ai-library form,
+.ai-library-toggle,
+.ai-fact,
+.ai-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ai-library form {
+  padding: 0 10px 0 14px;
+  border-radius: 16px;
+  background: var(--fill-press);
+  transition: box-shadow 0.3s;
+}
+.ai-library form:focus-within {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.ai-library input {
+  border: 0;
+  outline: none;
+  background: none;
+  min-width: 0;
+  flex: 1;
+  font-size: 16px;
+  color: inherit;
+  height: 46px;
+}
+.ai-library p,
+.ai-hit span {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.ai-results {
+  max-height: min(44dvh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ai-results:empty {
+  display: none;
+}
+.ai-library button:not(.me-switch),
+.ai-msg-tools button,
+.ai-preview button,
+.assistant-page button.ai-file {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  min-width: 36px;
+  padding: 0;
+  font-size: 13px;
+}
+.ai-library svg,
+.ai-msg-tools svg {
+  width: 17px;
+  height: 17px;
+}
+.ai-results .ai-hit,
+.ai-fact {
+  width: 100%;
+  padding: 12px 0 !important;
+  border-bottom: 1px solid var(--border-strong) !important;
+  animation: wb-rise 0.36s var(--ease-ios-decel);
+}
+.ai-results .ai-hit {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  text-align: left;
+}
+.ai-hit strong {
+  color: var(--text-primary);
+  font-size: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-hit span,
+.ai-fact span {
+  overflow-wrap: anywhere;
+}
+.ai-hit mark {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+  border-radius: 4px;
+}
+.ai-fact span {
+  flex: 1;
+}
+.ai-fact button:last-child svg {
+  color: #fa6868;
+}
+.ai-msg-tools {
+  display: flex;
+  align-items: center;
+  animation: wb-rise 0.4s var(--ease-ios-decel);
+}
+.ai-msg-tools button {
+  color: var(--assistant-muted);
+  border-radius: 12px;
+  transition:
+    color 0.22s,
+    transform 0.25s;
+}
+.ai-msg-tools button:active,
+.ai-library button:not(.me-switch):active {
+  color: var(--accent);
+  transform: scale(0.92);
+}
+.ai-msg-tools svg {
+  width: 15px;
+}
+.assistant-user .ai-msg-tools {
+  justify-content: flex-end;
+}
+.assistant-user:has(.ai-msg-tools) p {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+}
+.assistant-page button.ai-file {
+  color: inherit;
+  min-width: 0;
+  gap: 6px;
+  max-width: 100%;
+}
+.ai-file img {
+  width: 38px;
+  height: 38px;
+  object-fit: cover;
+  border-radius: 9px;
+}
+dialog.ai-preview {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: 94vw;
+  height: 82dvh;
+  border: none;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 20px;
+  padding: 14px;
+}
+dialog.ai-preview[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ai-preview::backdrop {
+  background: #0009;
+  backdrop-filter: blur(12px);
+  animation: ai-dim 0.32s;
+}
+.ai-preview header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-preview :is(img, iframe, pre) {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  object-fit: contain;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-preview a {
+  color: var(--accent);
+  text-align: center;
+}
+.ai-bell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr;
+  border: 0;
+  border-radius: 24px;
+  padding: 0;
+  background: var(--fill-press);
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  transition: transform 0.28s var(--ease-ios-decel);
+}
+.ai-bell:active {
+  transform: scale(0.95);
+}
+.ai-bell span {
+  grid-area: 1/1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: center;
+  padding: 0 16px;
+  height: 42px;
+}
+.ai-bell svg {
+  width: 18px;
+  height: 18px;
+}
+.ai-bell span + span {
+  background: var(--accent);
+  color: white;
+  clip-path: circle(0 at 24% 50%);
+  transition: clip-path 0.52s var(--ease-ios-decel);
+}
+.ai-bell[aria-checked='true'] span + span {
+  clip-path: circle(105% at 24% 50%);
+}
+.ai-ring,
+.ai-bell[aria-checked='true'] span + span svg {
+  transform-origin: 50% 16%;
+  animation: ai-ring 0.86s var(--ease-ios-standard);
+}
+@keyframes ai-ring {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  20% {
+    transform: rotate(-22deg);
+  }
+  38% {
+    transform: rotate(17deg);
+  }
+  55% {
+    transform: rotate(-11deg);
+  }
+  74% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes ai-dim {
+  from {
+    opacity: 0;
+  }
+}
+.assistant-reply-text .ai-thinking {
+  display: inline-block;
+  background: linear-gradient(
+      105deg,
+      var(--text-secondary) 35%,
+      var(--text-primary) 50%,
+      var(--text-secondary) 65%
+    )
+    100% 0/280% 100%;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation:
+    ai-sheen 1.9s linear infinite,
+    wb-rise 0.35s var(--ease-ios-decel);
+}
+@keyframes ai-sheen {
+  to {
+    background-position: -55% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-ring,
+  .ai-bell *,
+  .ai-msg-tools,
+  .ai-hit,
+  .ai-fact,
+  .assistant-reply-text .ai-thinking {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.ai-ring, .ai-bell *, .ai-msg-tools, .ai-hit, .ai-fact, .ai-thinking) {
+  animation: none !important;
+  transition: none !important;
+}
