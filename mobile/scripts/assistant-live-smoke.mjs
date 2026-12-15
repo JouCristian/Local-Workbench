@@ -32,6 +32,7 @@ export async function checkLiveAssistant(browser, origin, options) {
   const context = await browser.newContext({ ...options, serviceWorkers: 'block' });
   const requests = [];
   const imageRequests = [];
+  let releaseBackground;const background=new Promise(resolve=>releaseBackground=resolve);
   let releaseHold;
   const heldReply = new Promise((resolve) => {
     releaseHold = resolve;
@@ -62,6 +63,7 @@ export async function checkLiveAssistant(browser, origin, options) {
         await route.fulfill({ json: { choices: [{ message: { content }, finish_reason: 'stop' }] } });
         return;
       }
+      if (prompt==='后台生成验证')await background;
       if (prompt === '等待后停止') await heldReply;
       const priorAttempts = requests.filter(({ input }) => input.messages.at(-1).content === prompt).length;
       const body =
@@ -151,6 +153,7 @@ export async function checkLiveAssistant(browser, origin, options) {
       .waitFor();
     assert.equal(await key.inputValue(), '');
     await model.selectOption('deepseek-v4-pro');
+    await page.evaluate(()=>{document.addEventListener('animationstart',e=>{if(e.target.matches('.me-ai-notice'))window.noticeAnimated=true})})
     await key.fill(fixtureKey);
     await button('测试并启用').tap();
     await page.getByText('DeepSeek 已启用').waitFor();
@@ -159,7 +162,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await button('移除密钥').waitFor();
     const success = page.getByText('连接通过，可以返回 AI 助手开始对话。', { exact: true });
     await success.waitFor();
-    assert(await success.evaluate((element) => element.getAnimations().length > 0));
+    assert(await success.evaluate((element) => window.noticeAnimated||element.getAnimations().length > 0));
     await success.waitFor({ state: 'detached', timeout: 8000 });
     assert(
       await button('测试并启用').isDisabled(),
@@ -302,6 +305,17 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert.equal(requests.length,previousRequests+1)
     assert.equal(await page.locator('.assistant-reply').count(),2)
     assert.equal(requests.at(-1).input.messages.at(-1).content,'第二个问题')
+    await send('后台生成验证')
+    await button('停止生成').waitFor()
+    await page.locator('.tab-link[data-tab="today"]').tap()
+    await page.locator('main:not([data-transition])').waitFor()
+    await page.waitForTimeout(750)
+    releaseBackground()
+    await page.waitForTimeout(500)
+    await page.locator('.tab-link[data-tab="assistant"]').tap()
+    await page.locator('.assistant-reply').last().getByText('这是真实链路测试回复。').waitFor()
+    assert.equal(requests.filter(({input})=>input.messages.at(-1).content==='后台生成验证').length,1)
+    await page.locator('main:not([data-transition])').waitFor()
     await send('等待后停止');
     await button('停止生成').tap();
     await page.getByText('已停止 · 回复未完成', { exact: true }).waitFor();

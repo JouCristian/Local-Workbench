@@ -335,6 +335,7 @@ export async function runAssistantAgent({
   onDelta: (text: string) => void;
   onTool: (label: string) => void;
 }) {
+  const attachments=Array.isArray(history.at(-1)?.content)
   const read = Boolean(workspace.inspect);
   const memory = { ...saved };
   const operations = new Map(
@@ -517,14 +518,14 @@ export async function runAssistantAgent({
         messages,
         signal,
         (delta) => {
-          if (read && !queried && !changes.size && !acceptedOrdinaryReply) return;
+          if (!attachments && read && !queried && !changes.size && !acceptedOrdinaryReply) return;
           hasVisibleText ||= Boolean(delta.trim());
           onDelta(delta);
         },
         {
           maxTokens: 4096,
           tools: available,
-          toolChoice: read && (round === 0 || repairing) ? 'required' : 'auto',
+          toolChoice: read && ((round === 0&&!attachments) || repairing) ? 'required' : 'auto',
           buffered,
         },
       );

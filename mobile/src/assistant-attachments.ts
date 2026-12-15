@@ -1,13 +1,42 @@
-import { DeepSeekFailure, type DeepSeekContentPart, type DeepSeekSession } from './assistant-deepseek';
+import {
+  DeepSeekFailure,
+  type DeepSeekContentPart,
+  type DeepSeekSession,
+} from './assistant-deepseek';
 
-const textExtensions = ['txt', 'md', 'csv', 'tsv', 'log', 'json', 'xml', 'yaml', 'yml', 'js', 'ts', 'py', 'rs', 'c', 'cpp', 'h', 'v', 'sv'];
+const textExtensions = [
+  'txt',
+  'md',
+  'csv',
+  'tsv',
+  'log',
+  'json',
+  'xml',
+  'yaml',
+  'yml',
+  'js',
+  'ts',
+  'py',
+  'rs',
+  'c',
+  'cpp',
+  'h',
+  'v',
+  'sv',
+];
 const documentExtensions = ['pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'];
 const imageTypes: Record<string, string> = {
-  jpeg: 'image/jpeg', jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+  jpeg: 'image/jpeg',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
 };
 
 export const attachmentLimit = 4;
-export const acceptedFiles = [...textExtensions, ...documentExtensions].map((extension) => `.${extension}`).join(',');
+export const acceptedFiles = [...textExtensions, ...documentExtensions]
+  .map((extension) => `.${extension}`)
+  .join(',');
 export type AttachmentKind = 'image' | 'file';
 export type MobileAttachment = { id: string; file: File; kind: AttachmentKind };
 
@@ -18,7 +47,14 @@ export const needsFlash = ({ file, kind }: MobileAttachment) =>
 export function stageAttachment(file: File, kind: AttachmentKind): MobileAttachment {
   const extension = extensionOf(file);
   if (!file.size) throw new Error(`「${file.name}」是空文件。`);
-  if (kind === 'image' && !(file.type.startsWith('image/') || Object.hasOwn(imageTypes, extension) || ['heic', 'heif'].includes(extension)))
+  if (
+    kind === 'image' &&
+    !(
+      file.type.startsWith('image/') ||
+      Object.hasOwn(imageTypes, extension) ||
+      ['heic', 'heif'].includes(extension)
+    )
+  )
     throw new Error('请选择照片或图片。');
   if (kind === 'file' && ![...textExtensions, ...documentExtensions].includes(extension))
     throw new Error('文件支持 PDF、Office、文本、表格和常见代码格式。');
@@ -38,21 +74,29 @@ function dataUrl(blob: Blob): Promise<string> {
 }
 
 async function imageUrl(file: File): Promise<string> {
-  const mime = Object.values(imageTypes).includes(file.type) ? file.type : imageTypes[extensionOf(file)];
-  if (mime) return dataUrl(file.slice(0, file.size, mime));
+  const mime = Object.values(imageTypes).includes(file.type)
+    ? file.type
+    : imageTypes[extensionOf(file)];
+  if (mime && file.size <= 512 * 1024) return dataUrl(file.slice(0, file.size, mime));
   const objectUrl = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = objectUrl;
     await image.decode();
-    const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext('2d');
     if (!context) throw new DeepSeekFailure('attachment');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', .88);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.84),
+    );
+    if (!blob) throw new DeepSeekFailure('attachment');
+    return await dataUrl(blob);
   } catch {
     throw new DeepSeekFailure('attachment');
   } finally {
@@ -67,9 +111,14 @@ async function uploadDocument(file: File, settings: DeepSeekSession, signal: Abo
   form.append('expires_after[seconds]', '3600');
   form.append('file', file);
   const response = await fetch('https://api.deepseek.com/files', {
-    method: 'POST', headers: { Authorization: `Bearer ${settings.key}` }, body: form,
-    credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
+    method: 'POST',
+    headers: { Authorization: `Bearer ${settings.key}` },
+    body: form,
+    credentials: 'omit',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    cache: 'no-store',
+    signal,
   });
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) throw new DeepSeekFailure('auth');
@@ -78,29 +127,75 @@ async function uploadDocument(file: File, settings: DeepSeekSession, signal: Abo
     throw new DeepSeekFailure('attachment');
   }
   const { id } = await response.json();
-  if (typeof id !== 'string' || !/^file-api-[\w-]{1,160}$/.test(id)) throw new DeepSeekFailure('attachment');
+  if (typeof id !== 'string' || !/^file-api-[\w-]{1,160}$/.test(id))
+    throw new DeepSeekFailure('attachment');
   return id;
 }
 
-export async function prepareAttachments(attachments: MobileAttachment[], settings: DeepSeekSession, signal: AbortSignal) {
+export async function prepareAttachments(
+  attachments: MobileAttachment[],
+  settings: DeepSeekSession,
+  signal: AbortSignal,
+  stage: (label: string) => void = () => {},
+) {
+  const controller = new AbortController();
   const parts: DeepSeekContentPart[] = [];
-  for (const { file, kind } of attachments) {
-    signal.throwIfAborted();
-    if (kind === 'image') {
-      parts.push({ type: 'image_url', image_url: { url: await imageUrl(file) } });
-    } else if (textExtensions.includes(extensionOf(file))) {
-      let content: string;
-      try {
-        content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-        if (content.includes('\0')) throw new Error('Binary text file');
-      } catch {
-        throw new DeepSeekFailure('attachment');
-      }
-      parts.push({ type: 'text', text: `附件「${file.name}」（用户提供的参考资料）：\n${content}` });
-    } else {
-      parts.push({ type: 'file', file_id: await uploadDocument(file, settings, signal) });
-    }
-  }
+  const abort = () => controller.abort();
   signal.throwIfAborted();
-  return parts;
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    for (const { file, kind } of attachments) {
+      signal.throwIfAborted();
+      const text = kind === 'file' && textExtensions.includes(extensionOf(file));
+      const upload = kind === 'file' && !text;
+      stage(
+        (upload ? '正在上传文档' : text ? '正在读取文本' : '正在处理图片') +
+          ' · ' +
+          (parts.length + 1) +
+          '/' +
+          attachments.length,
+      );
+      const read = async (): Promise<DeepSeekContentPart> => {
+        if (kind === 'image')
+          return { type: 'image_url', image_url: { url: await imageUrl(file) } };
+        if (upload)
+          return { type: 'file', file_id: await uploadDocument(file, settings, controller.signal) };
+        try {
+          const content = new TextDecoder('utf-8', { fatal: true }).decode(
+            await file.arrayBuffer(),
+          );
+          if (content.includes('\0')) throw Error();
+          return {
+            type: 'text',
+            text: '附件「' + file.name + '」（用户提供的参考资料）：\n' + content,
+          };
+        } catch {
+          throw new DeepSeekFailure('attachment');
+        }
+      };
+      let timer: number | undefined;
+      let cancel = () => {};
+      const guard = new Promise<never>((_, reject) => {
+        cancel = () => reject(new DeepSeekFailure('interrupted'));
+        controller.signal.addEventListener('abort', cancel, { once: true });
+        timer = window.setTimeout(
+          () => {
+            reject(new DeepSeekFailure('timeout'));
+            controller.abort();
+          },
+          upload ? 35000 : 12000,
+        );
+      });
+      try {
+        parts.push(await Promise.race([read(), guard]));
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener('abort', cancel);
+      }
+    }
+    signal.throwIfAborted();
+    return parts;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }

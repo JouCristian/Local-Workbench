@@ -271,6 +271,7 @@ const ChatMessage = memo(function ChatMessage({
 export function createAssistantCache() {
   return {
     plan: '' as string,
+    runs: new Map<string, AssistantRun>(),
     drafts: {} as Record<string, string>,
     files: {} as Record<string, MobileAttachment[]>,
     previews: new Map<string, MobileAttachment[]>(),
@@ -352,7 +353,7 @@ export function AssistantPage({
   } | null>(null);
   const sharedMessage = useRef<string | undefined>(undefined);
   const [notice, setNotice] = useState('');
-  const runs = useRef(new Map<string, AssistantRun>());
+  const runs = useRef(cache.runs);
   const starting = useRef<string | null>(null);
   const disposed = useRef(false);
   const compactAnchor = useRef<HTMLDivElement>(null);
@@ -389,7 +390,11 @@ export function AssistantPage({
     setOpenedOperation(id);
   }, []);
   useEffect(() => {
-    if (active && planning) cache.plan = '';
+    if (active && cache.plan) {
+      if (session) select(null);
+      setPlanning(cache.plan);
+      cache.plan = '';
+    }
   }, [active, planning, cache]);
   const phase = activeRun && progress[activeRun.id]?.phase;
   const readingArea = useAssistantScroll(active, session?.id);
@@ -484,25 +489,12 @@ export function AssistantPage({
   }, [storageKey]);
 
   useEffect(() => {
-    if (!active) {
-      interruptAll();
-      return;
-    }
-    const onVisibility = () => {
-      if (document.hidden) interruptAll();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
+    // Tab changes and brief OS backgrounding do not cancel a live stream.
     window.addEventListener('pagehide', interruptAll);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      window.removeEventListener('pagehide', interruptAll);
-    };
-    // Storage and requests remain scoped to this mounted account.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, storageKey]);
+    return () => window.removeEventListener('pagehide', interruptAll);
+  }, [storageKey]);
 
   useEffect(() => {
-    if (!active) return;
     function sync(event: StorageEvent) {
       if (event.key !== storageKey || inMemoryOnly.current) return;
       const incoming = readAssistantStore(storageKey);
@@ -683,6 +675,10 @@ export function AssistantPage({
       }, 45);
     };
     async function respond() {
+      function stage(label: string) {
+        if (current())
+          setProgress((v) => ({ ...v, [run.id]: { phase: 'waiting', text: '', label } }));
+      }
       const history: DeepSeekMessage[] = files.length
         ? [
             ...context.slice(0, -1),
@@ -690,11 +686,12 @@ export function AssistantPage({
               role: 'user',
               content: [
                 { type: 'text', text: prompt || '请查看我添加的附件。' },
-                ...(await prepareAttachments(files, settings, controller.signal)),
+                ...(await prepareAttachments(files, settings, controller.signal, stage)),
               ],
             },
           ]
         : context;
+      if (files.length) stage('正在等待 DeepSeek 分析附件…');
       const saved = readProfile(profileKey);
       let remembered = false;
       return runAssistantAgent({
@@ -1089,7 +1086,7 @@ export function AssistantPage({
   );
 
   useEffect(() => {
-    if (!planning || !active || restoringKey) return;
+    if (!planning || !active || restoringKey || session) return;
     const timer = setTimeout(() => {
       if (document.hidden) return;
       if (!deepSeek) {
@@ -1100,7 +1097,7 @@ export function AssistantPage({
       setPlanning('');
     }, 800);
     return () => clearTimeout(timer);
-  }, [active, planning, restoringKey, deepSeek?.key, deepSeek?.model]);
+  }, [active, planning, restoringKey, deepSeek?.key, deepSeek?.model, session?.id]);
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (planning) {

@@ -14,7 +14,7 @@ import {
   UserRound,
   CalendarPlus,
   Sparkles,
-  Clock3,
+  Coffee,
 } from 'lucide-react';
 import {
   dayDistance,
@@ -392,20 +392,24 @@ export function Workbench({
       </section>
 
       {free && (
-        <button className="wb-free workbench-open" onClick={() => plan(true)}>
-          <Clock3 />
-          <span>
-            <small>下一段空闲时间</small>
-            <strong>
-              {free.start} – {free.end}
-            </strong>
-          </span>
-          <span>
-            {free.minutes >= 60 ? Math.floor(free.minutes / 60) + '小时' : ''}
-            {free.minutes % 60 ? (free.minutes % 60) + '分钟' : ''}
-          </span>
-          <ChevronRight />
-        </button>
+        <section className="workbench-section" aria-labelledby="wb-free-heading">
+          <h2 id="wb-free-heading">下一段空闲时间</h2>
+          <button className="wb-free workbench-next workbench-open" onClick={() => plan(true)}>
+            <span className="wb-coffee">
+              <Coffee aria-hidden="true" />
+            </span>
+            <span className="workbench-next-copy">
+              <strong>
+                {free.start} – {free.end}
+              </strong>
+              <span className="workbench-row-note">
+                可安排 {free.minutes >= 60 ? Math.floor(free.minutes / 60) + ' 小时 ' : ''}
+                {free.minutes % 60 ? (free.minutes % 60) + ' 分钟' : ''}
+              </span>
+            </span>
+            <ChevronRight aria-hidden="true" />
+          </button>
+        </section>
       )}
       {planning && free && (
         <MobileSheet

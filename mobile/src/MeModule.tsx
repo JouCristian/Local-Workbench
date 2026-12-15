@@ -1495,6 +1495,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       {activeSheet === 'password' && (
         <MobileSheet
           title="修改密码"
+          subtitle="通过已绑定邮箱验证身份"
           onDismiss={() => {
             if (!busy) setActiveSheet(null);
           }}

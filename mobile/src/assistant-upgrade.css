@@ -599,3 +599,31 @@ dialog.ai-search-top {
   height: 38px;
   padding: 9px;
 }
+
+.ai-preview-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+.ai-preview-body :is(img, iframe, pre) {
+  height: 100%;
+  margin: 0;
+  transition: opacity 300ms var(--ease-ios-decel);
+}
+.ai-preview-body[aria-busy='true'] :is(img, iframe) {
+  opacity: 0;
+}
+.ai-preview-body p,
+.ai-preview-body .auth-spinner {
+  margin: auto;
+}
+.ai-preview-body .auth-spinner {
+  position: absolute;
+  inset: 0;
+  height: 28px;
+  width: 28px;
+  border-color: var(--border-strong);
+  border-top-color: var(--accent);
+}

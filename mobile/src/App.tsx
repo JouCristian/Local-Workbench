@@ -623,6 +623,9 @@ function WorkspaceShell({
     );
   }
 
+  // Retain the same keyed assistant only while a request is in flight.
+ const layers=previous?[previous,current]:[current]
+ if(assistantCache.runs.size&&!layers.some(page=>page.screen==='assistant'))layers.push({...current,screen:'assistant'})
   function renderDock(page:Route){
  return hidesDock(page)?null:<TabDock page={page} blocked={monthLayer!==null}/>
  }
@@ -668,12 +671,12 @@ function WorkspaceShell({
           edgeSwipe.current = null;
         }}
       >
-        {(previous ? [previous, current] : [current]).map((page) => {
-          const active = page === current;
+        {layers.map((page) => {
+          const active = page === current;const parked=!active&&page!==previous;
           return (
             <div
               key={page.screen}
-              ref={active ? currentLayerRef : previousLayerRef}
+              style={parked?{display:'none'}:undefined} ref={active ? currentLayerRef : parked?undefined:previousLayerRef}
               className="screen-layer"
               data-current={active || undefined}
               data-foreground={page.screen === routeTransition.foreground || undefined}
@@ -681,7 +684,7 @@ function WorkspaceShell({
               aria-hidden={active ? undefined : true}
               inert={!active}
             >
-              {layered && renderHeader(page, active)}
+              {!parked&&layered && renderHeader(page, active)}
               <div className="screen-viewport">
                 <div
                   ref={active ? currentScreenRef : undefined}
@@ -703,7 +706,7 @@ function WorkspaceShell({
                   {renderScreen(page, active)}
                 </div>
               </div>
-              {layered && renderDock(page)}
+              {!parked&&layered && renderDock(page)}
             </div>
           );
         })}

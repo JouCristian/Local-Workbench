@@ -50,10 +50,10 @@ try {
       await page.goto(server.resolvedUrls.local[0] + 'feedback-check');
       await page.getByText('正在进行',{exact:true}).waitFor()
       assert.equal(await page.getByText('提前完成').count(),0)
-      await page.getByText('下一段空闲时间').click()
+      await page.locator('.wb-free').click()
       await page.getByText('自由安排').click()
       await page.waitForFunction(()=>window.slot?.time==='12:00'&&window.slot.endTime==='23:59')
-      await page.getByText('下一段空闲时间').click()
+      await page.locator('.wb-free').click()
       await page.getByText('AI 帮忙规划').click()
       await page.waitForFunction(()=>window.promptText?.includes('12:00'))
       await page.getByRole('button',{name:'关闭撤销提示'}).click()
