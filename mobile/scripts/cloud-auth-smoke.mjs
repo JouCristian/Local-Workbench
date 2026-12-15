@@ -1214,7 +1214,7 @@ try {
   await editor.getByRole('button',{name:'仍然保存'}).click();
   await editor.waitFor({state:'detached'});
   assert.equal(stored().schedules.length,3);
-  await page.locator('.wb-toast button').click();
+  await page.locator('.wb-toast').getByRole('button',{name:'撤销',exact:true}).click();
   await page.locator('.wb-toast').filter({hasText:'已撤销'}).waitFor();
   assert.equal(stored().schedules.length,2);
   mobileWorkspaces.get(bob.id).workspace=beforeSeries;

@@ -9,8 +9,7 @@ export function FileChip({ item }: { item: MobileAttachment }) {
   const image = kind === 'image',
     pdf = /\.pdf$/i.test(file.name),
     office = /\.(docx?|pptx?|xlsx?)$/i.test(file.name);
-  const chip = useRef<HTMLButtonElement>(null),
-    dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [open, toggle] = useState(false);
   useEffect(() => {
     const src = URL.createObjectURL(
@@ -23,36 +22,28 @@ export function FileChip({ item }: { item: MobileAttachment }) {
     set(src);
     return () => URL.revokeObjectURL(src);
   }, [file]);
-  function move(out = false) {
-    const node = dialog.current!,
-      box = chip.current!.getBoundingClientRect();
-    const dx = box.x + box.width / 2 - innerWidth / 2,
-      dy = box.y + box.height / 2 - innerHeight / 2;
-    const a = node.animate(
-      [
-        {
-          transform: 'translate(' + dx + 'px,' + dy + 'px) scale(.14)',
-          opacity: 0,
-          borderRadius: '56px',
-        },
-        { transform: 'none', opacity: 1, borderRadius: '20px' },
-      ],
-      {
-        duration: calendarMotionReduced() ? 0 : out ? 310 : 490,
-        direction: out ? 'reverse' : 'normal',
-        easing: out ? 'ease-in' : 'cubic-bezier(.22,1,.36,1)',
-      },
-    );
-    if (out)
-      a.onfinish = () => {
-        node.close();
-        toggle(false);
-      };
+  function dismiss() {
+    const node = dialog.current!;
+    if (node.hasAttribute('data-closing')) return;
+    const finish = () => {
+      node.close();
+      delete node.dataset.closing;
+      toggle(false);
+    };
+    if (calendarMotionReduced()) {
+      finish();
+      return;
+    }
+    node.dataset.closing = '';
+    const exit = node
+      .getAnimations()
+      .find((a) => a instanceof CSSAnimation && a.animationName === 'assistant-delete-panel-out');
+    if (exit) void exit.finished.then(finish, finish);
+    else finish();
   }
   return (
     <>
       <button
-        ref={chip}
         type="button"
         className="ai-file"
         onClick={() => {
@@ -64,7 +55,6 @@ export function FileChip({ item }: { item: MobileAttachment }) {
           if (!image && !pdf && !office)
             void file.text().then(read, () => read('暂时无法读取文件'));
           dialog.current!.showModal();
-          move();
         }}
       >
         {image && url ? <img src={url} alt="" /> : image ? <Photo /> : <FileText />}
@@ -75,17 +65,17 @@ export function FileChip({ item }: { item: MobileAttachment }) {
         className="ai-preview"
         onCancel={(e) => {
           e.preventDefault();
-          move(true);
+          dismiss();
         }}
         onClick={(e) => {
-          if (e.target === e.currentTarget) move(true);
+          if (e.target === e.currentTarget) dismiss();
         }}
       >
         {open && (
           <>
             <header>
               <strong>{file.name}</strong>
-              <button type="button" aria-label="关闭预览" onClick={() => move(true)}>
+              <button type="button" aria-label="关闭预览" onClick={() => dismiss()}>
                 <X />
               </button>
             </header>

@@ -184,15 +184,36 @@ dialog.ai-preview {
   padding: 14px;
 }
 dialog.ai-preview[open] {
+  --delete-scale: 0.95;
+  --delete-panel-blur: 6px;
+  animation: assistant-delete-panel-in 380ms var(--ease-ios-decel) both;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.ai-preview::backdrop {
-  background: #0009;
-  backdrop-filter: blur(12px);
-  animation: ai-dim 0.32s;
+
+dialog.ai-preview[open][data-closing] {
+  animation: assistant-delete-panel-out 310ms var(--ease-ios-in-out) both;
 }
+.ai-preview::backdrop {
+  background: rgb(0 0 0 / 0.3);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: ai-dim 380ms var(--ease-ios-decel) both;
+}
+.ai-preview[data-closing]::backdrop {
+  animation: search-clear 310ms var(--ease-ios-in-out) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  dialog.ai-preview[open],
+  .ai-preview::backdrop {
+    animation: none !important;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) dialog.ai-preview[open] {
+  animation: none !important;
+}
+
 .ai-preview header strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -542,4 +563,18 @@ dialog.ai-search-top {
   color: #34c759;
   width: 18px;
   height: 18px;
+}
+
+.ai-search-top.ai-library button.ai-hit:active {
+  transform: scale(0.987);
+}
+.ai-msg-tools time {
+  color: var(--assistant-muted);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+}
+::highlight(assistant-match) {
+  background-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  color: var(--text-primary);
 }

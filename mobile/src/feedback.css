@@ -277,3 +277,17 @@
     animation: none;
   }
 }
+
+.wb-toast .wb-toast-close {
+  width: 40px;
+  min-height: 42px;
+  margin: -4px -6px -4px -12px;
+  flex: none;
+}
+.wb-toast-close svg {
+  color: var(--text-secondary);
+  transition: opacity 0.2s;
+}
+.wb-toast-close:active svg {
+  opacity: 0.55;
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Undo2, RotateCw } from 'lucide-react';
+import { Check, X, Undo2, RotateCw } from 'lucide-react';
 import type { WorkspaceView } from './cloud-workspace';
 import './feedback.css';
 export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
@@ -125,7 +125,26 @@ export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
           };
       }}
     >
-      {error ? <RotateCw /> : <Check />}
+      {error ? (
+        <RotateCw />
+      ) : undo ? (
+        <button
+          type="button"
+          className="wb-toast-close"
+          aria-label="关闭撤销提示"
+          disabled={busy}
+          onClick={() =>
+            retire(() => {
+              undo.dismiss();
+              show('');
+            })
+          }
+        >
+          <X />
+        </button>
+      ) : (
+        <Check />
+      )}
       {error ? '刷新失败' : busy ? '正在撤销…' : message || '工作台已更新'}
       {(undo || error) && (
         <button disabled={busy || (error && !!refreshing)} onClick={act}>

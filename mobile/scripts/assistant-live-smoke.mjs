@@ -265,6 +265,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert(await page.evaluate(()=>getComputedStyle(document.querySelector('.assistant-top-nav')).filter==='none' && getComputedStyle(document.querySelector('.assistant-page')).filter.includes('blur')))
     await page.locator('.ai-hit').first().tap()
     await page.locator('.ai-library').waitFor({state:'detached'})
+    await page.waitForFunction(()=>CSS.highlights?.has('assistant-match')||typeof Highlight==='undefined')
     await button('编辑重发').tap()
     assert.equal(await field.inputValue(),'第一条真实对话')
     await send('第二个问题');
@@ -292,6 +293,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await answer.getByRole('button',{name:'复制回答'}).tap()
     await answer.locator('.auth-stroke-tick').waitFor()
     assert(await page.evaluate(()=>!!window.testCopy))
+    assert.match(await answer.locator('.ai-msg-tools time').innerText(),/^\d{2}:\d{2}$/)
     const previousRequests=requests.length
     await answer.getByRole('button',{name:'重新生成'}).tap()
     await page.waitForFunction(()=>document.querySelectorAll('.assistant-reply')[1]?.getAnimations().length>0)

@@ -85,6 +85,57 @@ import {
 import './assistant.css';
 
 const AssistantMarkdown = lazy(() => import('./AssistantMarkdown'));
+function flashSearchHit(bubble: HTMLElement, match: string) {
+  const reduced = calendarMotionReduced();
+  const walker = document.createTreeWalker(bubble, NodeFilter.SHOW_TEXT);
+  const range = new Range();
+  const start = (bubble.textContent ?? '').toLowerCase().indexOf(match.toLowerCase());
+  const end = start + match.length;
+  let offset = 0;
+  let found = false;
+  if (start >= 0) {
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const next = offset + (node.nodeValue?.length ?? 0);
+      if (offset <= start && start < next) range.setStart(node, start - offset);
+      if (offset < end && end <= next) {
+        range.setEnd(node, end - offset);
+        found = true;
+        break;
+      }
+      offset = next;
+    }
+  }
+  const behavior = reduced ? 'instant' : 'smooth';
+  const area = bubble.closest('.assistant-reading');
+  if (found && area) {
+    const rect = range.getBoundingClientRect();
+    area.scrollBy({
+      top: rect.top + rect.height / 2 - area.getBoundingClientRect().top - area.clientHeight / 2,
+      behavior,
+    });
+  } else bubble.scrollIntoView({ block: 'center', behavior });
+  const base = getComputedStyle(bubble).backgroundColor;
+  const accent = getComputedStyle(bubble).getPropertyValue('--accent').trim();
+  const glow = 'color-mix(in srgb, ' + accent + ' 28%, ' + base + ')';
+  const registered = found && typeof Highlight !== 'undefined' && CSS.highlights;
+  const highlight = registered ? new Highlight(range) : null;
+  if (highlight) CSS.highlights.set('assistant-match', highlight);
+  const pulse = bubble.animate(
+    [
+      { backgroundColor: base },
+      { backgroundColor: glow, offset: 0.25 },
+      { backgroundColor: glow, offset: 0.58 },
+      { backgroundColor: base },
+    ],
+    { duration: 1550, easing: 'ease-in-out' },
+  );
+  const clear = () => {
+    if (highlight && CSS.highlights.get('assistant-match') === highlight)
+      CSS.highlights.delete('assistant-match');
+  };
+  pulse.onfinish = clear;
+  pulse.oncancel = clear;
+}
 const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit',
   minute: '2-digit',
@@ -259,7 +310,7 @@ export function AssistantPage({
   const profileKey = storageKey + ':preferences';
 
   const [library, openLibrary] = useState<'search' | null>(null);
-  const [jump, seek] = useState<{ thread: string; id: string } | null>(null);
+  const [jump, seek] = useState<{ thread: string; id: string; match: string } | null>(null);
   const [copied, copy] = useState('');
   const filesByMessage = useRef(cache.previews);
 
@@ -347,18 +398,18 @@ export function AssistantPage({
       if (!el && ++tries < 32) return;
       clearInterval(timer);
       seek(null);
-      el?.scrollIntoView({
-        block: 'center',
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-      });
-      el?.animate(
-        [
-          { backgroundColor: 'transparent' },
-          { backgroundColor: 'rgba(86,160,255,.22)' },
-          { backgroundColor: 'transparent' },
-        ],
-        { duration: 1600 },
+
+      if (!el) return;
+      const targets = Array.from(
+        el.querySelectorAll<HTMLElement>(
+          ':scope > p,.assistant-reply-bubble,.assistant-attachment-names li',
+        ),
       );
+      const target =
+        targets.find((node) =>
+          node.textContent?.toLowerCase().includes(jump.match.toLowerCase()),
+        ) ?? targets[0];
+      if (target) flashSearchHit(target, jump.match);
     }, 50);
     return () => clearInterval(timer);
   }, [active, session?.id, jump, readingArea]);
@@ -547,7 +598,7 @@ export function AssistantPage({
       const result: AssistantReply = incomplete
         ? {
             id: reply.id,
-            at: reply.at,
+            at: new Date().toISOString(),
             role: 'assistant',
             text: run.text || reply.text,
             incomplete,
@@ -672,7 +723,7 @@ export function AssistantPage({
         run.result = result;
         run.reply = {
           id: run.reply.id,
-          at: run.reply.at,
+          at: new Date().toISOString(),
           role: 'assistant',
           text: result.text,
           workspaceContext: canReadWorkspace || undefined,
@@ -1007,6 +1058,7 @@ export function AssistantPage({
             <RotateCcw />
           </button>
         )}
+        {!user && <time dateTime={message.at}>{timestamps.format(new Date(message.at))}</time>}
       </div>
     );
   }
@@ -1513,9 +1565,9 @@ export function AssistantPage({
         <AssistantLibrary
           header={header}
           threads={store.threads}
-          jump={(thread, id) => {
+          jump={(thread, id, match) => {
             select(thread);
-            seek({ thread, id });
+            seek({ thread, id, match });
           }}
           close={() => openLibrary(null)}
         />

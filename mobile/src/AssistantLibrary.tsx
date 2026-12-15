@@ -17,7 +17,7 @@ export function AssistantLibrary({
 }: {
   header: HTMLElement | null;
   threads: AssistantThread[];
-  jump: (thread: string, id: string) => void;
+  jump: (thread: string, id: string, match: string) => void;
   close: () => void;
 }) {
   const [query, type] = useState('');
@@ -104,7 +104,7 @@ export function AssistantLibrary({
     const finish = () => {
       dialog.current?.close();
       close();
-      if (hit) jump(hit.thread, hit.id);
+      if (hit) jump(hit.thread, hit.id, hit.match);
     };
     if (calendarMotionReduced()) {
       finish();
@@ -226,10 +226,7 @@ export function MemoryPage({
       },
     );
     const collapse = node.animate(
-      [
-        { height: node.getBoundingClientRect().height + 'px' },
-        { height: '0px' },
-      ],
+      [{ height: node.getBoundingClientRect().height + 'px' }, { height: '0px' }],
       {
         delay: 210,
         duration: 390,

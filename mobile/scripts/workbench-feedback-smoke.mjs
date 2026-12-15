@@ -74,6 +74,7 @@ try {
       await page.getByText('提前完成').click();
       await page.getByText('安排1', { exact: true }).waitFor();
       assert(await page.evaluate(() => window.exit));
+      await page.getByRole('button',{name:'关闭撤销提示'}).click()
       await page.waitForFunction(
         () =>
           !!document
