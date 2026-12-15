@@ -3,10 +3,11 @@ import { focusAssistantComposer, keyboardTiming } from './assistant-keyboard';
 
 // The editor is a top-layer dialog. Keep the scrollable page at its resting
 // height until WebKit has also finished the keyboard dismissal and focus pan.
-export function useMemoryViewport(password = false) {
+export function useMemoryViewport(mode: 'memory' | 'password' | 'form' | undefined) {
   useLayoutEffect(() => {
+    if (!mode) return;
     const frame = document.querySelector<HTMLElement>(
-      password ? '.app-frame' : '.app-frame[data-screen="assistant-memory"]',
+      mode !== 'memory' ? '.app-frame' : '.app-frame[data-screen="assistant-memory"]',
     );
     const vv = window.visualViewport;
     if (!frame || !vv) return;
@@ -23,7 +24,7 @@ export function useMemoryViewport(password = false) {
     function sync() {
       if (!vv || Math.abs(vv.scale - 1) > 0.01 || vv.height < 96) return;
       const focused = document.activeElement?.matches(
-        password ? '.pwd-code input, .pwd-fields input' : '.ai-memory-editor textarea',
+        mode === 'memory' ? '.ai-memory-editor textarea' : '.workbench-sheet :is(input, textarea)',
       );
       if (Math.abs(innerWidth - width) > 2) {
         width = innerWidth;
@@ -47,7 +48,7 @@ export function useMemoryViewport(password = false) {
       set('--memory-cut', cut);
     }
     sync();
-    root.dataset.memoryViewport = password ? 'password' : 'memory';
+    root.dataset.memoryViewport = mode;
     vv.addEventListener('resize', sync);
     vv.addEventListener('scroll', sync);
     window.addEventListener('resize', sync);
@@ -65,7 +66,7 @@ export function useMemoryViewport(password = false) {
       for (const name of ['--memory-motion', '--memory-height', '--memory-cut', '--memory-pan'])
         root.style.removeProperty(name);
     };
-  }, [password]);
+  }, [mode]);
 }
 
 export function useMemoryFocus<

@@ -1,3 +1,4 @@
+import { useMemoryViewport } from './use-memory-viewport';
 import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, X } from 'lucide-react';
@@ -19,7 +20,7 @@ export function MobileSheet({
   title: string;
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
-  kind?: 'password' | 'memory-editor' | 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
+  kind?: 'form' | 'password' | 'memory-editor' | 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
   sizeKey?: string;
@@ -39,6 +40,7 @@ export function MobileSheet({
   const [closing, setClosing] = useState(false);
   const height = useRef(0);
   const resizing = useRef<Animation | null>(null);
+  useMemoryViewport(kind === 'password' ? 'password' : kind === 'form' || kind === 'assistant-operation-editor' ? 'form' : undefined);
   const resizeContent = sizeKey !== undefined;
 
   useLayoutEffect(() => {

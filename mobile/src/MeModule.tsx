@@ -1403,7 +1403,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       )}
 
       {activeSheet === 'name' && (
-        <MobileSheet
+        <MobileSheet kind="form"
           title="修改账户名称"
           onDismiss={() => {
             if (!busy) setActiveSheet(null);
@@ -1447,7 +1447,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
       )}
 
       {activeSheet === 'delete' && (
-        <MobileSheet
+        <MobileSheet kind="form"
           title="注销云端账户"
           onDismiss={() => {
             if (!busy) setActiveSheet(null);

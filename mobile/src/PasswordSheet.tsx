@@ -3,7 +3,7 @@ import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
 import { MobileSheet } from './MobileSheet';
 import { useCloudAccount } from './cloud-auth';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
-import { useMemoryViewport, useMemoryFocus } from './use-memory-viewport';
+import { useMemoryFocus } from './use-memory-viewport';
 import './password-sheet.css';
 
 function PasswordInput({ name }: { name: string }) {
@@ -29,7 +29,7 @@ const pause = (ms: number) =>
 
 export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: () => void }) {
   const cloud = useCloudAccount();
-  useMemoryViewport(true);
+
   const save = useSaveFeedback();
   const grant = useRef<Grant | null>(null);
   const [verified, verify] = useState(false);

@@ -1648,6 +1648,8 @@ try {
         height: rect('.app-frame').height,
         top: rect('.app-frame').top - visualViewport.offsetTop,
         panel: rect('[data-kind="password"] .workbench-sheet-panel').bottom - visualViewport.offsetTop,
+        center: document.querySelector('.pwd-confirm') ? rect('.pwd-confirm').top + rect('.pwd-confirm').height/2 - visualViewport.offsetTop : null,
+        content: rect('[data-kind="password"] .workbench-sheet-content').bottom - visualViewport.offsetTop,
         front: rect('.pwd-confirm, .pwd-fields').bottom - visualViewport.offsetTop,
         limit: visualViewport.height
       };
@@ -1663,10 +1665,13 @@ try {
     assert.equal(after.height,before.height);
     assert.equal(after.top,before.top);
     if(otp) {
-      assert.equal(after.panel,before.panel);
+      assert.equal(after.content,before.content);
+      assert(Math.abs(before.center-before.limit/2)<1,JSON.stringify(before));
+      assert(Math.abs(after.center-after.limit/2)<1,JSON.stringify(after));
       assert.equal(await page.locator('[data-caret]').evaluate(el=>getComputedStyle(el,'::after').width),'2px');
     } else {
-      assert(after.panel <= after.limit + 1, JSON.stringify(after));
+      assert.equal(after.panel,before.panel);
+      assert(after.content <= after.limit + 1, JSON.stringify(after));
       assert.equal(await field.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
     }
     assert(after.front <= after.limit + 1, JSON.stringify(after));

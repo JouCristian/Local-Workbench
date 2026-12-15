@@ -233,7 +233,8 @@ export async function checkLiveAssistant(browser, origin, options) {
     assert(await memoryFrame.evaluate((el,h)=>{
       const rect=el.getBoundingClientRect()
       const panel=document.querySelector('[data-kind="memory-editor"] .workbench-sheet-panel').getBoundingClientRect()
-      return el.offsetHeight===h && Math.abs(rect.top-100)<2 && Math.abs(panel.bottom-100-visualViewport.height)<3
+      return el.offsetHeight===h && Math.abs(rect.top-100)<2 && Math.abs(panel.bottom-100-h)<3 &&
+        Math.abs(document.querySelector('[data-kind="memory-editor"] .workbench-sheet-content').getBoundingClientRect().bottom-100-visualViewport.height)<3
     },resting),'keyboard moves only the editor')
     await page.evaluate(()=>{
       delete visualViewport.height

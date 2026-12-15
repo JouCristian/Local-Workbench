@@ -490,26 +490,7 @@ dialog.ai-search-top {
   transition: none;
 }
 
-:root[data-memory-viewport] .app-frame[data-screen='assistant-memory'],
-:root[data-memory-viewport] dialog.workbench-sheet[data-kind='memory-editor'] {
-  inset: var(--memory-pan) 0 auto;
-  height: var(--memory-height);
-}
-.app-frame[data-screen='assistant-memory'] .screen {
-  overflow-anchor: none;
-}
-:root[data-memory-viewport] .workbench-sheet[data-kind='memory-editor'] .workbench-sheet-panel {
-  translate: 0 calc(-1 * var(--memory-cut));
-  max-height: calc(100% - var(--memory-cut) - 12px);
-  transition:
-    translate var(--memory-motion, 360ms ease),
-    max-height var(--memory-motion, 360ms ease);
-}
-:root[data-memory-viewport]
-  .workbench-sheet[data-kind='memory-editor'][data-closing]
-  .workbench-sheet-panel {
-  translate: 0 0;
-}
+.app-frame[data-screen="assistant-memory"] .screen { overflow-anchor:none; }
 .ai-memory-row[data-retiring] {
   overflow: clip;
   min-height: 0;

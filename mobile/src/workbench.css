@@ -686,3 +686,24 @@
 .wb-plan{display:grid;gap:10px}
 .wb-plan button{background:var(--fill-press);min-height:60px}
 .wb-plan button:active{transform:scale(.98)}
+
+/* The sheet surface stays anchored while its scrollable content clears the keyboard. */
+:root[data-memory-viewport] .app-frame[data-screen]:not([data-assistant-viewport]),
+:root[data-memory-viewport] dialog.workbench-sheet[data-kind] {
+  inset: var(--memory-pan) 0 auto;
+  height: var(--memory-height);
+}
+:root[data-memory-viewport] .workbench-sheet:is([data-kind='password'],[data-kind='memory-editor'],[data-kind='form'],[data-kind='assistant-operation-editor']) .workbench-sheet-panel {
+  box-sizing: border-box;
+  padding-bottom: var(--memory-cut, 0px);
+  transition: padding-bottom var(--memory-motion, 360ms ease);
+}
+:root[data-memory-viewport] dialog.workbench-sheet[data-kind='password'] .workbench-sheet-panel:has(.pwd-confirm) {
+  padding-bottom: 0;
+}
+:root[data-memory-viewport]:is([data-reduced-motion],[data-page-transition='off']) .workbench-sheet .workbench-sheet-panel {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-memory-viewport] .workbench-sheet .workbench-sheet-panel { transition:none !important; }
+}

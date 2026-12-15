@@ -187,7 +187,7 @@ export function MemoryPage({
   adding: boolean;
   finish: () => void;
 }) {
-  useMemoryViewport();
+  useMemoryViewport('memory');
   const list = useRef<HTMLDivElement>(null);
   const [retiring, retire] = useState<string | null>(null);
   const key = scopedDemoKey(deepSeekHistoryKey, accountId) + ':preferences';
