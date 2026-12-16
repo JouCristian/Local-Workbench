@@ -704,6 +704,39 @@ pub async fn cloud_sync_upload(app: tauri::AppHandle, session: String) -> Result
     outcome
 }
 
+#[tauri::command]
+pub async fn cloud_recycle(
+    app: tauri::AppHandle,
+    session: String,
+    command: String,
+    tickets: Vec<String>,
+) -> Result<Value> {
+    if !matches!(command.as_str(), "list" | "restore" | "purge") || tickets.len() > 250 {
+        return Err("无效的回收站操作".into());
+    }
+    let account = accounts::lease(&app, &session).await?;
+    let service = app.state::<CloudSync>();
+    let _operation = service.1.lock().await;
+    if synchronize(&app, &account, &service).await?.phase != "ready" {
+        return Err("请先启用自动同步并退出示例模式".into());
+    }
+    let target = target(&account)?.ok_or("未关联云端账户")?;
+    let cloud = Cloud::load()?;
+    let token = service
+        .ensure_access_token(&app, &account, &cloud, &target.link.cloud_user_id)
+        .await?;
+    let response = cloud_accounts::send(
+        cloud
+            .request(Method::POST, "/rest/v1/rpc/workbench_bin", Some(&token))
+            .json(&json!({"command":command,"tickets":tickets})),
+    )
+    .await?;
+    if !response.status().is_success() {
+        return Err("操作未完成，请刷新并检查重复记录、关联项目和阶段".into());
+    }
+    cloud_accounts::read(response).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

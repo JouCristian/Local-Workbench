@@ -1,3 +1,4 @@
+import {bufferMinutes} from './planning-rules';
 import { onDay } from './agenda-planning';
 import { z } from 'zod';
 import { addDays, dayDistance, localDate } from '../../src/domain/dates';
@@ -118,7 +119,7 @@ const operationTools = [
   ),
   tool(
     'prepare_operation',
-    `准备确认卡，禁止直接写入。支持五类记录的新建、修改、删除，项目和任务可归档恢复。变更仅提交字段补丁。支持 key 或 ref 做同组关系。表字段：${JSON.stringify(businessFields)}。日程 period 为 anytime/morning/afternoon/evening/exact，事件 kind 为 event/rest；任务 status 为 todo/doing/done，priority 为 low/medium/high。准确的日期使用YYYY-MM-DD，时刻使用HH:mm。`,
+    `准备确认卡，禁止直接写入。支持五类记录的新建、修改、删除，项目和任务可归档恢复。变更仅提交字段补丁。支持 key 或 ref 做同组关系。表字段：${JSON.stringify(businessFields)}。日程 period 为 anytime/morning/afternoon/evening/exact，事件 kind 为 event/rest；任务 status 为 todo/doing/done，priority 为 low/medium/high，紧急设 high 且 urgency=urgent。estimated_minutes、leave_minutes 使用分钟数字符串。place 是地点，address 是地址。alerts 为逗号分隔的提前分钟数字符串，可选1440,60,30,15,5,0,-1，0为开始，-1为结束未完成，空串关闭，null跟随默认。准确的日期使用YYYY-MM-DD，时刻使用HH:mm。`,
     prepareInput,
   ),
   tool(
@@ -352,7 +353,7 @@ export async function runAssistantAgent({
   const messages: DeepSeekMessage[] = [
     {
       role: 'system',
-      content: `${system}\n${mode}\n${JSON.stringify({ today, nowTime, read_local: read, profile, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, memory: read ? memory : { intent: memory.intent }, operations: [...operations.values()].slice(-12).map(summary) })}`,
+      content: `${system}自动规划时各日程间至少留 ${bufferMinutes()} 分钟，优先处理紧急和高优先级任务，按预计耗时排入空档，避免重复安排。课表、海报等图片需逐项核对日期和地点，缺少关键信息请先询问。批量识别时按原图逐项核对、合并重复项，在回答中列出待核实项，不把不确定的信息写入草稿。长回答用 Markdown 二级标题分节。\n${mode}\n${JSON.stringify({ today, nowTime, read_local: read, profile, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, memory: read ? memory : { intent: memory.intent }, operations: [...operations.values()].slice(-12).map(summary) })}`,
     },
     ...history,
   ];

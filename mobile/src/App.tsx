@@ -1,3 +1,5 @@
+import {ReplyLinks} from './ReplyLinks';
+import {AgendaDetail} from './AgendaDetail';
 import {HomeLayout} from './Dashboard';
 import {MemoryPage} from './AssistantLibrary';
 import { WorkspaceFeedback } from './WorkspaceFeedback';
@@ -302,6 +304,7 @@ function WorkspaceShell({
   const [monthLayer, setMonthLayer] = useState<'open' | 'closing' | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const monthDay = useRef<string | undefined>(undefined);
+  const [linkedTask,linkTask]=useState<import('../../src/domain/model').Task>();
   const [editTarget, setEditTarget] = useState<EditorTarget>();
   const [editorBusy, setEditorBusy] = useState(false);
   const scheduleScroll = useRef<{ date: string; top: number } | null>(null);
@@ -364,7 +367,7 @@ function WorkspaceShell({
   const backHref = backLink(route);
 
   function workbenchRoute(page: Route, target: WorkbenchSubscreen, projectId?: string, taskId?: string) {
-    const origin = page.screen === 'today' || page.fromWorkbench ? 'today' : 'schedule';
+    const origin = page.screen==='assistant'||page.fromAssistant?'assistant':page.screen === 'today' || page.fromWorkbench ? 'today' : 'schedule';
     return workbenchLink(target, page.date, origin, projectId ?? page.projectId, taskId);
   }
 
@@ -383,6 +386,7 @@ function WorkspaceShell({
   }
 
   function backLink(page: Route) {
+    if(page.fromAssistant)return tabLinks.assistant;
     if (page.screen === 'month') return scheduleLink(page.date);
     if (isWorkbenchSubscreen(page.screen)) {
       if (page.screen !== 'project-stages' && page.projectId) return workbenchRoute(page, 'project-stages');
@@ -468,7 +472,7 @@ function WorkspaceShell({
               await workspace.commit(changes);
             }}
             onSaved={(day) => {
-              if (page.projectId || page.fromWorkbench || day === page.date) history.back();
+              if (page.fromAssistant||page.projectId || page.fromWorkbench || day === page.date) history.back();
               else location.replace(scheduleLink(day));
             }}
           />
@@ -491,6 +495,8 @@ function WorkspaceShell({
       case 'assistant-memory':return <MemoryPage key={credentialScope} accountId={demoUid} adding={active&&addingMemory} finish={()=>setAddingMemory(false)}/>;
       case 'assistant':
         return (
+          <ReplyLinks.Provider value={{tasks:workspace.data?.tasks??[],task:linkTask,schedule:(day,time)=>openEditor({...page,date:day??today},{table:'schedules',time})}}>
+          {active&&linkedTask&&workspace.data&&<AgendaDetail open={{kind:'deadline',item:linkedTask}} data={workspace.data} allData={workspace.allData} demo={workspace.phase==='demo'} commit={workspace.phase==='ready'?workspace.commit:undefined} onDismiss={()=>linkTask(undefined)} onEdit={target=>openEditor(page,target)} onPlans={id=>{location.hash=workbenchRoute(page,'task-schedules',undefined,id)}} setNotice={()=>workspace.retry?.()}/>}
           <AssistantPage
             key={demoUid ?? 'demo'}
             active={active}
@@ -503,7 +509,7 @@ function WorkspaceShell({
             model={deepSeekModel}
             onModelChange={changeModel}
             workspace={workspace}
-          />
+          /></ReplyLinks.Provider>
         );
       case 'me':
         return (

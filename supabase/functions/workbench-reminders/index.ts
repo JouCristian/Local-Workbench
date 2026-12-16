@@ -118,13 +118,13 @@ Deno.serve(async (req) => {
       if (!s) continue;
       s.schedules = joinSpans(s.schedules);
       const muted = new Set(marks.map((x) => x.slot));
-      const rows = reminders(s, now).filter((r) => !muted.has(r.slot));
+      const rows = reminders(s, now,s.defaults??undefined).filter((r) => !muted.has(r.slot));
       const day = new Date(now).toISOString().slice(0, 10);
       const candidates = rows
         .filter(
           (r) => r.trigger >= wall(new Date(d.since_at), d.zone) && now - r.trigger < 86400000,
         )
-        .filter((r) => !d.sent.includes(r.slot + ':' + r.late))
+        .filter((r) => !d.sent.includes(r.sendKey??(r.slot + ':' + r.late)))
         .slice(0, 4);
       const digest = hour === 8 ? '早间计划' : hour === 21 ? '晚间回顾' : '';
       const includeDigest = digest && !d.sent.includes(day + digest);
@@ -176,7 +176,7 @@ Deno.serve(async (req) => {
           kind === 'schedule'
             ? row?.late
               ? '日程已结束'
-              : '日程即将开始'
+              : (row?.reason??'日程即将开始')
             : (kind === 'project' ? '项目' : '任务') + (row?.late ? '已逾期' : '即将截止');
         const period: Record<string, string> = {
           morning: '上午',
@@ -227,7 +227,7 @@ Deno.serve(async (req) => {
           await devices().delete().match(match);
           break;
         } else if (response.ok) {
-          if (row) delivered.push(row.slot + ':' + row.late);
+          if (row) delivered.push(row.sendKey??(row.slot + ':' + row.late));
           if (includeDigest && !delivered.includes(day + digest)) delivered.push(day + digest);
           await devices()
             .update({ sent: [...new Set([...d.sent, ...delivered])].slice(-512) })

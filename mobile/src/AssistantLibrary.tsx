@@ -1,7 +1,7 @@
 import { useMemoryViewport, useMemoryFocus } from './use-memory-viewport';
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { Trash2, Search, Pencil, X, Brain } from 'lucide-react';
-import { type Profile, readProfile } from './assistant-profile';
+import { type Profile, readProfile, describe, categories, type MemoryMeta } from './assistant-profile';
 import { deepSeekHistoryKey, type AssistantThread } from './assistant-conversations';
 import { scopedDemoKey } from './demo-storage';
 import { MobileSheet } from './MobileSheet';
@@ -277,7 +277,7 @@ export function MemoryPage({
       {profile.items.map((text) => (
         <div key={text} className="ai-memory-row" data-retiring={retiring === text || undefined}>
           <div className="ai-fact">
-            <span>{text}</span>
+            <span>{text}<small style={{display:'block',fontSize:11,opacity:.65,marginTop:5}}>{memoryCaption(describe(profile,text))}</small></span>
             <button aria-label="编辑记忆" onClick={() => edit(text)}>
               <Pencil />
             </button>
@@ -303,7 +303,7 @@ export function MemoryPage({
           {(dismiss) => (
             <MemoryEditor
               initial={editing ?? ''}
-              save={(value) => {
+              meta={editing?describe(profile,editing):undefined} save={(value,category,locked) => {
                 const current = readProfile(key);
                 if (editing && !current.items.includes(editing)) return '该记忆已更新，请重新打开';
                 if (current.items.includes(value) && value !== editing) return '已经有这条记忆了';
@@ -311,6 +311,7 @@ export function MemoryPage({
                 if (
                   !persist({
                     ...current,
+                    meta:[...current.meta?.filter(m=>m.text!==editing)??[],{...(editing?describe(current,editing):{source:'手动' as const,created:new Date().toISOString()}),category,locked,text:value}],
                     items: editing
                       ? current.items.map((t) => (t === editing ? value : t))
                       : [value, ...current.items],
@@ -333,7 +334,7 @@ export function MemoryPage({
           onSettled={(confirmed) => {
             if (confirmed) {
               const current = readProfile(key);
-              persist({ ...current, items: current.items.filter((t) => t !== deleting) }, deleting);
+              persist({ ...current,meta:current.meta?.filter(m=>m.text!==deleting), items: current.items.filter((t) => t !== deleting) }, deleting);
             }
             remove(null);
           }}
@@ -343,7 +344,12 @@ export function MemoryPage({
   );
 }
 
-function MemoryEditor({ initial, save }: { initial: string; save: (value: string) => string }) {
+function memoryCaption(m:MemoryMeta){
+const time=(t?:string)=>t?new Date(t).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'}):'暂无记录'
+return m.category+' · '+m.source+(m.locked?' · 已锁定':'')+' · 创建 '+time(m.created)+' · 最近使用 '+time(m.used)
+}
+function MemoryEditor({ initial, save,meta }: { initial: string;meta?:MemoryMeta; save: (value: string,category:MemoryMeta['category'],locked:boolean) => string }) {
+const [category,choose]=useState<MemoryMeta['category']>(meta?.category??'个人信息'),[locked,lock]=useState(meta?.locked??false)
   const input = useMemoryFocus();
   const [text, type] = useState(initial);
   const [error, report] = useState('');
@@ -352,9 +358,11 @@ function MemoryEditor({ initial, save }: { initial: string; save: (value: string
       className="ai-memory-editor"
       onSubmit={(e) => {
         e.preventDefault();
-        report(save(text.trim()));
+        report(save(text.trim(),category,locked));
       }}
     >
+      <div className="ai-library-toggle">分类<select value={category} onChange={e=>choose(e.target.value as MemoryMeta['category'])}>{categories.map(c=><option key={c}>{c}</option>)}</select></div>
+      <div className="ai-library-toggle">禁止 AI 修改<IosSwitch label="禁止 AI 修改" checked={locked} onChange={lock}/></div>
       <textarea
         ref={input}
         aria-label="记忆内容"

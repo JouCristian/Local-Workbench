@@ -1,3 +1,4 @@
+import {Priority} from './Planning';
 import { useReminders, scheduleSlot, executionLabel } from './Reminders';
 import { useRef, useState } from 'react';
 import { formatDate, progress, scheduleTime } from '../../src/domain/dates';
@@ -251,6 +252,8 @@ export function AgendaDetail({
                   <dd>{stage.title}</dd>
                 </div>
               )}
+            {'period' in detail&&<>{(detail.place||detail.address)&&<div><dt>地点</dt><dd><a className="map-link" href={'https://maps.apple.com/?daddr='+encodeURIComponent(detail.address||detail.place||'')} target="_blank" rel="noopener noreferrer">{[detail.place,detail.address].filter(Boolean).join(' · ')} ↗</a></dd></div>}{detail.leave_minutes&&<div><dt>出发提醒</dt><dd>提前 {detail.leave_minutes} 分钟</dd></div>}</>}
+            {isTask(detail)&&<div><dt>优先级</dt><dd><Priority task={detail}/></dd></div>}
             </dl>
             {detail.notes && <p className="agenda-notes">{detail.notes}</p>}
             {open.kind === 'project' && (

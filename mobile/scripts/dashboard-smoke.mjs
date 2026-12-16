@@ -116,7 +116,35 @@ try {
       await cur.locator('.me-home').waitFor();
       assert.equal(await cur.getByRole('link', { name: '首页布局' }).count(), 0);
       assert.equal(requests, 1);
-      console.log(engine.name(), 'dashboard PASS');
+      await page.getByRole('link', { name: '日程', exact: true }).click();
+      const axis = cur.locator('[data-agenda-committed] .agenda-axis');
+      await axis.waitFor();
+      await page.locator('main:not([data-transition])').waitFor();
+      const delta = await axis.evaluate(async (el) => {
+        const anchor = 420,
+          before = el.getBoundingClientRect();
+        function touch(type, d) {
+          const event = new Event(type, { bubbles: true, cancelable: true });
+          Object.defineProperty(event, 'touches', {
+            value: d
+              ? [
+                  { clientX: 180, clientY: anchor - d },
+                  { clientX: 180, clientY: anchor + d },
+                ]
+              : [],
+          });
+          el.dispatchEvent(event);
+        }
+        touch('touchstart', 50);
+        touch('touchmove', 75);
+        touch('touchend', 0);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const after = el.getBoundingClientRect();
+        return [after.height / before.height, after.top + (anchor - before.top) * 1.5 - anchor];
+      });
+      assert.equal(delta[0], 1.5);
+      assert(Math.abs(delta[1]) < 2, JSON.stringify(delta));
+      console.log(engine.name(), 'dashboard and pinch PASS');
     } finally {
       await browser.close();
     }

@@ -1,7 +1,7 @@
 import * as provider from '../mobile/src/assistant-deepseek';
 import { runAssistantAgent } from '../mobile/src/assistant-agent';
 import { it, expect, vi } from 'vitest';
-import { canRemember } from '../mobile/src/assistant-profile';
+import { canRemember, addFact, describe } from '../mobile/src/assistant-profile';
 import {
   prepareOperation,
   operationChanges,
@@ -18,7 +18,7 @@ it('自动记忆只接收本轮用户原文中的稳定偏好', () => {
     expect(canRemember(s, prompt)).toBe(false);
   expect(canRemember('明天开会', '明天开会')).toBe(false);
 });
-it('AI 预览和保存均阻止精确日程重叠，允许首尾相接', () => {
+it('AI 预览和保存均阻止精确日程重叠，仅关闭缓冲后允许首尾相接', () => {
   const action = (key: string, start_time: string, end_time: string): OperationAction => ({
     action: 'create',
     table: 'schedules',
@@ -33,11 +33,22 @@ it('AI 预览和保存均阻止精确日程重叠，允许首尾相接', () => {
   );
   expect(() => prepareOperation({ data, revision: 1 }, '重叠', [b])).toThrow(/重叠/);
   expect(() => prepareOperation(null, '批量', [a, b])).toThrow(/重叠/);
-  expect(() => prepareOperation(null, '相邻', [a, action('c', '10:00', '11:00')])).not.toThrow();
-  const changes = operationChanges(prepareOperation(null, '并发', [b]).items);
-  expect(() => guardAssistantTimes(changes, applyWorkspaceChanges(data, changes))).toThrow(
-    /10:00–11:01/,
+  expect(() => prepareOperation(null, '默认', [a, action('c', '10:00', '11:00')])).toThrow(
+    /间隔不足/,
   );
+  expect(() =>
+    prepareOperation(null, '留足间隔', [a, action('c', '10:10', '11:00')]),
+  ).not.toThrow();
+  vi.stubGlobal('localStorage', { getItem: () => '0' });
+  try {
+    expect(() => prepareOperation(null, '相邻', [a, action('c', '10:00', '11:00')])).not.toThrow();
+    const changes = operationChanges(prepareOperation(null, '并发', [b]).items);
+    expect(() => guardAssistantTimes(changes, applyWorkspaceChanges(data, changes))).toThrow(
+      /10:00–11:01/,
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('模型工具可记录偏好，关闭自动记忆后不向模型提供写入工具', async () => {
@@ -78,4 +89,13 @@ it('模型工具可记录偏好，关闭自动记忆后不向模型提供写入�
   } finally {
     mock.mockRestore();
   }
+});
+
+it('锁定的长期记忆不被同一项偏好的更新覆盖', () => {
+  const first = '请记住我的起床时间是七点',
+    next = '请记住我的起床时间是八点';
+  const p = addFact({ auto: true, items: [] }, first);
+  expect(addFact(p, next).items).toEqual([next]);
+  const locked = { ...p, meta: [{ ...describe(p, first), locked: true }] };
+  expect(addFact(locked, next)).toBe(locked);
 });

@@ -62,11 +62,11 @@ type Item = z.infer<typeof operationItem>;
 export const businessFields: Record<Table, readonly string[]> = {
   projects: ['title', 'notes'],
   stages: ['title', 'project_id', 'start_date', 'end_date'],
-  tasks: ['title', 'notes', 'status', 'priority', 'due_date', 'due_time', 'project_id', 'stage_id'],
+  tasks: ['title', 'notes', 'status', 'priority','urgency','estimated_minutes', 'due_date', 'due_time', 'project_id', 'stage_id'],
   schedules: [
     'title',
     'notes',
-    'task_id',
+    'task_id','place','address','leave_minutes','alerts',
     'date',
     'period',
     'start_time',
@@ -232,6 +232,9 @@ export function prepareOperation(
     if (table === 'schedules' && action === 'create' && !next.title && next.task_id)
       next.title =
         created.get(next.task_id)?.title ?? data.tasks.find(({ id }) => id === next.task_id)?.title;
+    if(table==='tasks'&&next.priority!=='high'&&next.urgency==='urgent'){
+      if(fields.urgency==='urgent')next.priority='high';else next.urgency=null
+    }
     const after = schemas[table].parse(next);
     if (action === 'create') created.set(target, after);
     add(table, target, key, action, before, after);
@@ -239,7 +242,7 @@ export function prepareOperation(
   if (items.length > 250) throw new Error('本组改动影响超过 250 条记录，请分批处理。');
   const result: Data = applyWorkspaceChanges(data, operationChanges(items));
   const active = activeData(result);
-  guardAssistantTimes(operationChanges(items), active);
+  guardAssistantTimes(operationChanges(items), active,data);
   for (const { table, action, id } of items) {
     if (action === 'restore' && !active[table].some((row) => row.id === id))
       throw new Error('请先恢复所属项目。');

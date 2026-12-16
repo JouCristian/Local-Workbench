@@ -1,3 +1,4 @@
+import {AlertChoices} from './Planning';
 import { useMemo, useState } from 'react';
 import { ArrowRight, ChevronRight, ClipboardList } from 'lucide-react';
 import { actionNames, changedFields, fieldNames, tableNames } from '../../src/domain/agent';
@@ -97,6 +98,8 @@ export function AssistantOperationDetails({
   }, [data, operation.items]);
   const showCancelSave = cancelArmed && activeDraft && !cancelFeedback.phase;
   function value(field: string, text: string | null | undefined) {
+    if(field==='urgency'&&text==='urgent')return '紧急';
+    if(field==='alerts')return text==null?'跟随默认':text?text.split(',').map(x=>x==='-1'?'结束未完成':x==='0'?'开始时':'提前 '+x+' 分钟').join('、'):'不提醒';
     if (!text) return '未设置';
     if (field === 'archived_at') return '已归档';
     if (field === 'completed_at') return '已执行';
@@ -276,7 +279,7 @@ export function AssistantOperationDetails({
                         const content = Object.hasOwn(action.fields ?? {}, field)
                           ? action.fields?.[field]
                           : row?.after?.[field];
-                        const set = (text: string) =>
+                        const set = (text: string|null) =>
                           setEdits(
                             (current) =>
                               current?.map((entry, i) =>
@@ -285,16 +288,18 @@ export function AssistantOperationDetails({
                                       ...entry,
                                       fields: {
                                         ...entry.fields,
+                                        ...(field==='urgency'&&text==='urgent'?{priority:'high'}:field==='priority'&&text!=='high'?{urgency:null}:{}),
                                         [field]:
-                                          text || (field === 'notes' || field === 'title' ? '' : null),
+                                          field==='alerts'?text:text || (['notes','title','address','place'].includes(field) ? '' : null),
                                       },
                                       ...(field === 'due_date' ? { shift_due_days: undefined } : {}),
                                     }
                                   : entry,
                               ) ?? null,
                           );
+                        if(field==='alerts')return <div key={field}><label>自定义提醒<input type="checkbox" checked={content!=null} onChange={e=>set(e.target.checked?'15,-1':null)}/></label>{content!=null&&<AlertChoices value={content} set={set} exact={(action.fields?.period??row?.after?.period)==='exact'}/>}</div>
                         const options =
-                          field === 'status'
+                          field==='urgency'?{'':'常规',urgent:'紧急'}:field === 'status'
                             ? statusLabels
                             : field === 'priority'
                               ? priorityLabels

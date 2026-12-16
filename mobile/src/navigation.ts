@@ -12,7 +12,7 @@ export type MeSubscreen =
   | 'me-device'
   | 'me-about';
 export type WorkbenchSubscreen = 'schedule-editor' | 'project-stages' | 'task-schedules';
-export type WorkbenchOrigin = 'today' | 'schedule';
+export type WorkbenchOrigin = 'assistant' | 'today' | 'schedule';
 export type Screen =
   | Tab
   | 'assistant-memory'
@@ -57,7 +57,7 @@ export function workbenchLink(
   taskId?: string,
 ) {
   const params = new URLSearchParams({ date });
-  if (origin === 'today') params.set('from', origin);
+  if (origin !== 'schedule') params.set('from', origin);
   if (projectId) params.set('project', projectId);
   if (taskId) params.set('task', taskId);
   return `#${workbenchPaths[screen]}?${params}`;
@@ -100,7 +100,7 @@ export function activeTabForScreen({
 }: TransitionRoute): Tab {
   if (screen === 'assistant-memory') return 'assistant';
   if (screen === 'month') return 'schedule';
-  if (isWorkbenchSubscreen(screen)) return fromWorkbench ? 'today' : 'schedule';
+  if (isWorkbenchSubscreen(screen)) return fromAssistant?'assistant':fromWorkbench ? 'today' : 'schedule';
   if (['me-profile', 'me-stats', 'me-layout'].includes(screen) && fromWorkbench) return 'today';
   if (screen === 'me-ai' && fromAssistant) return 'assistant';
   if (isMeSubscreen(screen) || (screen === 'install' && installFrom !== 'today')) return 'me';
@@ -165,7 +165,7 @@ export function readLocation(hash: string, today: string) {
     date: valid ? requested : today,
     installFrom,
     fromAssistant:
-      screen === 'assistant-memory' || (path === '/me/ai' && fromParam === 'assistant'),
+      screen === 'assistant-memory' || ((path === '/me/ai'||isWorkbenchSubscreen(screen)) && fromParam === 'assistant'),
     fromWorkbench:
       fromParam === 'today' &&
       (['me-profile', 'me-stats', 'me-layout'].includes(screen) || isWorkbenchSubscreen(screen)),

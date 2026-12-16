@@ -1,3 +1,4 @@
+import {Defaults} from './Planning';
 import {
   createContext,
   useContext,
@@ -71,6 +72,8 @@ export function ReminderProvider({
   onStages: (id: string) => void;
 }) {
   const push = useReminderPush(uid);
+  const [defaults,setDefaults]=useState('15,-1')
+  useEffect(()=>{if(!uid)return;let live=true;void requireClient().from('workbench_planner_settings').select('alerts').eq('owner_id',uid).maybeSingle().then(({data})=>{if(live&&data)setDefaults(data.alerts)});return()=>{live=false}},[uid])
   const marksKey = 'workbench:reminder-marks:' + uid;
   const [marks, setMarks] = useState<Marks>(() => {
       try {
@@ -180,8 +183,8 @@ export function ReminderProvider({
       } catch {}
   }, [marks, marksReady, uid, marksKey]);
   const liveRows = useMemo(
-    () => (data && uid ? reminders(data, now).filter((r) => !marks[r.slot]) : []),
-    [data, marks, now, uid],
+    () => (data && uid ? reminders(data, now,defaults).filter((r) => !marks[r.slot]) : []),
+    [data, marks, now, uid,defaults],
   );
   const pendingCount = liveRows.filter((r) => r.late).length;
   useEffect(() => {
@@ -306,7 +309,7 @@ export function ReminderProvider({
                           const { item } = entry;
                           const label =
                             entry.kind === 'schedule'
-                              ? scheduleTime(entry.item)
+                              ? (r.reason?r.reason+' · ':'')+scheduleTime(entry.item)
                               : entry.kind === 'deadline'
                                 ? (entry.item.due_time || '当天') + ' 截止'
                                 : '最后阶段结束';
@@ -399,7 +402,7 @@ export function ReminderProvider({
                       </section>
                     ),
                 )}
-              {uid && <ReminderPush {...push} />}
+              {uid && <><ReminderPush {...push} /><Defaults uid={uid} value={defaults} onSaved={setDefaults}/></>}
             </>
           )}
         </MobileSheet>

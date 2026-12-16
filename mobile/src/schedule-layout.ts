@@ -15,7 +15,8 @@ export type TimedItem =
   | { kind: 'schedule'; item: Schedule; start: number; end: number }
   | { kind: 'deadline'; item: Task; start: number; end: number };
 
-export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string) {
+export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string,hour=pixelsPerHour) {
+  const clockPixels=(t:number)=>t*hour/60;
   const entries: TimedItem[] = [];
   for (const item of schedules) {
     if (item.period !== 'exact' || !item.start_time) continue;

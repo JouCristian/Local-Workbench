@@ -3,7 +3,7 @@ import { calendarMotionReduced } from './use-calendar-pager';
 import { Brain, Search, Copy, RotateCcw, Pencil } from 'lucide-react';
 import { AssistantLibrary } from './AssistantLibrary';
 import { FileChip } from './AttachmentView';
-import { canRemember, readProfile, type Profile } from './assistant-profile';
+import { canRemember, readProfile, describe, addFact, type Profile } from './assistant-profile';
 import './assistant-upgrade.css';
 import {
   lazy,
@@ -166,7 +166,7 @@ const ChatMessage = memo(function ChatMessage({
   openCard,
   morphing,
   holdReply,
-  onRetry,
+  onContinue, onRetry,
   actions,
   rawFiles,
 }: {
@@ -177,7 +177,7 @@ const ChatMessage = memo(function ChatMessage({
   openCard: (id: string) => void;
   morphing?: boolean;
   holdReply?: boolean;
-  onRetry?: () => void;
+  onContinue?:()=>void; onRetry?: () => void;
   actions: import('react').ReactNode;
   rawFiles?: MobileAttachment[];
 }) {
@@ -232,7 +232,7 @@ const ChatMessage = memo(function ChatMessage({
             <Suspense
               fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
             >
-              <AssistantMarkdown text={progress?.text ?? message.text} />
+              <AssistantMarkdown streaming={!!progress} text={progress?.text ?? message.text} />
             </Suspense>
           ) : null}
           {!holdReply && !progress && message.incomplete && (
@@ -246,6 +246,7 @@ const ChatMessage = memo(function ChatMessage({
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
+          {onContinue&&<button className="assistant-retry" onClick={onContinue}>继续生成</button>}
           {!holdReply && !progress && onRetry && (
             <button type="button" className="assistant-retry" onClick={onRetry}>
               重试回复
@@ -693,6 +694,7 @@ export function AssistantPage({
         : context;
       if (files.length) stage('正在等待 DeepSeek 分析附件…');
       const saved = readProfile(profileKey);
+      if(saved.items.length)saveProfile({...saved,meta:saved.items.map(t=>({...describe(saved,t),used:new Date().toISOString()}))});
       let remembered = false;
       return runAssistantAgent({
         profile: saved.items,
@@ -701,9 +703,9 @@ export function AssistantPage({
             ? (text) => {
                 if (!current() || remembered || !canRemember(text, prompt ?? '')) return false;
                 const prefs = readProfile(profileKey);
-                if (!prefs.auto || prefs.items.includes(text) || prefs.items.length >= 24)
+                if (!prefs.auto)
                   return false;
-                remembered = saveProfile({ ...prefs, items: [text, ...prefs.items] });
+                const next=addFact(prefs,text);if(next===prefs)return false;remembered = saveProfile(next);
                 if (remembered) setNotice('已加入长期记忆，可在右上角管理');
                 return remembered;
               }
@@ -1338,6 +1340,7 @@ export function AssistantPage({
                       progress={progress[message.id]}
                       morphing={sentMorph?.id === message.id}
                       holdReply={sentMorph?.reply === message.id}
+                      onContinue={deepSeek&&!activeRun&&index===session.messages.length-1&&message.role==="assistant"&&message.incomplete&&message.text.trim()?()=>send("请从刚才中断处继续生成，不重复上文和已有操作。"):undefined}
                       onRetry={
                         deepSeek &&
                         !activeRun &&

@@ -536,9 +536,9 @@
   background: repeating-linear-gradient(
     to bottom,
     var(--border-hairline) 0 1px,
-    transparent 1px 36px,
-    color-mix(in srgb, var(--border-hairline) 46%, transparent) 36px 37px,
-    transparent 37px 72px
+    transparent 1px calc(var(--hour-size)/2),
+    color-mix(in srgb, var(--border-hairline) 46%, transparent) calc(var(--hour-size)/2) calc(var(--hour-size)/2 + 1px),
+    transparent calc(var(--hour-size)/2 + 1px) var(--hour-size)
   );
   border-bottom: 1px solid var(--border-hairline);
   pointer-events: none;
@@ -1110,3 +1110,6 @@
     transition: none;
   }
 }
+
+[data-tone='low']{--agenda-tone:#a5a5ad}
+:root[data-theme='light'] [data-tone='low']{--agenda-tone:#60606a}

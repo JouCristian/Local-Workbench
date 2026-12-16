@@ -1,3 +1,4 @@
+import {useTimelineZoom} from './use-timeline-zoom';
 import { AgendaSwipe } from './AgendaSwipe';
 import { AllDayStrip, AgendaTabs } from './AgendaViews';
 import { onDay } from './agenda-planning';
@@ -33,12 +34,12 @@ import { scheduleLink } from './navigation';
 import { demoDate, readScheduleCompletions, scheduleDemo } from './schedule-demo';
 import {
   clockLabel,
-  clockPixels,
+
   hitHeight,
   layoutDay,
   minutesPerDay,
   scheduleCardHeight,
-  timelineHeight,
+
 } from './schedule-layout';
 
 const groups = ['morning', 'afternoon', 'evening'] as const;
@@ -91,7 +92,7 @@ function deadlineTone(item: Task, today: string, time: string) {
     (item.due_date < today || (item.due_date === today && item.due_time && item.due_time < time))
   )
     return 'urgent';
-  return item.status === 'doing' ? 'event' : 'deadline';
+  return item.priority==='high'?(item.urgency==='urgent'?'urgent':'deadline'):item.priority==='low'?'low':'work';
 }
 
 export function SchedulePage({
@@ -148,6 +149,8 @@ export function SchedulePage({
   const key = scopedDemoKey(`workbench:mobile-schedule-executions:${sampleDate}`, demoUid);
   const [demoCompletions, setDemoCompletions] = useState(() => readScheduleCompletions(key));
   const { marks: reminderMarks } = useReminders();
+  const hourHeight=useTimelineZoom(viewport,scopedDemoKey('wb:hour-height',demoUid),clearPress)
+  const timelineHeight=hourHeight*24,clockPixels=(t:number)=>t*hourHeight/60
   function readDay(day: string) {
     const schedules = data.schedules
       .filter((item) => onDay(item, day))
@@ -159,7 +162,7 @@ export function SchedulePage({
       .sort(compareSchedules);
     const deadlines = data.tasks.filter((item) => item.due_date === day);
     const events = data.events.filter((item) => item.date === day);
-    return { schedules, deadlines, events, timed: layoutDay(schedules, deadlines, day) };
+    return { schedules, deadlines, events, timed: layoutDay(schedules, deadlines, day,hourHeight) };
   }
 
   const visible = readDay(displayedDate);
@@ -511,7 +514,7 @@ export function SchedulePage({
             className="agenda-axis"
             role="group"
             aria-label="当日时间轴"
-            style={{ '--agenda-axis-height': `${timelineHeight}px` } as CSSProperties}
+            style={{'--hour-size':hourHeight+'px', '--agenda-axis-height': `${timelineHeight}px` } as CSSProperties}
             onPointerDown={startPress}
             onPointerMove={(event) => {
               const gesture = press.current;

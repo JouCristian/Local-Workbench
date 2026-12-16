@@ -1,3 +1,4 @@
+import {Recycle} from './Recycle';
 import {
   setReducedMotionSetting,
   useContentEntrance,
@@ -298,6 +299,7 @@ export function Settings({
               />
             )}
           </div>
+          {syncStatus?.enabled && <Recycle/>}
           {cloudSync.error && (
             <p className="file-result" role="alert">
               {cloudSync.error}

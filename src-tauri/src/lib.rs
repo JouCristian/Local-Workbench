@@ -345,6 +345,7 @@ pub fn run() {
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_set_enabled,
             cloud_sync::cloud_sync_upload,
+            cloud_sync::cloud_recycle,
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_save,

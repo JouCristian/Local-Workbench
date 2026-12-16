@@ -1,3 +1,4 @@
+import {Recycle} from './Recycle';
 import {PasswordSheet} from './PasswordSheet';
 import { IosSwitch } from './IosSwitch';
 import {
@@ -1952,6 +1953,7 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
         </span>
       </div>
 
+      {!demo&&<Recycle refresh={workspace.retry}/>}
       <SettingsGroup title="数据状态">
         <SettingsRow
           icon={<Database />}

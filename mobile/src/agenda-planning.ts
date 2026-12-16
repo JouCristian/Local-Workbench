@@ -1,3 +1,4 @@
+import {bufferMinutes} from './planning-rules';
 import {
   addDays,
   calendarDate,
@@ -77,7 +78,7 @@ function bounds(s: Schedule) {
   const end = s.end_time ? Date.parse((s.end_date ?? s.date) + 'T' + s.end_time + ':00Z') : start;
   return [start, end] as const;
 }
-export function conflictText(proposed: Schedule[], existing: Schedule[]) {
+export function conflictText(proposed: Schedule[], existing: Schedule[],gap=0) {
   const ids = new Set(proposed.map((s) => s.id));
   const others = existing.filter((s) => !ids.has(s.id) && !s.completed_at);
   const conflicts = new Set<string>();
@@ -89,7 +90,7 @@ export function conflictText(proposed: Schedule[], existing: Schedule[]) {
       const interval = bounds(other);
       if (!interval) continue;
       const [c, d] = interval;
-      if (a === c || (a < d && c < b)) {
+      if (a === c || (a < d+gap && c < b+gap)) {
         conflicts.add(
           row.date +
             ' 与「' +
@@ -98,7 +99,7 @@ export function conflictText(proposed: Schedule[], existing: Schedule[]) {
             other.date +
             ' ' +
             scheduleTime(other) +
-            ' 时间重叠',
+            (gap && !(a===c||a<d&&c<b)?' 间隔不足 '+gap/60000+' 分钟':' 时间重叠'),
         );
       }
     }
@@ -114,22 +115,24 @@ export function conflictText(proposed: Schedule[], existing: Schedule[]) {
 
 export function guardAssistantTimes(
   changes: WorkspaceChange[],
-  result: import('../../src/domain/model').Data,
+  result: import('../../src/domain/model').Data, before?:import('../../src/domain/model').Data,
 ) {
   const ids = new Set(
     changes.flatMap((c) => ('record' in c && c.table === 'schedules' ? [c.record.id] : [])),
   );
+  for(const prev of before?.schedules??[]){if(!ids.has(prev.id))continue;const next=result.schedules.find(s=>s.id===prev.id);if(next&&prev.date===next.date&&prev.start_time===next.start_time&&prev.end_time===next.end_time&&prev.end_date===next.end_date&&prev.period===next.period)ids.delete(prev.id)}
   if (!ids.size) return;
+  const gap=bufferMinutes()*60000;
   const conflict = conflictText(
     result.schedules.filter((s) => ids.has(s.id)),
-    result.schedules,
+    result.schedules,gap,
   );
   if (!conflict) return;
   const hint = conflict.split('。可调整')[0];
   const changed = result.schedules.filter((s) => ids.has(s.id));
   for (const row of changed) {
     const range = bounds(row);
-    if (!range || row.completed_at || !conflictText([row], result.schedules)) continue;
+    if (!range || row.completed_at || !conflictText([row], result.schedules,gap)) continue;
     const duration = range[1] - range[0];
     if (!duration) continue;
     let next = range[0];
@@ -137,7 +140,7 @@ export function guardAssistantTimes(
       .filter((s) => s.id !== row.id && !s.completed_at)
       .flatMap((s) => {
         const slot = bounds(s);
-        return slot ? [slot] : [];
+        return slot ? [[slot[0]-gap,slot[1]+gap]] : [];
       })
       .sort((a, b) => a[0] - b[0]);
     for (const [start, end] of occupied) {

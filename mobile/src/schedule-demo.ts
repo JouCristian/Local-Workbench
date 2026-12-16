@@ -108,6 +108,7 @@ export function scheduleDemo(date: string): Data {
       {
         ...deadline,
         ...createRecord(112, '活动新闻稿'),
+        priority:'high',
         due_date: date,
         due_time: '23:59',
         notes: '提交定稿与现场照片。',

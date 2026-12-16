@@ -48,3 +48,34 @@ test('independent task and schedule, last stage and archive', () => {
   d.projects[0].archived_at = 'now';
   assert.equal(at('24:00', d).length, 0);
 });
+
+test('distinct reminder slots, departure, start, custom defaults and completion', () => {
+  const d = { ...data, schedules: [{ ...s, alerts: '60,15,0,-1', leave_minutes: '25' }] };
+  assert.equal(at('08:35', d)[0].reason, '该出发了');
+  assert.equal(
+    new Set(['08:00', '08:35', '08:45', '09:05'].map((t) => at(t, d)[0].sendKey)).size,
+    4,
+  );
+  assert.equal(at('10:00', d)[0].late, true);
+  assert.equal(reminders(data, Date.parse(date + 'T08:46Z'), '').length, 0);
+  d.schedules[0].completed_at = 'done';
+  assert.equal(at('10:00', d).length, 0);
+});
+test('task priority windows', () => {
+  const tasks = ['urgent', 'high', 'medium', 'low'].map((id) => ({
+    id,
+    priority: id === 'urgent' ? 'high' : id,
+    urgency: id === 'urgent' ? id : null,
+    due_date: '2026-12-16',
+    due_time: '08:00',
+  }));
+  const d = { ...data, schedules: [], tasks };
+  assert.deepEqual(
+    at('08:00', d).map((x) => x.id),
+    ['urgent'],
+  );
+  assert.deepEqual(
+    at('20:00', d).map((x) => x.id),
+    ['urgent', 'high'],
+  );
+});

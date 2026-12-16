@@ -1,3 +1,5 @@
+import {Priority} from './Planning';
+import {priorityOrder,bufferMinutes} from './planning-rules';
 import { Dashboard, DayDetails } from './Dashboard';
 import type { DeepSeekSession } from './assistant-deepseek';
 import { addDays } from '../../src/domain/dates';
@@ -126,7 +128,7 @@ function TaskRow({
       )}
       <button type="button" className="workbench-row-button" onClick={onOpen}>
         <strong>{task.title}</strong>
-        <span className="workbench-row-note">{context}</span>
+        <span className="workbench-row-note">{context} <Priority task={task}/></span>
       </button>
     </li>
   );
@@ -234,7 +236,7 @@ export function Workbench({
           .sort(compareSchedules)[0]);
   const deadlines = data.tasks
     .filter((item) => item.status !== 'done' && item.due_date)
-    .sort((a, b) =>
+    .sort((a, b) => a.due_date===b.due_date?priorityOrder(a,b):
       `${a.due_date} ${a.due_time ?? '23:59'}`.localeCompare(
         `${b.due_date} ${b.due_time ?? '23:59'}`,
       ),
@@ -258,12 +260,14 @@ export function Workbench({
     data.tasks,
     todaySchedules.map((s) => (s.date === today ? s : { ...s, date: today })),
     today,
-  );
+  ).sort(priorityOrder);
   const time = upcoming ? scheduleTime(upcoming) : '';
   const canWrite = workspace.phase === 'ready' ? workspace.commit : undefined;
   const showEntry = (record: AgendaEntry, back?: WorkbenchList) => setEntry({ record, back });
 
   const free = workspace.data || demo ? nextFreeSlot(todaySchedules, today, now) : null;
+  const booked=new Set(todaySchedules.map(s=>s.task_id));
+  const fit=free?data.tasks.filter(t=>t.status!=='done'&&!booked.has(t.id)&&t.estimated_minutes&&Number(t.estimated_minutes)<=free.minutes).sort(priorityOrder)[0]:undefined
   function taskContext(task: Task) {
     return [
       data.projects.find(({ id }) => id === task.project_id)?.title,
@@ -315,7 +319,7 @@ export function Workbench({
         <span className="workbench-row-copy">
           <strong>{item.title}</strong>
           <span className="workbench-row-note">
-            {days < 0 ? `已逾期 ${-days} 天` : days === 0 ? '今日截止' : `还剩 ${days} 天`}
+            <Priority task={item}/>{days < 0 ? `已逾期 ${-days} 天` : days === 0 ? '今日截止' : `还剩 ${days} 天`}
             {item.due_time && ` · ${item.due_time}`}
           </span>
         </span>
@@ -363,6 +367,7 @@ export function Workbench({
         )}
         dueTomorrow={deadlines.filter((t) => t.due_date === tomorrowDate)}
         actions={{
+          brief:onPlan&&<button className="plan-now" onClick={()=>onPlan("请一键规划今天 "+today+" 的剩余时间，先读取今天的日程、任务与截止时间。先紧急再高优先级，参考预计耗时，保留 "+bufferMinutes()+" 分钟缓冲，避开已有安排，关联原任务，生成一份可批量确认的日程预览，不直接保存。")}><Sparkles/>规划今天</button>,
           tasks: tasks.length > 0 && (
             <button type="button" className="workbench-view-all" onClick={() => setList('todos')}>
               查看全部 <ChevronRight aria-hidden="true" />
@@ -430,7 +435,7 @@ export function Workbench({
                   <span className="workbench-row-note">
                     可安排 {free.minutes >= 60 ? Math.floor(free.minutes / 60) + ' 小时 ' : ''}
                     {free.minutes % 60 ? (free.minutes % 60) + ' 分钟' : ''}
-                  </span>
+                  </span>{fit&&<span className="workbench-row-note">推荐 · {fit.title} · {fit.estimated_minutes} 分钟</span>}
                 </span>
                 <ChevronRight aria-hidden="true" />
               </button>
@@ -500,6 +505,7 @@ export function Workbench({
         >
           {(close) => (
             <div className="wb-plan">
+              {fit&&<button onClick={()=>close(()=>{const [h,m]=free.start.split(':').map(Number);const end=h*60+m+Number(fit.estimated_minutes);onEdit({table:'schedules',time:free.start,endTime:String(Math.floor(end/60)).padStart(2,'0')+':'+String(end%60).padStart(2,'0'),taskId:fit.id})})}><CalendarPlus/>{fit.title} · {fit.estimated_minutes} 分钟<ChevronRight/></button>}
               <button
                 onClick={() =>
                   close(() => onEdit({ table: 'schedules', time: free.start, endTime: free.end }))

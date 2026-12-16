@@ -1,3 +1,4 @@
+import {AlertChoices} from './Planning';
 import { conflictText, expandSeries, occurrenceDates } from './agenda-planning';
 import { useReminders, scheduleSlot } from './Reminders';
 import { addDays } from '../../src/domain/dates';
@@ -13,7 +14,7 @@ export type EditorTarget = {
     table: K;
     item?: Tables[K];
     projectId?: string;
-    stageId?: string;
+    stageId?: string; taskId?:string;
     time?: string;
     endTime?: string;
   };
@@ -65,6 +66,8 @@ export function ScheduleEditor({
   const [projectId, setProjectId] = useState(task?.project_id ?? target.projectId ?? '');
   const [dueDate, setDueDate] = useState(task ? (task.due_date ?? '') : date);
   const [period, setPeriod] = useState(schedule?.period ?? (target.time ? 'exact' : 'anytime'));
+  const [custom,customize]=useState(schedule?.alerts!=null);
+  const [alerts,setAlerts]=useState(schedule?.alerts??'15,-1');
   const [repeat, setRepeat] = useState('');
   const [unit, setUnit] = useState('day');
   const [step, setStep] = useState(1);
@@ -117,7 +120,7 @@ export function ScheduleEditor({
           expected,
           record: {
             ...base,
-            notes,
+            notes,place:value('place').trim(),address:value('address').trim(),leave_minutes:period==='exact'?value('leave_minutes')||null:null,alerts:custom?alerts:null,
             period,
             date: value('date'),
             task_id: value('task_id') || null,
@@ -138,7 +141,7 @@ export function ScheduleEditor({
             ...base,
             notes,
             status: value('status') as Tables['tasks']['status'],
-            priority: value('priority') as Tables['tasks']['priority'],
+            urgency:value('priority')==='urgent'?'urgent':null,estimated_minutes:value('estimated_minutes')||null,priority: (value('priority')==='urgent'?'high':value('priority')) as Tables['tasks']['priority'],
             due_date: dueDate || null,
             due_time: dueDate ? value('due_time') || null : null,
             project_id: projectId || null,
@@ -247,7 +250,7 @@ export function ScheduleEditor({
         <div className="schedule-editor-fields">
           <label>
             名称
-            <input name="title" required maxLength={300} defaultValue={item?.title} />
+            <input name="title" required maxLength={300} defaultValue={item?.title??data.tasks.find(t=>t.id===target.taskId)?.title} />
           </label>
           {table !== 'stages' && (
             <label>
@@ -339,7 +342,7 @@ export function ScheduleEditor({
                   <select
                     name="task_id"
                     aria-label="关联任务"
-                    defaultValue={schedule?.task_id ?? ''}
+                    defaultValue={schedule?.task_id ?? target.taskId??''}
                   >
                     <option value="">独立日程</option>
                     {data.tasks.map((row) => (
@@ -354,6 +357,13 @@ export function ScheduleEditor({
           </div>
         </fieldset>
       )}
+      {table==='schedules'&&<fieldset disabled={busy||saved}><legend>地点与提醒</legend><div className="schedule-editor-fields">
+      <label>地点<input name="place" maxLength={150} defaultValue={schedule?.place} placeholder="可选"/></label>
+      <label>详细地址<input name="address" maxLength={400} defaultValue={schedule?.address} placeholder="用于地图导航"/></label>
+      {period==='exact'&&<label>提前出发<input aria-label="提前出发（分钟）" name="leave_minutes" type="number" inputMode="numeric" min="1" max="1440" defaultValue={schedule?.leave_minutes??''} placeholder="分钟，含路程和预留时间"/></label>}
+      <label>提醒规则<select value={custom?'own':'default'} onChange={e=>customize(e.target.value==='own')}><option value="default">全局默认</option><option value="own">单独设置</option></select></label>
+      {custom&&<AlertChoices value={alerts} set={setAlerts} exact={period==='exact'}/>}
+      </div></fieldset>}
       {table === 'tasks' && (
         <>
           <fieldset disabled={busy || saved}>
@@ -374,15 +384,16 @@ export function ScheduleEditor({
                 <select
                   name="priority"
                   aria-label="优先级"
-                  defaultValue={task?.priority ?? 'medium'}
+                  defaultValue={task?.urgency??task?.priority ?? 'medium'}
                 >
-                  {Object.entries(priorityLabels).map(([key, label]) => (
+                  <option value="urgent">紧急</option>{Object.entries(priorityLabels).reverse().map(([key, label]) => (
                     <option key={key} value={key}>
-                      {label}
+                      {key==='medium'?'普通':label}
                     </option>
                   ))}
                 </select>
               </label>
+              <label>预计耗时<input aria-label="预计耗时（分钟）" name="estimated_minutes" type="number" inputMode="numeric" min="1" max="10080" placeholder="分钟，可选" defaultValue={task?.estimated_minutes??''}/></label>
               <label>
                 截止日期
                 <NativeScheduleInput

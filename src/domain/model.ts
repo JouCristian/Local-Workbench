@@ -25,6 +25,8 @@ export const taskSchema = z
     notes: z.string().max(20000),
     status: z.enum(['todo', 'doing', 'done']),
     archived_at: z.iso.datetime().nullable().optional(),
+    urgency:z.literal('urgent').nullable().optional(),
+    estimated_minutes:z.string().regex(/^[1-9]\d{0,4}$/).refine(n=>Number(n)<=10080).nullable().optional(),
     priority: z.enum(['low', 'medium', 'high']),
     due_date: date.nullable(),
     due_time: time.nullable(),
@@ -36,6 +38,10 @@ export const taskSchema = z
 export const scheduleSchema = z
   .object({
     ...base,
+    place:z.string().max(150).optional(),
+    address:z.string().max(400).optional(),
+    leave_minutes:z.string().regex(/^[1-9]\d{0,3}$/).refine(n=>Number(n)<=1440).nullable().optional(),
+    alerts:z.string().max(80).refine(s=>!s||s.split(',').every(v=>/^-?\d+$/.test(v)&&Number(v)>=-1&&Number(v)<=10080)).nullable().optional(),
     task_id: z.uuid().nullable(),
     end_date: date.optional(),
     completed_at: z.iso.datetime().nullable().optional(),
