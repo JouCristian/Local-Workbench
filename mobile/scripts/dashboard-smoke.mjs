@@ -1,0 +1,103 @@
+import { createServer } from 'vite';
+import { webkit, chromium, devices } from 'playwright';
+import assert from 'node:assert/strict';
+process.env.VITE_SUPABASE_URL = '';
+process.env.VITE_SUPABASE_PUBLISHABLE_KEY = '';
+const server = await createServer({ server: { host: '127.0.0.1', port: 0 } });
+try {
+  await server.listen();
+  for (const engine of [webkit, chromium]) {
+    const browser = await engine.launch(engine === webkit ? {} : { channel: 'msedge' });
+    try {
+      const page = await browser.newPage({
+        ...devices['iPhone 14'],
+        viewport: { width: 375, height: 812 },
+        deviceScaleFactor: 1,
+        timezoneId: 'Asia/Shanghai',
+        locale: 'zh-CN',
+      });
+      page.setDefaultTimeout(9000);
+      page.on('pageerror', (e) => console.log(e));
+      await page.clock.setFixedTime(new Date('2026-12-16T12:00:00Z'));
+      const cur = page.locator('.screen[data-current]');
+      await page.goto(server.resolvedUrls.local[0]);
+      await cur.locator('.dash-tomorrow').waitFor();
+      await page.waitForTimeout(1100);
+      if (process.env.SCREEN_DIR)
+        await page.screenshot({ path: process.env.SCREEN_DIR + '/dash.png' });
+      await cur.locator('.dash-rings').click();
+      await cur.getByText('计划时间利用率', { exact: true }).waitFor();
+      await page.waitForTimeout(600);
+      if (process.env.SCREEN_DIR)
+        await page.screenshot({ path: process.env.SCREEN_DIR + '/stat.png' });
+      await page.locator('.nav-back').last().click();
+      await cur.locator('.dash-brief').waitFor();
+      await page.waitForTimeout(700);
+      await cur.locator('.dash-brief').click({ delay: 650 });
+      await cur.locator('.dash-stack').waitFor();
+      await page.waitForTimeout(600);
+      if (process.env.SCREEN_DIR)
+        await page.screenshot({ path: process.env.SCREEN_DIR + '/layout.png' });
+      await cur.getByLabel('上移每日简报').click();
+      await cur.getByLabel('隐藏正在推进').click();
+      await cur.getByLabel('今日待办，默认展开').click();
+      await page.locator('.nav-back').last().click();
+      await cur.locator('.dash-brief').waitFor();
+      assert.equal(await cur.locator('.dash-block h2').first().innerText(), '每日简报');
+      assert.equal(await cur.getByText('正在推进', { exact: true }).count(), 0);
+      await cur.getByLabel('展开今日待办').click();
+      await cur.getByLabel('今天关闭简报').click();
+      await page.reload();
+      await cur.locator('.dash-rings').waitFor();
+      assert.equal(await cur.locator('.dash-brief').count(), 0);
+      await cur.locator('.dash-edit').click();
+      await cur.getByText('恢复默认布局').click();
+      await page.locator('.nav-back').last().click();
+      await cur.locator('.dash-brief').waitFor();
+      await page.setViewportSize({ width: 320, height: 568 });
+      assert(await cur.evaluate((el) => el.scrollWidth <= el.clientWidth));
+      let requests = 0;
+      await page.route('https://api.deepseek.com/**', async (route) => {
+        if (route.request().method() !== 'POST')
+          return route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' } });
+        requests++;
+        assert(!route.request().postData().includes('整理活动素材'));
+        const data = {
+          choices: [{ delta: { content: '先做最重要的一件事' }, finish_reason: 'stop' }],
+        };
+        return route.fulfill({
+          contentType: 'text/event-stream',
+          headers: { 'Access-Control-Allow-Origin': '*' },
+          body: 'data: ' + JSON.stringify(data) + '\n\n',
+        });
+      });
+      await page.evaluate(async () => {
+        const { writeDeepSeekCredential } = await import('/src/assistant-credential.ts');
+        await writeDeepSeekCredential('demo', 'sk-local-workbench-dashboard-fixture');
+      });
+      await cur.locator('.dash-edit').click();
+      await cur.getByRole('switch').click();
+      await page.goto(server.resolvedUrls.local[0] + '#/');
+      await page.reload();
+      await cur.getByText('先做最重要的一件事').waitFor();
+      await page.reload();
+      await cur.getByText('先做最重要的一件事').waitFor();
+      assert.equal(requests, 1);
+      await page.clock.setFixedTime(new Date('2026-12-16T04:00:00Z'));
+      await page.reload();
+      await cur.locator('.dash-brief').waitFor();
+      assert.equal(await cur.locator('.dash-tomorrow').count(), 0);
+      await page.getByRole('link', { name: '我的', exact: true }).click();
+      await cur.getByRole('link', { name: '首页布局' }).click();
+      await cur.locator('.dash-stack').waitFor();
+      await page.locator('.nav-back').last().click();
+      await cur.getByRole('link', { name: '首页布局' }).waitFor();
+      assert.equal(requests, 1);
+      console.log(engine.name(), 'dashboard PASS');
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  await server.close();
+}

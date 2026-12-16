@@ -1,0 +1,318 @@
+.dash,
+.dash-settings {
+  display: grid;
+  gap: 22px;
+  min-width: 0;
+  overflow-anchor: none;
+  -webkit-touch-callout: none;
+}
+.dash-block,
+.dash-reveal > div,
+.dash-settings > * {
+  min-width: 0;
+}
+.dash-block header,
+.dash-line,
+.dash-ai {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dash-block h2,
+.dash-settings h2 {
+  font-size: 19px;
+  line-height: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.dash-toggle,
+.dash-close,
+.dash-edit,
+.dash-reset,
+.dash-setting button,
+.dash-ai {
+  display: flex;
+  align-items: center;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  gap: 6px;
+  min-height: 44px;
+  touch-action: manipulation;
+  transition: opacity 0.22s;
+}
+.dash-toggle,
+.dash-close {
+  margin-block: -10px;
+}
+.dash-toggle svg,
+.dash-close svg,
+.dash-edit svg,
+.dash-rings > svg:last-child:not(:first-child) {
+  width: 16px;
+  color: var(--text-secondary);
+  transition: transform 0.4s var(--ease-ios-decel);
+}
+.dash-block[data-fold] .dash-toggle svg {
+  transform: rotate(-90deg);
+}
+.dash-close {
+  justify-content: center;
+  width: 44px;
+  margin-right: -12px;
+}
+.dash .dash-toggle:active,
+.dash .dash-close:active,
+.dash-settings button:active,
+.dash a:active {
+  opacity: 0.68;
+}
+.dash-edit,
+.dash-reset {
+  justify-content: center;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 15px;
+}
+.dash-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 420ms var(--ease-ios-in-out),
+    opacity 320ms var(--ease-ios-in-out);
+}
+.dash-reveal > div {
+  overflow: clip;
+}
+.dash-block[data-fold] .dash-reveal {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.dash-reveal a {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition: opacity 0.24s;
+}
+.dash-rings,
+.dash-brief,
+.dash-tomorrow,
+.dash-stack,
+.dash-ai {
+  border-radius: 20px;
+  background: var(--bg-surface);
+  padding: 16px;
+  margin-top: 12px;
+}
+.dash-rings {
+  display: flex;
+  align-items: center;
+  gap: clamp(9px, 4vw, 22px);
+  padding: 15px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dash-rings > svg:first-child {
+  width: 38%;
+  max-width: 143px;
+  flex: none;
+  height: auto;
+  overflow: visible;
+}
+.dash-arc {
+  transition:
+    stroke-dashoffset 0.75s var(--ease-ios-decel),
+    opacity 0.35s;
+  animation: dash-draw 0.9s var(--ease-ios-decel);
+}
+@keyframes dash-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.dash-rings > div {
+  flex: 1;
+  display: grid;
+  gap: 9px;
+}
+.dash-rings > div > div {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  gap: 2px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.dash-rings strong {
+  text-align: right;
+  font-size: 17px;
+  color: var(--ring);
+}
+:root[data-theme='light'] .dash-rings strong {
+  color: color-mix(in srgb, var(--ring) 52%, black);
+}
+.dash-rings small,
+.dash-settings small {
+  display: block;
+  color: var(--text-secondary);
+  font-weight: 400;
+  font-size: 12px;
+  grid-column: 1/-1;
+}
+.dash-rings > svg:last-child {
+  flex: none;
+}
+.dash-brief {
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--accent) 11%, var(--bg-surface)),
+    var(--bg-surface) 85%
+  );
+  font-size: 15px;
+  line-height: 1.55;
+}
+.dash-brief p,
+.dash-tomorrow p,
+.dash-settings p {
+  color: var(--text-secondary);
+  line-height: 1.55;
+  font-size: 14px;
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.dash-brief svg,
+.dash-tomorrow svg {
+  width: 17px;
+  height: 17px;
+  vertical-align: -3px;
+  margin-right: 5px;
+  color: var(--accent);
+}
+.dash-tomorrow b {
+  font-size: 15px;
+}
+.dash-tomorrow p {
+  margin-top: 10px;
+}
+.dash-settings {
+  gap: 16px;
+  padding-bottom: 32px;
+}
+.dash-settings .dash-rings,
+.dash-stack,
+.dash-ai {
+  margin: 0;
+}
+.dash-line {
+  font-size: 15px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-wrap: anywhere;
+}
+.dash-line > small {
+  flex: none;
+}
+.dash-stack {
+  padding: 0 6px;
+  overflow: clip;
+}
+.dash-setting {
+  display: grid;
+  grid-template-columns: 42px 1fr 42px 42px;
+  align-items: center;
+  min-height: 68px;
+}
+.dash-setting + .dash-setting {
+  border-top: 1px solid var(--border-hairline);
+}
+.dash-setting svg {
+  width: 18px;
+  color: var(--accent);
+}
+.dash-setting button {
+  justify-content: center;
+}
+.dash-setting button:nth-child(2) {
+  flex-direction: column;
+  align-items: start;
+  gap: 2px;
+  text-align: left;
+}
+.dash-setting b {
+  font-size: 15px;
+  font-weight: 550;
+}
+.dash-setting small svg {
+  height: 12px;
+  width: 12px;
+  vertical-align: -2px;
+}
+.dash-setting button:disabled {
+  opacity: 0.3;
+}
+.dash-setting[data-hidden] button:first-child svg {
+  color: var(--text-secondary);
+}
+.dash-ai i {
+  padding: 3px;
+  width: 48px;
+  border-radius: 20px;
+  background: var(--fill-press);
+  transition: background 0.28s;
+}
+.dash-ai i:before {
+  content: '';
+  display: block;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px #0002;
+  transition: transform 0.36s var(--ease-ios-decel);
+}
+.dash-ai[aria-checked='true'] i {
+  background: var(--accent);
+}
+.dash-ai[aria-checked='true'] i:before {
+  transform: translateX(17px);
+}
+@media (max-width: 360px) {
+  .dash-rings {
+    gap: 8px;
+    padding: 12px 8px;
+  }
+  .dash-rings > svg:first-child {
+    width: 34%;
+  }
+  .dash-rings strong {
+    font-size: 15px;
+  }
+  .dash-rings > div > div {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.dash, .dash-settings) *,
+  :is(.dash, .dash-settings) *:before {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) :is(.dash, .dash-settings) * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.dash-setting small,
+.dash-brief svg,
+.dash-tomorrow svg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dash-setting small svg {
+  display: inline-block;
+}

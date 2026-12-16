@@ -32,7 +32,7 @@ import {
   Lock,
   Mail,
   Monitor,
-  Pipette,
+  LayoutDashboard, Pipette,
   RefreshCw,
   Share,
   Smartphone,
@@ -331,6 +331,7 @@ export function MeHomePage({
       </a>
 
       <SettingsGroup title="偏好">
+        <SettingsRow icon={<LayoutDashboard/>} label="首页布局" href={meLinks["me-layout"]} chevron/>
         <SettingsRow
           icon={<Pipette />}
           label="外观与动效"

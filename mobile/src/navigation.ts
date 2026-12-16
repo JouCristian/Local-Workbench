@@ -3,6 +3,8 @@ import { calendarDate, localDate } from '../../src/domain/dates';
 export const tabs = ['today', 'schedule', 'assistant', 'me'] as const;
 export type Tab = (typeof tabs)[number];
 export type MeSubscreen =
+  | 'me-stats'
+  | 'me-layout'
   | 'me-profile'
   | 'me-appearance'
   | 'me-ai'
@@ -27,6 +29,8 @@ export const tabLinks: Record<Tab, string> = {
 };
 
 export const meLinks: Record<MeSubscreen, string> = {
+  'me-stats': '#/me/stats',
+  'me-layout': '#/me/layout',
   'me-profile': '#/me/profile',
   'me-appearance': '#/me/appearance',
   'me-ai': '#/me/ai',
@@ -97,7 +101,7 @@ export function activeTabForScreen({
   if (screen === 'assistant-memory') return 'assistant';
   if (screen === 'month') return 'schedule';
   if (isWorkbenchSubscreen(screen)) return fromWorkbench ? 'today' : 'schedule';
-  if (screen === 'me-profile' && fromWorkbench) return 'today';
+  if (['me-profile', 'me-stats', 'me-layout'].includes(screen) && fromWorkbench) return 'today';
   if (screen === 'me-ai' && fromAssistant) return 'assistant';
   if (isMeSubscreen(screen) || (screen === 'install' && installFrom !== 'today')) return 'me';
   if (screen === 'install') return 'today';
@@ -136,6 +140,8 @@ export function readLocation(hash: string, today: string) {
     '/assistant/memory': 'assistant-memory',
     '/me': 'me',
     '/me/profile': 'me-profile',
+    '/me/stats': 'me-stats',
+    '/me/layout': 'me-layout',
     '/me/appearance': 'me-appearance',
     '/me/settings': 'me-appearance',
     '/me/ai': 'me-ai',
@@ -161,7 +167,8 @@ export function readLocation(hash: string, today: string) {
     fromAssistant:
       screen === 'assistant-memory' || (path === '/me/ai' && fromParam === 'assistant'),
     fromWorkbench:
-      fromParam === 'today' && (screen === 'me-profile' || isWorkbenchSubscreen(screen)),
+      fromParam === 'today' &&
+      (['me-profile', 'me-stats', 'me-layout'].includes(screen) || isWorkbenchSubscreen(screen)),
     projectId: isWorkbenchSubscreen(screen) ? (params.get('project') ?? undefined) : undefined,
     taskId: screen === 'task-schedules' ? (params.get('task') ?? undefined) : undefined,
   };

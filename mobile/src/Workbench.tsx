@@ -1,3 +1,6 @@
+import { Dashboard, DayDetails } from './Dashboard';
+import type { DeepSeekSession } from './assistant-deepseek';
+import { addDays } from '../../src/domain/dates';
 import { FlowSwap, Meter } from './FlowSwap';
 import { liveSchedule, nextFreeSlot } from './live-schedule';
 import { taskTone } from './task-tone';
@@ -122,6 +125,8 @@ function TaskRow({
 }
 
 export function Workbench({
+  session,
+  statistics,
   today,
   active,
   demoUid,
@@ -131,6 +136,8 @@ export function Workbench({
   onStages,
   onPlans,
 }: {
+  session?: DeepSeekSession | null;
+  statistics?: boolean;
   today: string;
   active: boolean;
   demoUid?: string;
@@ -194,6 +201,7 @@ export function Workbench({
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   const { marks } = useReminders();
+  const tomorrowDate = addDays(today, 1);
   const todaySchedules = data.schedules.filter(
     (item) => onDay(item, today) && !['skip', 'cancel'].includes(marks[scheduleSlot(item)]),
   );
@@ -243,8 +251,6 @@ export function Workbench({
     todaySchedules.map((s) => (s.date === today ? s : { ...s, date: today })),
     today,
   );
-  const completed = tasks.filter(({ status }) => status === 'done').length;
-  const dueToday = deadlines.filter((item) => item.due_date === today).length;
   const time = upcoming ? scheduleTime(upcoming) : '';
   const canWrite = workspace.phase === 'ready' ? workspace.commit : undefined;
   const showEntry = (record: AgendaEntry, back?: WorkbenchList) => setEntry({ record, back });
@@ -320,6 +326,7 @@ export function Workbench({
     }
   }
 
+  if (statistics) return <DayDetails day={today} events={todaySchedules} tasks={tasks} />;
   return (
     <div className="workbench-home">
       <header className="workbench-today">
@@ -329,88 +336,145 @@ export function Workbench({
         </p>
       </header>
 
-      <div className="workbench-overview" aria-label="今日概览">
-        <dl className="workbench-overview-counts">
-          <div>
-            <dt>日程</dt>
-            <dd>{todaySchedules.length}</dd>
-          </div>
-          <div>
-            <dt>待完成</dt>
-            <dd>{tasks.length - completed}</dd>
-          </div>
-          <div>
-            <dt>今日截止</dt>
-            <dd>{dueToday}</dd>
-          </div>
-        </dl>
-        {tasks.length > 0 && (
-          <div className="workbench-overview-progress">
-            <Meter label="今日待办完成进度" value={progress(tasks)} />
-            <span aria-live="polite">
-              {completed} / {tasks.length} 已完成
-            </span>
-          </div>
+      <Dashboard
+        day={today}
+        uid={demoUid}
+        active={active}
+        session={session}
+        ready={!!workspace.data || demo}
+        now={now}
+        events={todaySchedules}
+        tasks={tasks}
+        upcoming={upcoming}
+        live={!!live}
+        tomorrow={data.schedules.filter(
+          (s) =>
+            onDay(s, tomorrowDate) &&
+            !s.completed_at &&
+            !['skip', 'cancel'].includes(marks[scheduleSlot(s)]),
         )}
-      </div>
-
-      <section className="workbench-section" aria-labelledby="workbench-next-heading">
-        <FlowSwap identity={(upcoming?.id ?? 'empty') + (live ? '-live' : '-next')}>
-          <h2 id="workbench-next-heading">{live ? '正在进行' : '接下来'}</h2>
-          {upcoming ? (
+        dueTomorrow={deadlines.filter((t) => t.due_date === tomorrowDate)}
+        actions={{
+          tasks: tasks.length > 0 && (
+            <button type="button" className="workbench-view-all" onClick={() => setList('todos')}>
+              查看全部 <ChevronRight aria-hidden="true" />
+            </button>
+          ),
+          deadlines: deadlines.length > 1 && (
             <button
               type="button"
-              className="workbench-next workbench-open"
-              key={upcoming.id}
-              data-tone={live ? 'event' : 'work'}
-              onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
+              className="workbench-view-all"
+              aria-label="查看全部截止任务"
+              onClick={() => setList('deadlines')}
             >
-              <span className="workbench-next-copy">
-                <span className="workbench-row-note">{time}</span>
-                <strong>{upcoming.title}</strong>
-                {live && (
-                  <span className="wb-live">
-                    <Meter live label="日程已进行" value={percent} />
-                    {percent}%
-                  </span>
-                )}
-                <span className="workbench-row-note">{upcoming.notes}</span>
-              </span>
-              <ChevronRight aria-hidden="true" />
+              查看全部 <ChevronRight aria-hidden="true" />
             </button>
-          ) : (
-            <p className="workbench-empty">今天没有待执行的日程</p>
-          )}
-          <FlowSwap identity={notice}>
-            {notice && (
-              <p className="workbench-detail-meta" role="status">
-                {notice}
-              </p>
-            )}
-          </FlowSwap>
-        </FlowSwap>
-      </section>
-
-      {free && (
-        <section className="workbench-section" aria-labelledby="wb-free-heading">
-          <h2 id="wb-free-heading">下一段空闲时间</h2>
-          <button className="wb-free workbench-next workbench-open" onClick={() => plan(true)}>
-            <span className="wb-coffee">
-              <Coffee aria-hidden="true" />
-            </span>
-            <span className="workbench-next-copy">
-              <strong>
-                {free.start} – {free.end}
-              </strong>
-              <span className="workbench-row-note">
-                可安排 {free.minutes >= 60 ? Math.floor(free.minutes / 60) + ' 小时 ' : ''}
-                {free.minutes % 60 ? (free.minutes % 60) + ' 分钟' : ''}
-              </span>
-            </span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-        </section>
-      )}
+          ),
+        }}
+        blocks={{
+          next: (
+            <section className="workbench-section">
+              <FlowSwap identity={(upcoming?.id ?? 'empty') + (live ? '-live' : '-next')}>
+                {upcoming ? (
+                  <button
+                    type="button"
+                    className="workbench-next workbench-open"
+                    key={upcoming.id}
+                    data-tone={live ? 'event' : 'work'}
+                    onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
+                  >
+                    <span className="workbench-next-copy">
+                      <span className="workbench-row-note">{time}</span>
+                      <strong>{upcoming.title}</strong>
+                      {live && (
+                        <span className="wb-live">
+                          <Meter live label="日程已进行" value={percent} />
+                          {percent}%
+                        </span>
+                      )}
+                      <span className="workbench-row-note">{upcoming.notes}</span>
+                    </span>
+                    <ChevronRight aria-hidden="true" />
+                  </button>
+                ) : (
+                  <p className="workbench-empty">今天没有待执行的日程</p>
+                )}
+                <FlowSwap identity={notice}>
+                  {notice && (
+                    <p className="workbench-detail-meta" role="status">
+                      {notice}
+                    </p>
+                  )}
+                </FlowSwap>
+              </FlowSwap>
+            </section>
+          ),
+          free: free && (
+            <section className="workbench-section">
+              <button className="wb-free workbench-next workbench-open" onClick={() => plan(true)}>
+                <span className="wb-coffee">
+                  <Coffee aria-hidden="true" />
+                </span>
+                <span className="workbench-next-copy">
+                  <strong>
+                    {free.start} – {free.end}
+                  </strong>
+                  <span className="workbench-row-note">
+                    可安排 {free.minutes >= 60 ? Math.floor(free.minutes / 60) + ' 小时 ' : ''}
+                    {free.minutes % 60 ? (free.minutes % 60) + ' 分钟' : ''}
+                  </span>
+                </span>
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </section>
+          ),
+          tasks: (
+            <section className="workbench-section">
+              {tasks.length ? (
+                <ul className="workbench-task-list">
+                  {taskRows(tasks.slice(0, 2), (item) => showEntry({ kind: 'deadline', item }))}
+                </ul>
+              ) : (
+                <p className="workbench-empty">今天没有待办</p>
+              )}
+            </section>
+          ),
+          deadlines: (
+            <section className="workbench-section">
+              {deadlines[0] ? (
+                deadlineRow(deadlines[0], () => showEntry({ kind: 'deadline', item: deadlines[0] }))
+              ) : (
+                <p className="workbench-empty">暂无截止任务</p>
+              )}
+            </section>
+          ),
+          projects: (
+            <section className="workbench-section">
+              {projects.length ? (
+                projects.map((project) => {
+                  const percent = progress(tasksByProject.get(project.id) ?? []);
+                  return (
+                    <div className="workbench-project" key={project.id}>
+                      <button
+                        type="button"
+                        className="workbench-open workbench-project-button"
+                        onClick={() => showEntry({ kind: 'project', item: project })}
+                      >
+                        <strong>{project.title}</strong>
+                        <span className="workbench-row-note">{percent}%</span>
+                        <ChevronRight aria-hidden="true" />
+                      </button>
+                      <Meter label={`${project.title}进度`} value={percent} />
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="workbench-empty">还没有项目</p>
+              )}
+            </section>
+          ),
+        }}
+      />
       {planning && free && (
         <MobileSheet
           title="安排空闲时间"
@@ -460,70 +524,6 @@ export function Workbench({
           )}
         </MobileSheet>
       )}
-      <section className="workbench-section" aria-labelledby="workbench-todos-heading">
-        <div className="workbench-section-heading">
-          <h2 id="workbench-todos-heading">今日待办</h2>
-          {tasks.length > 0 && (
-            <button type="button" className="workbench-view-all" onClick={() => setList('todos')}>
-              查看全部 <ChevronRight aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        {tasks.length ? (
-          <ul className="workbench-task-list">
-            {taskRows(tasks.slice(0, 2), (item) => showEntry({ kind: 'deadline', item }))}
-          </ul>
-        ) : (
-          <p className="workbench-empty">今天没有待办</p>
-        )}
-      </section>
-
-      <section className="workbench-section" aria-labelledby="workbench-deadline-heading">
-        <div className="workbench-section-heading">
-          <h2 id="workbench-deadline-heading">即将截止</h2>
-          {deadlines.length > 1 && (
-            <button
-              type="button"
-              className="workbench-view-all"
-              aria-label="查看全部截止任务"
-              onClick={() => setList('deadlines')}
-            >
-              查看全部 <ChevronRight aria-hidden="true" />
-            </button>
-          )}
-        </div>
-        {deadlines[0] ? (
-          deadlineRow(deadlines[0], () => showEntry({ kind: 'deadline', item: deadlines[0] }))
-        ) : (
-          <p className="workbench-empty">暂无截止任务</p>
-        )}
-      </section>
-
-      <section className="workbench-section" aria-labelledby="workbench-project-heading">
-        <h2 id="workbench-project-heading">正在推进</h2>
-        {projects.length ? (
-          projects.map((project) => {
-            const percent = progress(tasksByProject.get(project.id) ?? []);
-            return (
-              <div className="workbench-project" key={project.id}>
-                <button
-                  type="button"
-                  className="workbench-open workbench-project-button"
-                  onClick={() => showEntry({ kind: 'project', item: project })}
-                >
-                  <strong>{project.title}</strong>
-                  <span className="workbench-row-note">{percent}%</span>
-                  <ChevronRight aria-hidden="true" />
-                </button>
-                <Meter label={`${project.title}进度`} value={percent} />
-              </div>
-            );
-          })
-        ) : (
-          <p className="workbench-empty">还没有项目</p>
-        )}
-      </section>
-
       {active && list && (
         <MobileSheet
           title={list === 'todos' ? '今日待办' : '即将截止'}

@@ -39,6 +39,8 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ['react', 'react-dom/client'],
+          schema: ['zod'],
+          icons: ['lucide-react'],
           supabase: ['@supabase/supabase-js'],
         },
       },

@@ -1,3 +1,4 @@
+import {HomeLayout} from './Dashboard';
 import {MemoryPage} from './AssistantLibrary';
 import { WorkspaceFeedback } from './WorkspaceFeedback';
 import {OrbProvider} from './AssistantOrb';
@@ -83,6 +84,7 @@ const screenTitle: Record<Screen, string> = {
   assistant: 'AI 助手',
   'assistant-memory':'长期记忆',
   me: '我的',
+  'me-stats':'今日统计', 'me-layout':'首页布局',
   'me-profile': '个人资料',
   'me-appearance': '外观与动效',
   'me-ai': 'AI 模型与 API',
@@ -387,7 +389,7 @@ function WorkspaceShell({
       return page.fromWorkbench ? tabLinks.today : scheduleLink(page.date);
     }
     if (page.fromAssistant) return tabLinks.assistant;
-    if (page.screen === 'me-profile' && page.fromWorkbench) return tabLinks.today;
+    if (['me-profile','me-stats','me-layout'].includes(page.screen) && page.fromWorkbench) return tabLinks.today;
     if (isMeSubscreen(page.screen)) return tabLinks.me;
     if (page.screen !== 'install') return undefined;
     if (page.installFrom === 'device') return meLinks['me-device'];
@@ -409,9 +411,11 @@ function WorkspaceShell({
 
   function renderScreen(page: Route, active: boolean) {
     switch (page.screen) {
+      case 'me-layout': return <HomeLayout uid={demoUid}/>;
+      case 'me-stats':
       case 'today':
         return (
-          <Workbench
+          <Workbench statistics={page.screen==='me-stats'} session={deepSeek}
             key={`${today}:${demoUid ?? ''}`}
             today={today}
             active={active}
