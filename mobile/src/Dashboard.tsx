@@ -1,3 +1,5 @@
+import { IosSwitch } from './IosSwitch';
+import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import {
   useEffect,
   useState,
@@ -9,12 +11,9 @@ import {
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   ChevronRight,
   Sunrise,
   Sparkles,
-  X,
-  Settings2,
   Eye,
   EyeOff,
   Clock3,
@@ -42,8 +41,8 @@ const labels = {
 };
 type ID = keyof typeof labels;
 const ids = Object.keys(labels) as ID[];
-type Layout = { order: ID[]; hidden: ID[]; fold: ID[]; ai: boolean };
-const defaults: Layout = { order: ids, hidden: [], fold: [], ai: false };
+type Layout = { order: ID[]; hidden: ID[]; ai: boolean };
+const defaults: Layout = { order: ids, hidden: [], ai: false };
 function read(key: string) {
   try {
     return JSON.parse(localStorage.getItem(key) || 'null');
@@ -66,16 +65,15 @@ function getLayout(key: string): Layout {
   return {
     order: [...new Set([...valid(data?.order), ...ids])],
     hidden: valid(data?.hidden),
-    fold: valid(data?.fold),
     ai: data?.ai === true,
   };
 }
 const toggle = (xs: ID[], id: ID) => (xs.includes(id) ? xs.filter((k) => k !== id) : [...xs, id]);
 const layoutKey = (uid?: string) => scopedDemoKey('wb:home:v1', uid);
-const layoutHref = meLinks['me-layout'] + '?from=today';
 export function HomeLayout({ uid }: { uid?: string }) {
   const key = layoutKey(uid);
   const [layout, set] = useState(() => getLayout(key));
+  const [confirming, confirm] = useState(false);
   const [error, warn] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, number>());
@@ -107,11 +105,10 @@ export function HomeLayout({ uid }: { uid?: string }) {
   }
   return (
     <div className="dash-settings">
-      <p>按箭头排序，点眼睛显示或隐藏模块。首页长按可直接编辑。</p>
+      <p>按箭头排序，点眼睛显示或隐藏模块。</p>
       <div ref={list} className="dash-stack">
         {layout.order.map((id, i) => {
-          const hidden = layout.hidden.includes(id),
-            fold = layout.fold.includes(id);
+          const hidden = layout.hidden.includes(id);
           return (
             <div data-row={id} key={id} className="dash-setting" data-hidden={hidden || undefined}>
               <button
@@ -120,16 +117,7 @@ export function HomeLayout({ uid }: { uid?: string }) {
               >
                 {hidden ? <EyeOff /> : <Eye />}
               </button>
-              <button
-                disabled={hidden}
-                aria-label={labels[id] + '，' + (fold ? '默认折叠' : '默认展开')}
-                onClick={() => update({ ...layout, fold: toggle(layout.fold, id) })}
-              >
-                <b>{labels[id]}</b>
-                <small>
-                  {fold ? '默认折叠' : '默认展开'} <ChevronDown />
-                </small>
-              </button>
+              <b>{labels[id]}</b>
               <button disabled={!i} aria-label={'上移' + labels[id]} onClick={() => move(i, i - 1)}>
                 <ArrowUp />
               </button>
@@ -144,28 +132,34 @@ export function HomeLayout({ uid }: { uid?: string }) {
           );
         })}
       </div>
-      <button
-        className="dash-ai"
-        role="switch"
-        aria-checked={layout.ai}
-        onClick={() => update({ ...layout, ai: !layout.ai })}
-      >
+      <div className="dash-ai">
         AI 个性化建议
-        <i />
-      </button>
+        <IosSwitch
+          checked={layout.ai}
+          label="AI 个性化建议"
+          onChange={(ai) => update({ ...layout, ai })}
+        />
+      </div>
       <p>
         开启后，每天向已配置的 DeepSeek 发送一次日程、任务和计划时长汇总，不含标题或备注。可能产生
         API 费用。未连接时使用本地建议。
       </p>
-      <button
-        className="dash-reset"
-        onClick={() => {
-          write(scopedDemoKey('wb:brief:closed', uid), null);
-          update({ ...defaults, ai: layout.ai });
-        }}
-      >
+      <button className="dash-reset" onClick={() => confirm(true)}>
         恢复默认布局
       </button>
+      {confirming && (
+        <AssistantDeleteDialog
+          kind="layout"
+          headingText="恢复默认布局？"
+          title="所有模块将重新显示，并恢复默认顺序。"
+          description="不会更改 AI 个性化建议设置。"
+          confirmText="确认恢复"
+          onSettled={(ok) => {
+            confirm(false);
+            if (ok) update({ ...defaults, ai: layout.ai });
+          }}
+        />
+      )}
       {error && <p role="alert">无法保存布局，请检查浏览器存储空间。</p>}
     </div>
   );
@@ -422,24 +416,11 @@ type Props = Day & {
 };
 export function Dashboard(p: Props) {
   const { day, uid, now, events, tasks, active, ready, session, live } = p;
-  const key = layoutKey(uid),
-    closedKey = scopedDemoKey('wb:brief:closed', uid);
+  const key = layoutKey(uid);
   const [layout, set] = useState(() => getLayout(key));
-  const [fold, collapse] = useState(layout.fold);
-  const [closed, close] = useState(() => read(closedKey) === day);
-  const held = useRef(false);
-  const timer = useRef<number>(0);
-  const point = useRef([0, 0]);
-  const stop = () => clearTimeout(timer.current);
-  useEffect(() => {
-    if (active) {
-      const value = getLayout(key);
-      set(value);
-      collapse(value.fold);
-      close(read(closedKey) === day);
-    }
-    return stop;
-  }, [active, key, day]);
+  useLayoutEffect(() => {
+    if (active) set(getLayout(key));
+  }, [active, key]);
   const m = metrics(day, events, tasks);
   const nextDay = addDays(day, 1);
   // Fuzzy periods keep their label. Sort them ahead of exact events within the same period.
@@ -466,14 +447,7 @@ export function Dashboard(p: Props) {
         <Rings m={m} />
       </a>
     ),
-    brief: !closed && ready && (
-      <Brief
-        key={day}
-        {...p}
-        m={m}
-        session={active && layout.ai && !fold.includes('brief') ? session : null}
-      />
-    ),
+    brief: ready && <Brief key={day} {...p} m={m} session={active && layout.ai ? session : null} />,
     tomorrow: now.getHours() >= 18 && ready && (
       <div className="dash-tomorrow">
         <b>
@@ -501,95 +475,17 @@ export function Dashboard(p: Props) {
   };
   const shown = layout.order.filter((id) => !layout.hidden.includes(id) && blocks[id]);
   return (
-    <div
-      className="dash"
-      onClickCapture={(e) => {
-        if (held.current && e.detail) {
-          e.preventDefault();
-          e.stopPropagation();
-          held.current = false;
-        }
-      }}
-      onContextMenu={(e) => e.preventDefault()}
-      onPointerDown={(e) => {
-        stop();
-        held.current = false;
-        if (!e.isPrimary || e.button !== 0) return;
-        point.current = [e.clientX, e.clientY];
-        timer.current = window.setTimeout(() => {
-          held.current = true;
-          location.hash = layoutHref;
-        }, 550);
-      }}
-      onPointerMove={(e) => {
-        if (Math.hypot(e.clientX - point.current[0], e.clientY - point.current[1]) > 9) stop();
-      }}
-      onPointerCancel={stop}
-      onPointerUp={stop}
-      onPointerLeave={stop}
-    >
-      {shown.map((id) => {
-        const folded = fold.includes(id);
-        const name = id === 'next' && live ? '正在进行' : labels[id];
-
-        return (
-          <div key={id} className="dash-block" data-fold={folded || undefined}>
-            <header>
-              <h2 aria-label={name}>
-                <button
-                  className="dash-toggle"
-                  aria-label={(folded ? '展开' : '折叠') + name}
-                  aria-expanded={!folded}
-                  onClick={() => collapse(toggle(fold, id))}
-                >
-                  {name}
-                  <ChevronDown />
-                </button>
-              </h2>
-              {!folded && p.actions[id]}
-              {id === 'brief' && (
-                <button
-                  className="dash-close"
-                  aria-label="今天关闭简报"
-                  onClick={(e) => {
-                    write(closedKey, day);
-                    const block = e.currentTarget.closest<HTMLElement>('.dash-block');
-                    if (!block || prefersReducedMotion()) {
-                      close(true);
-                      return;
-                    }
-                    block.inert = true;
-                    const height = block.offsetHeight;
-                    block.style.overflow = 'clip';
-                    const exit = block.animate(
-                      [
-                        {
-                          height: height + 'px',
-                          opacity: 1,
-                          filter: 'blur(0)',
-                          marginBottom: '0px',
-                        },
-                        { height: '0px', opacity: 0, filter: 'blur(5px)', marginBottom: '-22px' },
-                      ],
-                      { duration: 360, easing: 'cubic-bezier(.32,.14,.28,1)', fill: 'forwards' },
-                    );
-                    exit.onfinish = () => close(true);
-                  }}
-                >
-                  <X />
-                </button>
-              )}
-            </header>
-            <div className="dash-reveal" inert={folded}>
-              <div>{blocks[id]}</div>
-            </div>
-          </div>
-        );
-      })}
-      <a className="dash-edit" href={layoutHref}>
-        <Settings2 />
-        编辑首页
-      </a>
+    <div className="dash">
+      {shown.map((id) => (
+        <section key={id} className="dash-block">
+          <header>
+            <h2>{id === 'next' && live ? '正在进行' : labels[id]}</h2>
+            {p.actions[id]}
+          </header>
+          <div className="dash-reveal">{blocks[id]}</div>
+        </section>
+      ))}
+      {!shown.length && <p className="workbench-empty">暂无显示内容，点右上角编辑首页。</p>}
     </div>
   );
 }

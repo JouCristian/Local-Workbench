@@ -183,8 +183,7 @@ export async function checkLiveAssistant(browser, origin, options) {
     await page.getByRole('link', { name: '我的', exact: true }).tap();
     const modelRow = page.getByRole('link', { name: 'AI 模型与 API DeepSeek Pro' });
     await modelRow.waitFor();
-    await page.getByRole('link',{name:'首页布局'}).waitFor();
-    assert.equal(await page.locator('.me-home .me-row-icon').count(), 6);
+    assert.equal(await page.locator('.me-home .me-row-icon').count(), 5);
     assert(
       await page.locator('.me-home').evaluate((home) => {
         const accent = getComputedStyle(home.querySelector('.me-row-value.me-value-accent')).color;

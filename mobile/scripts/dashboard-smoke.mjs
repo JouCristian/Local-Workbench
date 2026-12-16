@@ -33,25 +33,50 @@ try {
       await page.locator('.nav-back').last().click();
       await cur.locator('.dash-brief').waitFor();
       await page.waitForTimeout(700);
+      const edit = page.getByRole('banner').getByRole('link', { name: '编辑首页' });
       await cur.locator('.dash-brief').click({ delay: 650 });
+      await page.waitForTimeout(500);
+      assert.equal(await cur.locator('.dash-stack').count(), 0);
+      assert.equal(
+        await cur
+          .locator('.dash-brief p')
+          .first()
+          .evaluate(
+            (el) => getComputedStyle(el).userSelect || getComputedStyle(el).webkitUserSelect,
+          ),
+        'none',
+      );
+      assert.equal(await cur.locator('.dash-toggle,.dash-close,.dash-edit').count(), 0);
+      await edit.click();
       await cur.locator('.dash-stack').waitFor();
       await page.waitForTimeout(600);
       if (process.env.SCREEN_DIR)
         await page.screenshot({ path: process.env.SCREEN_DIR + '/layout.png' });
       await cur.getByLabel('上移每日简报').click();
       await cur.getByLabel('隐藏正在推进').click();
-      await cur.getByLabel('今日待办，默认展开').click();
+      assert.equal(await cur.getByText('默认展开').count(), 0);
       await page.locator('.nav-back').last().click();
       await cur.locator('.dash-brief').waitFor();
       assert.equal(await cur.locator('.dash-block h2').first().innerText(), '每日简报');
       assert.equal(await cur.getByText('正在推进', { exact: true }).count(), 0);
-      await cur.getByLabel('展开今日待办').click();
-      await cur.getByLabel('今天关闭简报').click();
+      await edit.click();
+      await cur.getByLabel('隐藏每日简报').click();
+      await page.locator('.nav-back').last().click();
+      await cur.locator('.dash-rings').waitFor();
       await page.reload();
       await cur.locator('.dash-rings').waitFor();
       assert.equal(await cur.locator('.dash-brief').count(), 0);
-      await cur.locator('.dash-edit').click();
+      await edit.click();
       await cur.getByText('恢复默认布局').click();
+      const dialog = page.getByRole('alertdialog');
+      await dialog.getByText('取消').click();
+      await dialog.waitFor({ state: 'hidden' });
+      await cur.getByLabel('显示每日简报').waitFor();
+      await cur.getByText('恢复默认布局').click();
+      await dialog.getByText('确认恢复').click();
+      await dialog.waitFor({ state: 'hidden' });
+      await cur.getByLabel('隐藏每日简报').waitFor();
+      assert.equal(await cur.locator('.me-switch').count(), 1);
       await page.locator('.nav-back').last().click();
       await cur.locator('.dash-brief').waitFor();
       await page.setViewportSize({ width: 320, height: 568 });
@@ -75,7 +100,7 @@ try {
         const { writeDeepSeekCredential } = await import('/src/assistant-credential.ts');
         await writeDeepSeekCredential('demo', 'sk-local-workbench-dashboard-fixture');
       });
-      await cur.locator('.dash-edit').click();
+      await edit.click();
       await cur.getByRole('switch').click();
       await page.goto(server.resolvedUrls.local[0] + '#/');
       await page.reload();
@@ -88,10 +113,8 @@ try {
       await cur.locator('.dash-brief').waitFor();
       assert.equal(await cur.locator('.dash-tomorrow').count(), 0);
       await page.getByRole('link', { name: '我的', exact: true }).click();
-      await cur.getByRole('link', { name: '首页布局' }).click();
-      await cur.locator('.dash-stack').waitFor();
-      await page.locator('.nav-back').last().click();
-      await cur.getByRole('link', { name: '首页布局' }).waitFor();
+      await cur.locator('.me-home').waitFor();
+      assert.equal(await cur.getByRole('link', { name: '首页布局' }).count(), 0);
       assert.equal(requests, 1);
       console.log(engine.name(), 'dashboard PASS');
     } finally {

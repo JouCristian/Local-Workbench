@@ -7,7 +7,6 @@
   -webkit-touch-callout: none;
 }
 .dash-block,
-.dash-reveal > div,
 .dash-settings > * {
   min-width: 0;
 }
@@ -27,9 +26,6 @@
   letter-spacing: -0.025em;
   margin: 0;
 }
-.dash-toggle,
-.dash-close,
-.dash-edit,
 .dash-reset,
 .dash-setting button,
 .dash-ai {
@@ -45,52 +41,21 @@
   touch-action: manipulation;
   transition: opacity 0.22s;
 }
-.dash-toggle,
-.dash-close {
-  margin-block: -10px;
-}
-.dash-toggle svg,
-.dash-close svg,
-.dash-edit svg,
 .dash-rings > svg:last-child:not(:first-child) {
   width: 16px;
   color: var(--text-secondary);
   transition: transform 0.4s var(--ease-ios-decel);
 }
-.dash-block[data-fold] .dash-toggle svg {
-  transform: rotate(-90deg);
-}
-.dash-close {
-  justify-content: center;
-  width: 44px;
-  margin-right: -12px;
-}
-.dash .dash-toggle:active,
-.dash .dash-close:active,
-.dash-settings button:active,
+.dash-setting button:active,
+.dash-reset:active,
 .dash a:active {
   opacity: 0.68;
 }
-.dash-edit,
 .dash-reset {
   justify-content: center;
   color: var(--accent);
   text-decoration: none;
   font-size: 15px;
-}
-.dash-reveal {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 420ms var(--ease-ios-in-out),
-    opacity 320ms var(--ease-ios-in-out);
-}
-.dash-reveal > div {
-  overflow: clip;
-}
-.dash-block[data-fold] .dash-reveal {
-  grid-template-rows: 0fr;
-  opacity: 0;
 }
 .dash-reveal a {
   display: block;
@@ -223,7 +188,7 @@
   display: grid;
   grid-template-columns: 42px 1fr 42px 42px;
   align-items: center;
-  min-height: 68px;
+  min-height: 54px;
 }
 .dash-setting + .dash-setting {
   border-top: 1px solid var(--border-hairline);
@@ -235,49 +200,25 @@
 .dash-setting button {
   justify-content: center;
 }
-.dash-setting button:nth-child(2) {
-  flex-direction: column;
-  align-items: start;
-  gap: 2px;
-  text-align: left;
-}
 .dash-setting b {
   font-size: 15px;
   font-weight: 550;
 }
-.dash-setting small svg {
-  height: 12px;
-  width: 12px;
-  vertical-align: -2px;
-}
+
 .dash-setting button:disabled {
   opacity: 0.3;
 }
 .dash-setting[data-hidden] button:first-child svg {
   color: var(--text-secondary);
 }
-.dash-ai i {
-  padding: 3px;
-  width: 48px;
-  border-radius: 20px;
-  background: var(--fill-press);
-  transition: background 0.28s;
+.dash-setting b {
+  transition: opacity 240ms var(--ease-ios-decel);
 }
-.dash-ai i:before {
-  content: '';
-  display: block;
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  background: white;
-  box-shadow: 0 1px 4px #0002;
-  transition: transform 0.36s var(--ease-ios-decel);
+.dash-setting[data-hidden] b {
+  opacity: 0.45;
 }
-.dash-ai[aria-checked='true'] i {
-  background: var(--accent);
-}
-.dash-ai[aria-checked='true'] i:before {
-  transform: translateX(17px);
+.dash-ai {
+  justify-content: space-between;
 }
 @media (max-width: 360px) {
   .dash-rings {
@@ -306,13 +247,9 @@
   transition: none !important;
 }
 
-.dash-setting small,
 .dash-brief svg,
 .dash-tomorrow svg {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-}
-.dash-setting small svg {
-  display: inline-block;
 }

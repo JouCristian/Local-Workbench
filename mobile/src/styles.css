@@ -909,3 +909,16 @@ img {
     transition: none;
   }
 }
+
+/* Avoid native selection handles on long presses, including top-layer dialogs. */
+body, body * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+body :is(input,textarea,[contenteditable]:not([contenteditable="false"]),[contenteditable="true"] *) {
+  -webkit-user-select:text;
+  user-select:text;
+  -webkit-touch-callout:default;
+}
+.workbench-top-nav > p {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

@@ -11,6 +11,7 @@ import { ReminderBell, useReminders, scheduleSlot } from './Reminders';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import {
   ArrowDownToLine,
+  Settings2,
   Check,
   ChevronRight,
   CloudOff,
@@ -31,7 +32,7 @@ import type { Schedule, Task } from '../../src/domain/model';
 import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
-import { workbenchProfileLink } from './navigation';
+import { meLinks, workbenchProfileLink } from './navigation';
 import { AgendaDetail, type AgendaEntry } from './AgendaDetail';
 import type { EditorTarget } from './ScheduleEditor';
 import { demoDate, readScheduleCompletions } from './schedule-demo';
@@ -64,6 +65,13 @@ export function WorkbenchHeader({
             <ArrowDownToLine aria-hidden="true" />
           </a>
         )}
+        <a
+          href={meLinks['me-layout'] + '?from=today'}
+          className="nav-icon-btn"
+          aria-label="编辑首页"
+        >
+          <Settings2 aria-hidden="true" />
+        </a>
         <ReminderBell />
         <a href={workbenchProfileLink} className="workbench-avatar" aria-label="打开个人资料">
           <span>

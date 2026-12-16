@@ -6,12 +6,14 @@ export function AssistantDeleteDialog({
   description = '删除本机记录后无法恢复。',
   headingText = '删除这条对话？',
   kind = 'conversation',
+  confirmText = '确认删除',
   onSettled,
 }: {
   title: string;
   description?: string;
   headingText?: string;
-  kind?: 'conversation' | 'agenda' | 'memory';
+  confirmText?: string;
+  kind?: 'layout' | 'conversation' | 'agenda' | 'memory';
   onSettled: (confirm: boolean) => void;
 }) {
   const modal = useRef<HTMLDialogElement>(null);
@@ -78,11 +80,11 @@ export function AssistantDeleteDialog({
           </button>
           <button
             type="button"
-            className="assistant-delete-confirm-button"
+            className={kind === 'layout' ? undefined : 'assistant-delete-confirm-button'}
             disabled={closing}
             onClick={() => dismiss(true)}
           >
-            确认删除
+            {confirmText}
           </button>
         </div>
       </div>
