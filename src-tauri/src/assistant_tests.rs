@@ -80,6 +80,7 @@ async fn database() -> SqliteConnection {
         include_str!("../migrations/008_schedule_completion.sql"),
         include_str!("../migrations/009_conversation_preferences.sql"),
         include_str!("../migrations/010_assistant_agent.sql"),
+        include_str!("../migrations/013_v2_data_foundation.sql"),
     ] {
         sqlx::raw_sql(migration).execute(&mut conn).await.unwrap();
     }

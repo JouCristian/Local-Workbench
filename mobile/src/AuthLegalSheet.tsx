@@ -13,6 +13,7 @@ const [licenseHeading, ...licenseParagraphs] = license.trim().split(/\r?\n\s*\r?
 
 export type LegalDocument = keyof typeof documents;
 
+export function DocumentSkeleton(){return <div role="status" aria-label="正在加载文档" className="document-loading">{Array.from({length:15},(_,i)=><i key={i}/>)}</div>}
 export function AuthLegalSheet({
   documentType,
   onDismiss,
@@ -82,7 +83,7 @@ export function AuthLegalSheet({
             ),
           )
         ) : (
-          <p role="status">正在读取文档…</p>
+          <DocumentSkeleton/>
         )}
       </article>
     </MobileSheet>

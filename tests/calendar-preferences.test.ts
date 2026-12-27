@@ -54,9 +54,11 @@ describe('personal preferences', () => {
     expect(clampSplit(0, 'columns')).toBe(0.32);
     expect(clampSplit(1, 'rows')).toBe(0.82);
   });
-  it('accepts the seven named accents only', () => {
-    expect(accentSchema.options).toHaveLength(7);
+  it('accepts expanded named accents and valid custom hex colors', () => {
     expect(accentSchema.safeParse('violet').success).toBe(true);
-    expect(accentSchema.safeParse('#abcdef').success).toBe(false);
+    expect(accentSchema.safeParse('mint').success).toBe(true);
+    expect(accentSchema.safeParse('#abcdef').success).toBe(true);
+    expect(accentSchema.safeParse('invalid-accent').success).toBe(false);
+    expect(accentSchema.safeParse('#123').success).toBe(false);
   });
 });

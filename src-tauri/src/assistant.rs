@@ -564,9 +564,26 @@ async fn apply_revision(
             .unwrap()
             .1;
         if !v.is_object()
-            || columns
-                .iter()
-                .any(|c| v.get(*c).is_none() && *c != "archived_at" && *c != "completed_at")
+            || columns.iter().any(|c| {
+                v.get(*c).is_none()
+                    && !matches!(
+                        *c,
+                        "archived_at"
+                            | "completed_at"
+                            | "tint"
+                            | "urgency"
+                            | "estimated_minutes"
+                            | "end_date"
+                            | "reminder"
+                            | "series_id"
+                            | "repeat_stop"
+                            | "snoozed"
+                            | "place"
+                            | "address"
+                            | "leave_minutes"
+                            | "alerts"
+                    )
+            })
             || columns
                 .iter()
                 .any(|c| !v[*c].is_string() && !v[*c].is_null())
@@ -677,7 +694,11 @@ async fn apply_revision(
         );
         let mut query = sqlx::query(&sql);
         for column in columns {
-            query = query.bind(v[*column].as_str());
+            if insert.table == "schedules" && matches!(*column, "place" | "address") {
+                query = query.bind(v[*column].as_str().unwrap_or(""));
+            } else {
+                query = query.bind(v[*column].as_str());
+            }
         }
         query
             .execute(&mut *tx)

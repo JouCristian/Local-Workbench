@@ -32,14 +32,18 @@ export function AgendaWeek({
   const { week } = view;
   const dayIndex = weekdays.findIndex((_, index) => addDays(selectedWeek, index) === date);
   const capsule = useRef<HTMLSpanElement>(null);
-  const previous = useRef({ date, visible: true });
+  const previous = useRef({ date, visible: true,week });
+  const [outgoing,setOutgoing]=useState<string>()
   const browse = useCallback((week: string) => setView((current) => ({ ...current, week })), []);
   const pager = useCalendarPager(week, shiftWeek, browse);
 
   useLayoutEffect(() => {
     const prior = previous.current;
     const visible = week === selectedWeek;
-    previous.current = { date, visible };
+    previous.current = { date, visible,week };
+    if(prior.week!==week&&prior.date!==date&&visible&&!calendarMotionReduced()){
+      setOutgoing(prior.week)
+    }else setOutgoing(undefined)
     if (
       !visible ||
       (prior.visible && startOfWeek(prior.date) === week) ||
@@ -50,7 +54,7 @@ export function AgendaWeek({
       return;
     const motion = capsule.current.animate(
       [
-        { opacity: 0, transform: date < prior.date ? 'translateX(700%)' : 'translateX(-100%)' },
+        { opacity: 0, transform: `translateX(${dayIndex * 100}%) scale(.88)` },
         { opacity: 1, transform: `translateX(${dayIndex * 100}%)` },
       ],
       { duration: 390, easing: 'cubic-bezier(.65,0,.35,1)' },
@@ -89,6 +93,16 @@ export function AgendaWeek({
                 inert={offset !== 0}
                 style={{ '--agenda-day': dayIndex } as CSSProperties}
               >
+                {offset===0&&outgoing&&<div className="week-fog-old" key={outgoing} aria-hidden="true" inert
+                  onAnimationEnd={e=>{if(e.target===e.currentTarget)setOutgoing(undefined)}}>
+                  {weekdays.map((weekday,i)=>{
+                    const old=addDays(outgoing,i)
+                    return <div key={weekday} className="schedule-day"><span style={{visibility:"hidden"}} className="schedule-weekday">{weekday}</span>
+                      <strong>{Number(old.slice(-2))}</strong>
+                      <span className="schedule-day-marks">{[...(marks.get(old)??[])].map(kind=><i key={kind} data-kind={kind}/>)}</span>
+                    </div>
+                  })}
+                </div>}
                 {hasSelection && (
                   <span ref={capsule} className="agenda-capsule" aria-hidden="true" />
                 )}

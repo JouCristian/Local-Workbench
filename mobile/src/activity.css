@@ -1,0 +1,834 @@
+.activity {
+  min-width: 0;
+  overflow-anchor: none;
+  padding: 0 3px 38px;
+  font-variant-numeric: tabular-nums;
+}
+.activity header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--mobile-background);
+  padding: 2px 0 10px;
+}
+.activity-date,
+.activity-caption,
+.activity-score {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.activity button,
+.activity-date label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  color: var(--text-primary);
+  padding: 0;
+  border: none;
+  min-height: 40px;
+  font: inherit;
+}
+.activity-date button {
+  width: 40px;
+  color: var(--accent);
+}
+.activity-date .activity-picker {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+.activity-picker > .fog-swap {
+  position: relative;
+  width: 100%;
+  min-height: 24px;
+  display: grid;
+  place-items: center;
+}
+.activity-picker > .fog-swap > span {
+  grid-area: 1/1;
+  justify-self: center;
+  min-width: max-content;
+  transform-origin: center center;
+}
+.activity-picker > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.activity-picker-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.activity-date-sheet {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+.activity-date-field {
+  overflow: hidden;
+  min-width: 0;
+  border-radius: var(--radius-field, 14px);
+  background: var(--fill-press);
+}
+.activity-date-sheet input::-webkit-date-and-time-value {
+  text-align: center;
+  margin: 0;
+}
+.activity-date-sheet input {
+  display: block;
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 100%;
+  text-align: center;
+  margin: 0;
+  min-height: 48px;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
+  border-radius: 12px;
+  font: inherit;
+  font-size: 17px;
+  padding: 12px;
+}
+.activity-date-sheet button {
+  width: 100%;
+  border-radius: var(--radius-control, 22px);
+  background: var(--accent);
+  color: var(--on-accent);
+  min-height: 48px;
+}
+.screen:has(.activity) {
+  padding-top: 0;
+}
+.activity header:before {
+  content: '';
+  position: absolute;
+  inset: -8px 0 auto;
+  height: 9px;
+  background: var(--mobile-background);
+  pointer-events: none;
+}
+.activity-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+.activity-week button {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+.activity-week small,
+.activity-caption span,
+.activity-axis {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.activity-week b {
+  width: 24px;
+  line-height: 24px;
+  border-radius: 50%;
+  transition:
+    background 0.32s,
+    color 0.32s;
+}
+.activity-week [data-today] b {
+  color: var(--accent);
+}
+.activity-week [aria-pressed='true'] b {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.activity-week svg {
+  display: block;
+  width: 92%;
+  max-width: 52px;
+}
+.activity-hero {
+  width: min(82%, 36svh, 330px);
+  margin: 14px auto 20px;
+}
+.activity-hero svg {
+  width: 100%;
+  display: block;
+}
+.activity-arc {
+  transition:
+    stroke-dashoffset .9s cubic-bezier(0.28, 0.56, 0.22, 1),
+    opacity 0.32s;
+}
+.activity section {
+  margin: 0 0 28px;
+  color: var(--ink);
+}
+.activity-section {
+  opacity: 0;
+  transform: translateY(14px);
+  transition:
+    opacity 420ms ease var(--stagger, 0ms),
+    transform 540ms var(--ease-ios-decel) var(--stagger, 0ms);
+}
+.activity[data-entered] .activity-section {
+  opacity: 1;
+  transform: translateY(0);
+}
+.activity-caption {
+  height: 24px;
+  gap: 10px;
+}
+.activity-caption h2 {
+  flex: none;
+  white-space: nowrap;
+  font-size: 17px;
+  color: var(--text-primary);
+  margin: 0;
+}
+.activity-caption-meta {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  overflow: hidden;
+}
+.activity-caption-meta > .fog-swap {
+  width: 100%;
+  justify-items: end;
+}
+.activity-caption-meta > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  justify-self: end;
+  max-width: 100%;
+}
+.activity-caption-text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.activity-score {
+  justify-content: flex-start;
+  gap: 6px;
+  align-items: baseline;
+  height: 44px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.activity-score strong {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 33px;
+  line-height: 1.12;
+  letter-spacing: -1px;
+}
+.activity-score-total {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 25px;
+  line-height: 1.12;
+}
+.activity-score-unit {
+  flex: none;
+}
+.activity-score b {
+  display: inline-flex;
+  align-items: baseline;
+  margin-left: auto;
+  font-size: 19px;
+  line-height: 1.12;
+}
+
+/* Rolling digit wheel animation (matching AmountDuration wheel) */
+.activity-rolling {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+}
+.activity-rolling-char {
+  display: inline-block;
+  line-height: 1.12;
+}
+.activity-rolling-wheel {
+  display: inline-block;
+  height: 1.12em;
+  line-height: 1.12;
+  overflow: hidden;
+  vertical-align: -0.14em;
+  animation: activity-wheel-in 320ms var(--ease-ios-decel) both;
+}
+.activity-rolling-wheel > span {
+  display: block;
+  transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.activity-rolling-wheel > span > span {
+  display: block;
+  height: 1.12em;
+  line-height: 1.12;
+  text-align: center;
+}
+@keyframes activity-wheel-in {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+.activity-bars {
+  display: flex;
+  gap: clamp(1px, 0.55vw, 4px);
+  height: 72px;
+  margin: 12px 0 5px;
+  background: radial-gradient(circle at 1px 1px, var(--fill-press) 1px, transparent 1px) 0 0/5px
+    33.33%;
+}
+.activity-bars div {
+  flex: 1;
+  position: relative;
+  border-bottom: 3px solid color-mix(in srgb, currentColor 45%, transparent);
+}
+.activity-bars i {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px 6px 1px 1px;
+  background: currentColor;
+  transform-origin: bottom;
+  transition: transform 0.72s cubic-bezier(0.3, 0.52, 0.24, 1);
+}
+.activity-bars i:first-child {
+  opacity: 0.28;
+}
+.activity-axis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+/* 24h Schedule Timeline Strip with smooth enter/exit transitions on date change */
+.activity-timeline {
+  position: relative;
+  height: 36px;
+  margin: 12px 0 6px;
+  border-radius: var(--radius-field, 14px);
+  background: color-mix(in srgb, currentColor 8%, var(--bg-surface));
+  overflow: hidden;
+}
+.activity-timeline-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  pointer-events: none;
+}
+.activity-timeline-grid span + span {
+  border-left: 1px dashed var(--border-hairline);
+}
+.activity-timeline-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.activity-timeline-layer[data-exiting='true'] {
+  animation: activity-layer-fog-out 240ms var(--ease-ios-in-out) forwards;
+}
+.activity-timeline-block {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  border-radius: 7px;
+  background: color-mix(in srgb, currentColor 32%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 65%, transparent);
+  transform-origin: left center;
+}
+.activity-timeline-block[data-motion='enter'] {
+  animation: activity-block-sweep 560ms cubic-bezier(0.22, 1, 0.36, 1) var(--block-delay, 0ms) both;
+}
+.activity-timeline-block[data-done='true'] {
+  background: currentColor;
+  box-shadow: none;
+}
+@keyframes activity-block-sweep {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  40% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+@keyframes activity-layer-fog-out {
+  from {
+    opacity: 1;
+    filter: blur(0);
+    transform: scaleY(1);
+  }
+  to {
+    opacity: 0;
+    filter: blur(5px);
+    transform: scaleY(0.86);
+  }
+}
+
+/* Task status & urgency distribution bar */
+.activity-task-viz {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.activity-task-track {
+  display: flex;
+  height: 12px;
+  width: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 12%, var(--fill-press));
+  overflow: hidden;
+}
+.activity-task-done,
+.activity-task-doing {
+  display: block;
+  height: 100%;
+  transition: width 640ms var(--ease-ios-decel);
+}
+.activity-task-done {
+  background: currentColor;
+  border-radius: 999px;
+}
+.activity-task-doing {
+  background: color-mix(in srgb, currentColor 45%, transparent);
+}
+
+/* Fixed-height legend slot so switching to/from empty days NEVER shifts layout */
+.activity-legend-slot {
+  height: 22px;
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+}
+.activity-task-viz .activity-legend-slot {
+  margin-top: 0;
+}
+.activity-legend-slot > .fog-swap {
+  width: 100%;
+  height: 22px;
+  align-items: center;
+}
+.activity-legend-slot > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  display: flex;
+  align-items: center;
+}
+.activity-legend-slot > .fog-swap > .fog-swap-current {
+  width: 100%;
+}
+.activity-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+  width: 100%;
+  height: 22px;
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.activity-legend-blank {
+  opacity: 0;
+  pointer-events: none;
+}
+.activity-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.activity-legend-item::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 32%, var(--fill-press));
+}
+.activity-legend-item[data-solid]::before {
+  background: var(--ink);
+}
+.activity-legend-item[data-mid]::before {
+  background: color-mix(in srgb, var(--ink) 52%, transparent);
+}
+.activity-legend-range {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.activity-legend-urgent {
+  color: #ff6961;
+  font-weight: 560;
+  flex: none;
+}
+:root[data-theme='light'] .activity-legend-urgent {
+  color: #c82a30;
+}
+.activity-legend-empty {
+  color: var(--text-tertiary);
+}
+:root[data-theme='light'] .activity section {
+  color: color-mix(in srgb, var(--ink) 55%, black);
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) .activity *,
+:root:is([data-reduced-motion], [data-page-transition='off']) .activity-section {
+  transition: none !important;
+  animation: none !important;
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity *,
+  .activity-section {
+    transition: none !important;
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.activity a.activity-score {
+  width: 100%;
+  display: flex;
+  color: inherit;
+  justify-content: flex-start;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 15px;
+  min-height: 44px;
+  text-decoration: none;
+  border-radius: 12px;
+  transition: opacity 160ms ease;
+}
+.activity a.activity-score:active {
+  opacity: 0.65;
+}
+.activity-score svg {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+/* Daily Stats Detail Subpage */
+.activity-subpage {
+  display: grid;
+  gap: 14px;
+  padding: 4px 0 36px;
+  font-variant-numeric: tabular-nums;
+}
+.activity-subpage-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card, 22px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  transition:
+    opacity 360ms ease,
+    transform 440ms var(--ease-ios-decel);
+}
+.activity-subpage[data-entered] .activity-subpage-summary {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.activity-subpage-date {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--text-secondary);
+}
+.activity-subpage-stat {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+:root[data-theme='light'] .activity-subpage-stat {
+  color: color-mix(in srgb, var(--ink) 58%, black);
+}
+
+.activity-card-list {
+  display: grid;
+  gap: 10px;
+}
+.activity-card {
+  width: 100%;
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  transition:
+    opacity 380ms ease var(--card-delay, 0ms),
+    transform 480ms var(--ease-ios-decel) var(--card-delay, 0ms),
+    background-color 160ms ease;
+}
+.activity-subpage[data-entered] .activity-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+.activity-card[data-done='true'] strong {
+  opacity: 0.78;
+}
+
+.activity-empty-state {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 64px 24px 48px;
+  opacity: 0;
+  transform: translate3d(0, 14px, 0) scale(0.96);
+  transition:
+    opacity 420ms ease 60ms,
+    transform 520ms var(--ease-ios-decel) 60ms;
+}
+.activity-subpage[data-entered] .activity-empty-state {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+.activity-empty-badge {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--ink) 14%, var(--bg-surface));
+  color: var(--ink);
+  box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.14);
+}
+:root[data-theme='light'] .activity-empty-badge {
+  color: color-mix(in srgb, var(--ink) 62%, black);
+}
+.activity-empty-state strong {
+  font-size: 16px;
+  font-weight: 620;
+  color: var(--text-primary);
+  margin-top: 4px;
+}
+.activity-empty-state p {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  max-width: 260px;
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.activity-subpage-summary, .activity-card, .activity-empty-state) {
+  transition: none;
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-subpage-summary,
+  .activity-card,
+  .activity-empty-state {
+    transition: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.focus-slot-actions {
+  display: grid;
+  gap: 10px;
+}
+.focus-slot-delete {
+  width: 100%;
+  min-height: 49px;
+  border: 0;
+  border-radius: var(--radius-control, 22px);
+  background: color-mix(in srgb, #ff453a 13%, var(--fill-press));
+  color: var(--danger, #ff453a);
+  font: inherit;
+  font-weight: 560;
+  padding: 0 16px;
+  transition:
+    transform 160ms var(--ease-ios-standard),
+    background-color 160ms ease;
+}
+.focus-slot-delete:active {
+  transform: scale(0.98);
+  background: color-mix(in srgb, #ff453a 20%, var(--fill-press));
+}
+.focus-slot-delete:disabled {
+  opacity: 0.45;
+}
+
+/* Focus session detail & time-range editor sheet */
+.focus-slot-sheet {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.focus-slot-links {
+  display: grid;
+  gap: 8px;
+}
+.focus-slot-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-tile, 18px);
+  background: color-mix(in srgb, var(--accent) 4%, var(--fill-press));
+  color: var(--text-primary);
+  text-align: left;
+  font: inherit;
+  transition:
+    background-color 160ms ease,
+    transform 160ms var(--ease-ios-standard);
+}
+.focus-slot-link:not(.focus-slot-link-static):active {
+  background: var(--fill-press);
+  transform: scale(0.985);
+}
+.focus-slot-link-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.focus-slot-link-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.focus-slot-link-copy small {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.focus-slot-link-copy strong {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.focus-slot-link-copy span {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.focus-slot-link > svg {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+.focus-slot-editor {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-tile, 18px);
+  background: color-mix(in srgb, var(--accent) 3%, var(--fill-press));
+}
+.focus-slot-editor-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.focus-slot-editor-head span {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.focus-slot-editor-head strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.focus-slot-time-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.focus-slot-time-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.focus-slot-time-field > span:first-child {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.focus-slot-time-field .activity-date-field {
+  border-radius: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+}
+.focus-slot-time-field input {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.focus-slot-hint {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.focus-slot-error {
+  font-size: 13px;
+  color: var(--danger, #ff453a);
+  text-align: center;
+}
+.focus-slot-save {
+  width: 100%;
+  min-height: 49px;
+  border-radius: var(--radius-control, 22px);
+}
+.focus-slot-save:not([data-feedback]):not(:disabled) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.focus-slot-save:disabled:not([data-feedback]) {
+  opacity: 0.45;
+}

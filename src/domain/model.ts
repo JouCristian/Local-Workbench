@@ -25,6 +25,7 @@ export const taskSchema = z
     notes: z.string().max(20000),
     status: z.enum(['todo', 'doing', 'done']),
     archived_at: z.iso.datetime().nullable().optional(),
+    tint:z.string().regex(/^#[0-9a-f]{6}$/i).nullable().optional(),
     urgency:z.literal('urgent').nullable().optional(),
     estimated_minutes:z.string().regex(/^[1-9]\d{0,4}$/).refine(n=>Number(n)<=10080).nullable().optional(),
     priority: z.enum(['low', 'medium', 'high']),
@@ -38,6 +39,11 @@ export const taskSchema = z
 export const scheduleSchema = z
   .object({
     ...base,
+    reminder:z.enum(['once','5','10','15','30','60']).nullable().optional(),
+    tint:z.string().regex(/^#[0-9a-f]{6}$/i).nullable().optional(),
+    series_id:z.uuid().nullable().optional(),
+    repeat_stop:z.string().regex(/^(?:1|3|5|done|(?:[01]\d|2[0-3]):[0-5]\d)$/).nullable().optional(),
+    snoozed:z.literal('yes').nullable().optional(),
     place:z.string().max(150).optional(),
     address:z.string().max(400).optional(),
     leave_minutes:z.string().regex(/^[1-9]\d{0,3}$/).refine(n=>Number(n)<=1440).nullable().optional(),
@@ -52,6 +58,8 @@ export const scheduleSchema = z
     notes: z.string().max(20000),
   })
   .superRefine((v, ctx) => {
+    if(v.reminder&&(v.period!=='exact'||!v.start_time||v.end_time||v.end_date||v.leave_minutes))
+      ctx.addIssue({code:'custom',message:'提醒事项只需一个提醒时间，请移除结束时间或转为日程。'})
     if (v.period === 'exact' ? !v.start_time : !!(v.start_time || v.end_time))
       ctx.addIssue({ code: 'custom', message: '精确安排需要开始时间；模糊时段不得包含小时' });
     if (v.end_date && (v.end_date <= v.date || !v.end_time || v.period !== 'exact'))
@@ -79,7 +87,16 @@ export type Tables = {
 };
 export type Table = keyof Tables;
 export type Data = { [K in Table]: Tables[K][] };
-export type Snapshot = Data & { format: 'local-workbench'; version: 1; exported_at: string };
+export type Snapshot = Data & {
+  format: 'local-workbench';
+  version: 1 | 2;
+  exported_at: string;
+  focus_sessions?: unknown[];
+  growth?: Record<string, unknown>;
+  reminder_marks?: Record<string, string>;
+  assistant_memories?: unknown[];
+  settings?: Record<string, string>;
+};
 export const emptyData: Data = { projects: [], stages: [], tasks: [], schedules: [], events: [] };
 export const schemas = {
   projects: projectSchema,
@@ -121,8 +138,13 @@ export const snapshotSchema = z
   .object({
     ...dataShape,
     format: z.literal('local-workbench'),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     exported_at: z.iso.datetime(),
+    focus_sessions: z.array(z.unknown()).optional(),
+    growth: z.record(z.string(), z.unknown()).optional(),
+    reminder_marks: z.record(z.string(), z.string()).optional(),
+    assistant_memories: z.array(z.unknown()).optional(),
+    settings: z.record(z.string(), z.string()).optional(),
   })
   .superRefine(validateData);
 export function parseSnapshot(text: string): Snapshot {

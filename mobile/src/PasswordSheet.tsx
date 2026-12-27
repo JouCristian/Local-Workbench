@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useEffect, useState, useRef } from 'react';
 import { OneStrokeCheck, prefersReducedMotionNow } from './AuthFlow';
 import { MobileSheet } from './MobileSheet';
+import { FogSwap } from './FogSwap';
+import { RuleReveal } from './Planning';
 import { useCloudAccount } from './cloud-auth';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { useMemoryFocus } from './use-memory-viewport';
@@ -63,7 +65,6 @@ export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: 
       title="修改密码"
       subtitle={verified ? '已验证身份' : '通过已绑定邮箱验证身份'}
       dismissDisabled={locked || sent}
-      sizeKey={verified ? 'new' : 'send'}
       onDismiss={onDismiss}
     >
       {(close) => (
@@ -93,32 +94,34 @@ export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: 
               }
             }}
           >
-            {verified ? (
-              <fieldset className="pwd-fields" disabled={locked}>
-                <label>
-                  新密码
-                  <PasswordInput name="password" />
-                </label>
-                <label>
-                  确认密码
-                  <PasswordInput name="confirm" />
-                </label>
-                <p className="me-sheet-text">保存后，其他设备需要重新登录。</p>
-              </fieldset>
-            ) : (
-              <>
-                <label>
-                  验证邮箱
-                  <input value={email} readOnly />
-                </label>
-                <p className="me-sheet-text">将向你的已验证邮箱发送 6 位验证码，有效期 10 分钟。</p>
-              </>
-            )}
-            {!sent && error && (
+            <FogSwap compact view={verified ? 'new' : 'send'}>
+              {verified ? (
+                <fieldset className="pwd-fields" disabled={locked}>
+                  <label>
+                    新密码
+                    <PasswordInput name="password" />
+                  </label>
+                  <label>
+                    确认密码
+                    <PasswordInput name="confirm" />
+                  </label>
+                  <p className="me-sheet-text">保存后，其他设备需要重新登录。</p>
+                </fieldset>
+              ) : (
+                <div className="pwd-fields">
+                  <label>
+                    验证邮箱
+                    <input value={email} readOnly />
+                  </label>
+                  <p className="me-sheet-text">将向你的已验证邮箱发送 6 位验证码，有效期 10 分钟。</p>
+                </div>
+              )}
+            </FogSwap>
+            <RuleReveal open={!sent && Boolean(error)}>
               <p role="alert" className="me-sheet-text">
                 {error}
               </p>
-            )}
+            </RuleReveal>
             {verified ? (
               <button
                 className="workbench-detail-button me-avatar-action"
@@ -171,7 +174,8 @@ export function PasswordSheet({ email, onDismiss }: { email: string; onDismiss: 
   );
 }
 
-function CodeDialog({
+export function CodeDialog({
+  action,
   email,
   error,
   sending,
@@ -180,6 +184,7 @@ function CodeDialog({
   accept,
   dismiss,
 }: {
+  action?: { title: string; success: string; execute: (code: string) => Promise<void> };
   email: string;
   error: string;
   sending: boolean;
@@ -219,7 +224,10 @@ function CodeDialog({
     input.current?.blur();
     setStep('waiting');
     const result = await Promise.all([
-      cloud.changePasswordVerify(digits).then(
+      (action
+        ? action.execute(digits).then(() => undefined)
+        : cloud.changePasswordVerify(digits)
+      ).then(
         (value) => ({ value }),
         (error) => ({ error }),
       ),
@@ -234,7 +242,7 @@ function CodeDialog({
       fill('');
       setStep('input');
     } else {
-      accept(checked.value);
+      if (checked.value) accept(checked.value);
       setStep('verified');
     }
   }
@@ -251,8 +259,17 @@ function CodeDialog({
         void close();
       }}
     >
-      <h2>{step === 'verified' ? '验证通过' : '输入验证码'}</h2>
-      <p>{step === 'verified' ? '身份已确认，继续设置新密码。' : '验证码已发送至 ' + email}</p>
+      <h2>
+        {step === 'verified' ? (action?.success ?? '验证通过') : (action?.title ?? '输入验证码')}
+      </h2>
+      <p>
+        {step === 'verified'
+          ? action
+            ? '操作已完成。'
+            : '身份已确认，继续设置新密码。'
+          : '验证码已发送至 ' + email}
+      </p>
+      {action && step !== 'verified' && <p>输入第六位后立即执行，无法撤销。</p>}
       <div className="pwd-code">
         <div className="pwd-slots" aria-hidden="true">
           {Array.from({ length: 6 }, (_, i) => (
@@ -296,7 +313,7 @@ function CodeDialog({
         {step === 'verified' ? (
           done && (
             <button className="workbench-detail-button" onClick={close}>
-              继续
+              {action ? '完成' : '继续'}
             </button>
           )
         ) : (

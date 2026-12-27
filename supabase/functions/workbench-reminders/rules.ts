@@ -6,6 +6,8 @@ type Workspace = {
     date: string;
     period: string;
     end_date?: string;
+    reminder?:string|null;
+    repeat_stop?:string|null;
     alerts?: string | null;
     leave_minutes?: string | null;
     start_time: string | null;
@@ -38,6 +40,7 @@ export function scheduleSlot(s: Workspace['schedules'][number]) {
     s.period,
     s.start_time,
     s.end_time,
+    ...(s.reminder?['point']:[]),
     ...(s.end_date ? [s.end_date] : []),
   ].join('/');
 }
@@ -51,6 +54,7 @@ export function reminders<T extends Workspace>(data: T, now: number, defaults = 
     late: boolean;
     trigger: number;
     reason?: string;
+    point?:boolean;
     sendKey?: string;
   }[] = [];
   function add(
@@ -68,6 +72,20 @@ export function reminders<T extends Workspace>(data: T, now: number, defaults = 
     const at = Date.parse(endDate + 'T' + end + ':00Z'),
       late = now >= at;
     if (schedule) {
+      if(schedule.reminder&&start){
+        const due=stamp(start)
+        const pace=[5,10,15,30,60].includes(Number(schedule.reminder))?Number(schedule.reminder)*60000:0
+        const stop=schedule.repeat_stop??'3'
+        const limit=stop==='done'?Infinity:stop.includes(':')&&pace?Math.max(0,Math.floor((stamp(stop)-due)/pace)):['1','3','5'].includes(stop)?Number(stop):3
+        const index=pace?Math.max(0,Math.min(limit,Math.floor((now-due)/pace))):0
+        const advance=(schedule.alerts??'').split(',').map(Number).filter(n=>n>0&&n<=10080&&now>=due-n*60000).sort((a,b)=>a-b)[0]
+        if(now<due&&!advance)return
+        const trigger=now<due?due-advance*60000:due+index*pace
+        rows.push({kind,id,slot,date,point:true,at:due,late:now>=due,trigger,
+         reason:now<due?'提前 '+advance+' 分钟':index?'再次提醒':'提醒事项',
+         sendKey:slot+':'+trigger})
+        return
+      }
       const raw = schedule.alerts ?? defaults;
       const offsets = typeof raw === 'string' && raw ? raw.split(',').map(Number) : [];
       if (late && offsets.includes(-1)) {
@@ -125,9 +143,9 @@ export function reminders<T extends Workspace>(data: T, now: number, defaults = 
   const tasks = data.tasks.filter(
     (t) => !t.archived_at && (!t.project_id || ids.has(t.project_id)),
   );
-  const tids = new Set(tasks.map((t) => t.id));
+
   for (const s of data.schedules) {
-    if (s.completed_at || (s.task_id && !tids.has(s.task_id))) continue;
+    if (s.completed_at) continue;
     add(
       'schedule',
       s.id,

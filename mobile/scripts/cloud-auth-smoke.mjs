@@ -125,6 +125,7 @@ let cloudUnavailable = false;
 let forceRateLimitNextSend = false;
 let workspaceRevision = 1;
 let workspaceTitle = 'Windows 同步任务';
+const focusFixture={};
 const mobileWorkspaces = new Map();
 let conflictOnPublish = false;
 let loseNextPublishReceipt = false;
@@ -179,12 +180,15 @@ try {
     const user = activeSession ? usersById.get(activeSession.userId) : undefined;
 
     switch (url.pathname) {
-      case '/functions/v1/workbench-delete-account': {
+      case '/functions/v1/workbench-verified-action': {
         const body = request.postDataJSON();
-        if (!user || !isPasswordSession(activeSession) || user.id !== body.expectedUid) {
+        if (!user || !isPasswordSession(activeSession) || user.id !== body.uid) {
           return send({ code: 'password_reauthentication_required' }, 403);
         }
-        assert.equal(body.confirm, 'delete-cloud-account');
+        if (body.step==='send')return send({ticket:{expires:Date.now()+600000,signature:'test'}})
+        if(body.ticket?.signature!=='test'||body.code!=='654321')return send({code:'code'},403)
+        if(body.action==='clear')return route.fulfill({status:204,headers})
+        assert.equal(body.action,'delete')
         users.delete(user.email);
         usersById.delete(user.id);
         profiles.delete(user.id);
@@ -350,6 +354,15 @@ try {
         }
         return send(normalized);
       }
+      case '/rest/v1/rpc/workbench_focus_sync':{
+        const {action,entry}=request.postDataJSON()
+        if(action==='save')focusFixture[entry.id]=entry
+        return send({revision:Object.keys(focusFixture).length,epoch:0,records:focusFixture,actual:{}})
+      }
+      case '/rest/v1/rpc/workbench_assistant_sync':
+        return send({epoch:0,version:null,value:null})
+      case '/rest/v1/rpc/workbench_bin':
+        return send([{ticket:'fixture',bucket:'tasks',title:'回收站测试任务',expires:new Date(Date.now()+86400000).toISOString()}])
       case '/rest/v1/workbench_reminder_marks':
       case '/rest/v1/workbench_push_devices':
         return send([]);
@@ -561,6 +574,536 @@ try {
     await firstBox.fill(code);
   }
 
+  if(process.argv.includes('--memory-check')){
+    const sent=[]
+    let cited=false,focusCall=false
+    const fixtureRow={id:scheduleId,title:'未完成日程',notes:'',date:localDay,period:'exact',start_time:'09:00',end_time:'10:00',task_id:null,completed_at:null,created_at:timestamp,updated_at:timestamp}
+    mobileWorkspaces.set(bob.id,{revision:1,synced_at:timestamp,write_id:randomUUID(),workspace:{schedules:[fixtureRow,{...fixtureRow,id:randomUUID(),title:'已结束日程',completed_at:timestamp},{...fixtureRow,id:randomUUID(),title:'待提醒',reminder:'once',end_time:null}],tasks:[],projects:[],stages:[],events:[]}})
+    await page.route('https://api.deepseek.com/chat/completions',async route=>{
+      const body=route.request().postDataJSON()
+      sent.push(body)
+      if(!body.tools&&!body.stream)return route.fulfill({json:{choices:[{message:{role:'assistant',content:'OK'},finish_reason:'stop'}]}})
+      if(!focusCall&&body.tools?.some(t=>t.function.name==='prepare_focus_record')&&body.messages.at(-1)?.role==='user'&&JSON.stringify(body.messages.at(-1)).includes('补录专注')){
+        if(!body.stream)focusCall=true
+        const delta={tool_calls:[{index:0,id:'focus',type:'function',function:{name:'prepare_focus_record',arguments:JSON.stringify({date:'2025-01-01',start_time:'17:00',minutes:45,schedule_id:scheduleId})}}]}
+        if(!body.stream)return route.fulfill({json:{choices:[{message:{role:'assistant',...delta},finish_reason:'tool_calls'}]}})
+        return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({choices:[{delta,finish_reason:'tool_calls'}]})+'\\n\\ndata: [DONE]\\n\\n'})
+      }
+      const cite=!cited&&body.tools?.some(t=>t.function.name==='cite_memory')
+      if(!body.stream)cited ||=cite
+      const delta=cite?{tool_calls:[{index:0,id:'cite',type:'function',function:{name:'cite_memory',arguments:JSON.stringify({facts:['我的学校是测试校园']})}}]}:{content:'测试回答'}
+      if(!body.stream)return route.fulfill({json:{choices:[{message:{role:'assistant',...delta},finish_reason:cite?'tool_calls':'stop'}]}})
+      await route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({choices:[{delta,finish_reason:cite?'tool_calls':'stop'}]})+'\\n\\ndata: [DONE]\\n\\n'})
+    })
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(bob.email,basePassword)
+    await page.locator('.tab-bar').first().waitFor()
+    await page.evaluate(()=>location.hash='#/assistant')
+    await page.getByRole('link',{name:'设置模型'}).click()
+    await page.getByLabel('API Key',{exact:true}).fill('sk-workspace-agent-fixture')
+    await button('测试并启用').click()
+    await page.getByText('DeepSeek 已启用').waitFor()
+    await page.getByRole('link',{name:'AI 助手',exact:true}).click()
+    await page.evaluate(id=>localStorage.setItem('workbench:mobile-assistant-deepseek:v1:cloud:'+id+':preferences',JSON.stringify({auto:true,items:['我的学校是测试校园','过期信息123'],meta:[{text:'过期信息123',source:'手动',category:'个人信息',locked:false,expires:'2020-01-01'}]})),bob.id)
+    async function askMemory(){
+      await page.getByRole('textbox',{name:'输入消息'}).fill('我在哪所学校')
+      await button('发送消息').click()
+      await page.waitForTimeout(2400)
+      await page.getByText('测试回答',{exact:true}).last().waitFor({timeout:3500})
+      await page.waitForTimeout(800)
+    }
+    await askMemory()
+    assert.ok(cited)
+    assert.ok(JSON.stringify(sent).includes('我的学校是测试校园'))
+    assert.ok(!JSON.stringify(sent).includes('过期信息123'))
+    await page.locator('.memory-citations').first().waitFor()
+    sent.length=0
+    await button('新建对话').click()
+    assert.equal(await page.locator('.temp-mode').count(),0)
+    await askMemory()
+    assert.ok(JSON.stringify(sent).includes('我的学校是测试校园'))
+    console.log('PASS citations, expiry, regular new conversation')
+    await page.getByRole('textbox',{name:'输入消息'}).fill('补录专注 2025年1月1日17点开始45分钟，关联未完成日程')
+    await button('发送消息').click()
+    const preview=page.locator('.ai-focus-preview').last()
+    await preview.waitFor({timeout:10000})
+    assert.equal(Object.keys(focusFixture).length,0)
+    await preview.click()
+    const options=await page.getByLabel('关联对象').textContent()
+    assert.ok(options.includes('待提醒')&&options.includes('未完成日程')&&!options.includes('已结束日程'),options)
+    await page.getByLabel('关联对象').selectOption('more')
+    assert.ok((await page.getByLabel('关联对象').textContent()).includes('已结束日程'))
+    await button('保存专注记录').click()
+    await page.waitForTimeout(2800)
+    assert.equal(Object.values(focusFixture)[0]?.duration,2700000)
+    assert.ok(await preview.isDisabled())
+    console.log('PASS AI focus preview, filter, confirmation, storage')
+  }else if(process.argv.includes('--upgrade')){
+    const errors=[]
+    page.on('pageerror',e=>errors.push(e.message))
+    const row={id:scheduleId,title:'测试专注',notes:'',date:localDay,period:'exact',start_time:'09:00',end_time:'10:00',task_id:null,completed_at:null,created_at:timestamp,updated_at:timestamp}
+    mobileWorkspaces.set(bob.id,{revision:1,synced_at:timestamp,write_id:randomUUID(),workspace:{schedules:[row,{...row,id:randomUUID(),title:'明天提醒',date:new Date(Date.parse(localDay)+86400000).toISOString().slice(0,10),reminder:'once',end_time:null},{...row,id:randomUUID(),title:'同一时段',start_time:'14:00',end_time:'14:45'},{...row,id:randomUUID(),title:'阅读',start_time:'14:10',end_time:'15:00'},{...row,id:randomUUID(),title:'已执行',start_time:'18:00',end_time:'19:00',completed_at:timestamp}],tasks:[{id:taskId,created_at:timestamp,updated_at:timestamp,notes:'',title:'已完成任务',status:'done',priority:'medium',project_id:null,stage_id:null,due_date:localDay,due_time:'19:30'}],projects:[],stages:[],events:[]}})
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(bob.email,basePassword)
+    await page.locator('.tab-bar').first().waitFor()
+    const go=async hash=>{await page.evaluate(h=>location.hash=h,hash);await page.waitForTimeout(950)}
+    await go('#/me/stats/detail?kind=focus&date='+localDay+'&from=search')
+    assert.equal(await page.locator('.nav-back').last().getAttribute('href'),'#/')
+    await page.locator('.nav-back').last().click()
+    await page.waitForTimeout(900)
+    assert.ok(page.url().endsWith('#/'))
+    await go('#/growth')
+    for(const i of [0,1,2]){
+      await page.locator('.growth-tabs button').nth(i).click()
+      await page.waitForTimeout(450)
+      await page.locator('.growth-date-trigger').click()
+      const sheet=page.locator('dialog').last()
+      await sheet.getByLabel('选择年份',{exact:true}).selectOption(String(occurrence.getFullYear()-1))
+      if(i!==2)await sheet.getByLabel('关闭详情').click()
+      await page.waitForTimeout(600)
+    }
+    console.log('PASS week, month and year')
+    await go('#/')
+    const top=()=>page.locator('.screen[data-current]').first().evaluate(e=>e.scrollTop)
+    const pull=async distances=>page.locator('.screen[data-current]').first().evaluate((el,values)=>{
+      const fire=(type,y)=>{
+        const ev=new Event(type,{bubbles:true,cancelable:true})
+        const touches=type==='touchend'?[]:[{clientX:150,clientY:130+y,identifier:1}]
+        Object.assign(ev,{touches,changedTouches:touches})
+        el.dispatchEvent(ev)
+      }
+      fire('touchstart',0)
+      for(const y of values)fire('touchmove',y)
+      fire('touchend',0)
+    },distances)
+    const search=page.locator('.global-search-dialog')
+    await pull([10,89,20])
+    assert.equal(await search.count(),0)
+    await pull([15,86])
+    assert.equal(await search.count(),0)
+    await page.locator(".wb-search-btn").click()
+    await search.waitFor()
+    assert.equal(await page.locator('.screen[data-current]').first().evaluate(el=>getComputedStyle(el).overflowY),'hidden')
+    await button('关闭搜索').click()
+    await search.waitFor({state:'detached'})
+    assert.equal(await top(),0)
+    console.log('PASS pull disabled, search button, background lock')
+    await page.locator('.screen[data-current]').first().evaluate(e=>e.scrollTop=4000)
+    await page.waitForTimeout(350)
+    const y=await top()
+    await pull([100])
+    assert.equal(await search.count(),0)
+    await page.locator('.wb-search-btn').click()
+    await page.mouse.move(160,600)
+    assert.ok(await search.evaluate(el=>!el.dispatchEvent(new WheelEvent('wheel',{deltaY:-500,bubbles:true,cancelable:true}))))
+    assert.ok(await search.evaluate(el=>!el.dispatchEvent(new Event('touchmove',{bubbles:true,cancelable:true}))))
+    await button('关闭搜索').click()
+    await search.waitFor({state:'detached'})
+    assert.equal(await top(),y)
+    await go('#/me/layout?from=today')
+    await page.locator('.screen-stack').evaluate(el=>{
+      for(const [type,x] of [['touchstart',12],['touchmove',102],['touchend',130]]){
+        const e=new Event(type,{bubbles:true})
+        Object.assign(e,{touches:type==='touchend'?[]:[{clientX:x,clientY:205}],changedTouches:[{clientX:x,clientY:205}]})
+        el.dispatchEvent(e)
+      }
+    })
+    assert.ok(page.url().includes("/layout"))
+    await page.locator(".nav-back").last().click()
+    await page.waitForTimeout(950)
+    assert.ok(y>0&&Math.abs(y-await top())<3,'home scroll '+y+' vs '+await top())
+    console.log('PASS scroll')
+    await go('#/schedule')
+    const traceDate=async(target)=>{
+      const trace=await page.evaluate(async target=>{
+        const values=[],t=performance.now()
+        const btn=document.querySelector('.schedule-today')
+        if(target)location.hash='#/schedule?date='+target
+        else btn.click()
+        while(performance.now()-t<950){
+          await new Promise(requestAnimationFrame)
+          const p=document.querySelector('[data-agenda-committed]')
+          const css=getComputedStyle(document.querySelector('.schedule-today'))
+          const alpha=c=>Number(c.match(/(?:\/|rgba\([^)]*,)\s*([.\d]+)\)$/)?.[1]??1)
+          const value=[p?.dataset.agendaDate,p?.scrollTop,alpha(css.borderColor),alpha(css.color),btn.isConnected].join('/')
+          if(value!==values.at(-1))values.push(value)
+        }
+        return values
+      },target)
+      if(process.env.WB_TRACE)console.log('TRACE',trace)
+      return trace
+    }
+    const shiftedDay=n=>new Date(Date.parse(localDay)+n*86400000).toISOString().slice(0,10)
+    const countBox=()=>page.locator('.agenda-summary-meta strong').boundingBox()
+    const initialCount=await countBox()
+    for(const target of [shiftedDay(-1),null,shiftedDay(1),shiftedDay(2),null]){
+      const trace=await traceDate(target)
+      if(target===shiftedDay(1)){
+        const box=await countBox()
+        assert.ok(Math.abs(initialCount.width-box.width)>8,'counter width '+JSON.stringify([initialCount,box]))
+        assert.ok(Math.abs(initialCount.x+initialCount.width-box.x-box.width)<1)
+      }
+      assert.ok(+trace.at(-1).split('/')[1]>0 || (!target&&new Date().getHours()<2),'day initialized at midnight '+trace.at(-1))
+      for(let i=1;i<trace.length;i++)for(const field of [2,3]){
+        const delta=+trace[i].split('/')[field]-Number(trace[i-1].split('/')[field])
+        assert.ok((target?delta:-delta)>=-.005,'today button reversed '+trace.join(' -> '))
+      }
+    }
+    const block=page.locator('[data-agenda-committed] .agenda-entry').first()
+    await block.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(650)
+    const box=await block.boundingBox()
+    for(const cancel of [true,false]){
+    await page.mouse.move(box.x+50,box.y+box.height/2)
+    await page.mouse.down()
+    await page.waitForTimeout(500)
+    await page.mouse.move(box.x+50,box.y+box.height/2+28,{steps:5})
+    await page.mouse.up()
+    await button('保存调整').waitFor()
+    await page.waitForTimeout(600)
+    assert.ok((await block.boundingBox()).y>box.y+5,'drag preview')
+    if(cancel){
+      await page.locator('.drag-confirm button').evaluate(el=>{if(el.offsetWidth<200||el.offsetHeight>65)throw Error('button layout')})
+      await page.locator('dialog').last().getByLabel('关闭详情').click()
+      await page.waitForTimeout(850)
+      assert.ok(Math.abs((await block.boundingBox()).y-box.y)<2)
+      continue
+    }
+    await button('保存调整').click()
+    }
+    await page.waitForTimeout(2600)
+    assert.notEqual(mobileWorkspaces.get(bob.id).workspace.schedules[0].start_time,'09:00')
+    console.log('PASS drag')
+    const view=async name=>{
+      await page.getByRole('tab',{name,exact:true}).click()
+      await page.waitForTimeout(390)
+      if(name==='三日'||name==='七日'){
+        const values=await page.locator('[data-agenda-committed] [data-complete]').evaluateAll(async cards=>{
+          const frames=[],start=performance.now()
+          do{
+            frames.push(cards.map(el=>Number(getComputedStyle(el).opacity)))
+            await new Promise(requestAnimationFrame)
+          }while(performance.now()-start<320)
+          return frames
+        })
+        assert.equal(values[0].length,2)
+        assert.ok(values.flat().every(x=>Math.abs(x-.72)<.045),'card opacity jumped '+JSON.stringify(values))
+      }
+      await page.waitForTimeout(140)
+    }
+    const center=page.locator('.axis-track>div:not([data-side])')
+    for(const [name,n] of [['三日',3],['七日',7]]){
+      await view(name)
+      assert.equal(await center.locator('.span-column').count(),n)
+      assert.equal(await center.locator('.span-now').evaluate(el=>getComputedStyle(el).animationName),'agenda-now-reveal')
+      const dims=await center.locator('.span-scroll').evaluate(el=>[el.scrollTop,el.clientHeight,el.scrollHeight])
+      console.log(name,dims)
+      assert.ok(Math.abs(dims[0]+dims[1]-dims[2])<=3)
+      if(n===7){
+        await center.locator('.span-overlap').first().click()
+        await page.locator('.span-breakdown').waitFor()
+        assert.equal(await page.locator('.span-breakdown button').count(),2)
+        await page.locator('dialog').last().getByLabel('关闭详情').click()
+        await page.waitForTimeout(700)
+      }
+      if(process.env.WB_CAPTURE)await page.screenshot({path:process.env.TEMP+'/wb-days'+n+'.png',scale:'css'})
+    }
+    await center.locator('.agenda-axis').evaluate(el=>{
+      const fire=(name,spread)=>{
+        const event=new Event(name,{bubbles:true,cancelable:true})
+        const touches=spread?[{identifier:0,clientX:100,clientY:360-spread},{identifier:1,clientX:100,clientY:360+spread}]:[]
+        Object.assign(event,{touches,changedTouches:touches})
+        el.dispatchEvent(event)
+      }
+      fire('touchstart',100);fire('touchmove',20);fire('touchend',0)
+    })
+    await page.waitForTimeout(400)
+    assert.ok(await center.locator('.span-scroll').evaluate(el=>el.scrollHeight<=el.clientHeight+1),'24 hour zoom')
+    if(process.env.WB_CAPTURE)await page.screenshot({path:process.env.TEMP+'/wb-days24.png',scale:'css'})
+    const area=await center.boundingBox()
+    async function swipe(sign,back,wait=700){
+      const x=area.x+area.width*(sign<0?.8:.2),y=area.y+area.height*.6
+      await page.mouse.move(x,y)
+      await page.mouse.down()
+      await page.mouse.move(x+sign*area.width*.6,y,{steps:6})
+      if(back)await page.mouse.move(x,y,{steps:6})
+      await page.mouse.up()
+      await page.waitForTimeout(wait)
+    }
+    for(const [name,n] of [['七日',7],['三日',3]]){
+      await view(name)
+      const first=()=>center.locator('.span-dates button').first().getAttribute('aria-label')
+      const prior=await first()
+      await swipe(-1,false,120)
+      const after=await first()
+      if(n===7)assert.ok(await page.locator(".agenda-week .week-fog-old").count(),"week fog during timeline swipe")
+      assert.notEqual(prior,after)
+      assert.equal((Date.parse(after.slice(0,10))-Date.parse(prior.slice(0,10)))/86400000,n)
+      await swipe(1,false)
+      assert.equal(await first(),prior)
+    }
+    await view('时间轴')
+    const currentUrl=page.url()
+    await swipe(-1,true)
+    assert.equal(page.url(),currentUrl)
+    await swipe(-1,false)
+    assert.notEqual(page.url(),currentUrl)
+    await swipe(1,false)
+    assert.equal(await center.locator('.agenda-entry').first().evaluate(el=>getComputedStyle(el).animationName),'none')
+    assert.equal(await center.locator('[data-agenda-date]').getAttribute('data-agenda-date'),localDay)
+    console.log('PASS multi day and swipe')
+    await block.click()
+    await page.waitForTimeout(600)
+
+    await button('开始专注').click()
+    const down=process.argv.includes('--count-test')
+    await page.getByLabel('计时模式').selectOption(down?'down':'tomato')
+    await page.getByLabel('本轮时长').fill('01:07')
+    await page.getByText('1 小时 7 分钟',{exact:true}).waitFor()
+    await page.getByLabel('本轮时长').fill('00:01')
+    if(!down)await page.getByLabel('休息时长').fill('00:03')
+    if(process.env.WB_CAPTURE){await page.waitForTimeout(600);await page.screenshot({path:process.env.TEMP+'/wb-tomato.png',scale:'css'})}
+    await button('确认模式并开始专注').click()
+    await page.locator('.launch-glass b').waitFor()
+    await button('最小化专注').click()
+    const orb=page.locator('.focus-mini')
+    await orb.waitFor()
+    assert.ok((await orb.getAttribute('aria-label')).endsWith('01:00'))
+    await page.waitForTimeout(900)
+    assert.ok((await orb.getAttribute('aria-label')).endsWith('01:00'))
+    if(!down)await orb.click()
+    else{
+      await page.waitForTimeout(3900)
+      assert.ok(!(await orb.getAttribute('aria-label')).endsWith('01:00'))
+      await orb.click()
+    }
+    if(process.env.WB_CAPTURE){await page.waitForTimeout(550);await page.screenshot({path:process.env.TEMP+'/wb-ball.png',scale:'css'})}
+    await page.getByText(down?/倒计时/:/番茄专注/).first().waitFor({timeout:10000})
+    for(let pass=0;pass<2;pass++){
+      await button('壁纸与设置').click()
+      const strip=page.locator('.focus-settings section')
+      await strip.waitFor()
+      await page.waitForTimeout(600)
+      if(!pass)await strip.evaluate(el=>el.scrollLeft=el.scrollWidth)
+      await page.waitForTimeout(400)
+      assert.ok(await strip.evaluate(el=>el.scrollLeft>0||el.scrollWidth===el.clientWidth))
+      await page.locator('dialog').last().getByLabel('关闭详情').click()
+      await page.waitForTimeout(700)
+    }
+    await page.clock.setFixedTime(Date.now()+75000)
+    if(down){
+      await button('继续正向计时').click()
+      await page.getByText('专注中',{exact:true}).first().waitFor()
+      await page.locator('.focus-time[data-hours=false]').waitFor()
+    }else{
+    await page.getByText('番茄休息',{exact:true}).first().waitFor()
+    const snapshot=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('wb:focus:')).map(k=>JSON.parse(localStorage.getItem(k))).find(s=>s?.timer==='tomato'))
+    assert.ok(snapshot.reached&&snapshot.clock.pausedAt)
+    assert.equal(snapshot.clock.pausedAt-snapshot.clock.started,snapshot.targetMs)
+    assert.equal(snapshot.breakUntil-snapshot.clock.pausedAt,180000)
+    await button('继续休息').click()
+    await button('下一轮').click()
+    await page.getByText(/番茄专注 · 第 2 轮/).first().waitFor()
+    }
+    assert.deepEqual(errors,[])
+    console.log('PASS focus modes')
+  }else if(process.argv.includes('--palette')){
+    await page.clock.setFixedTime(new Date(localDay+'T07:35:00'))
+    const base={notes:'',created_at:timestamp,updated_at:timestamp}
+    const tasks=[{...base,id:taskId,title:'提交实验报告',status:'todo',priority:'medium',project_id:null,stage_id:null,due_date:localDay,due_time:'11:00'}]
+    const schedules=['取快递','计算机网络复习'].map((title,i)=>({...base,title,id:randomUUID(),date:localDay,period:'exact',task_id:null,completed_at:null,start_time:i?'09:00':'08:00',end_time:i?'10:00':null,reminder:i?null:'once'}))
+    mobileWorkspaces.set(bob.id,{revision:1,synced_at:timestamp,write_id:randomUUID(),workspace:{schedules,tasks,projects:[],stages:[],events:[]}})
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(bob.email,basePassword)
+    async function capture(name,locator){
+      await locator.waitFor()
+      await locator.scrollIntoViewIfNeeded()
+      await page.waitForTimeout(1000)
+      for(const theme of ['dark','light']){
+        await page.evaluate(t=>document.documentElement.dataset.theme=t,theme)
+        await page.waitForTimeout(550)
+        await page.screenshot({path:process.env.TEMP+'/wb-'+name+theme+'.png',scale:'css'})
+      }
+    }
+    await capture('home',page.locator('.workbench-next[data-point]').first())
+    await page.evaluate(()=>location.hash='#/schedule')
+    await capture('time',page.locator('[data-agenda-committed] .agenda-entry[data-point]').first())
+    await page.locator('.agenda-view-tabs button').last().click()
+    await capture('list',page.locator('.agenda-checklist .agenda-untimed[data-point]').first())
+    console.log('PASS palette')
+  }else if(process.argv.includes('--task-delete')){
+    const tasks=['todo','done'].map(status=>({id:randomUUID(),title:'验收'+status,notes:'',status,priority:'medium',project_id:null,stage_id:null,due_date:localDay,due_time:null,created_at:timestamp,updated_at:timestamp}))
+    mobileWorkspaces.set(bob.id,{revision:1,synced_at:timestamp,write_id:randomUUID(),workspace:{schedules:[],tasks,projects:[],stages:[],events:[]}})
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(bob.email,basePassword)
+    await page.locator('.workbench-task strong').filter({hasText:'验收todo'}).first().waitFor()
+    assert.equal(await page.locator('.workbench-task strong').filter({hasText:'验收done'}).count(),0)
+    await page.locator('.workbench-task strong').filter({hasText:'验收todo'}).first().click()
+    const detail=page.locator('dialog[data-kind="agenda-detail"]')
+    const controls=detail.locator('.agenda-overview,.agenda-focus,.agenda-postpone')
+    await detail.locator('.agenda-focus').waitFor()
+    await page.waitForTimeout(700)
+    const positions=()=>controls.evaluateAll(nodes=>nodes.map(n=>Math.round(n.getBoundingClientRect().y)))
+    const before=await positions()
+    const edit=detail.locator('button.agenda-icon[aria-label]')
+    const editX=(await edit.boundingBox()).x
+    await detail.getByLabel('更多操作').selectOption('删除')
+    await page.getByRole('alertdialog').getByRole('button',{name:'确认删除'}).click()
+    await detail.locator('.agenda-more[data-deleting]').waitFor()
+    await page.waitForTimeout(380)
+    assert.equal((await edit.boundingBox()).x,editX)
+    await detail.locator('.agenda-state').getByText('已删除').first().waitFor()
+    await page.waitForTimeout(2100)
+    assert.deepEqual(await positions(),before)
+    assert.ok(await detail.locator('.agenda-focus').isDisabled())
+    assert.equal(mobileWorkspaces.get(bob.id).workspace.tasks.length,1)
+    console.log('PASS deleted task controls, stable layout and home filter')
+  }else if(process.argv.includes('--points')){
+    const errors=[]
+    page.on('pageerror',err=>errors.push(err.message))
+    const ready={revision:1,synced_at:new Date().toISOString(),write_id:randomUUID(),workspace:{schedules:[],tasks:[],projects:[],stages:[],events:[]}}
+    mobileWorkspaces.set(bob.id,ready)
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(bob.email,basePassword)
+    await page.locator('.tab-bar').first().waitFor()
+    await page.evaluate(()=>location.hash='#/schedule')
+    await button('快捷创建').click()
+    await button('新建提醒事项').click()
+    const form=page.locator('.screen[data-current] .schedule-editor-form')
+    await form.getByLabel('名称',{exact:true}).fill('今天九点取快递')
+    await form.locator('.point-hint').click()
+    assert.equal(await form.getByLabel('提醒时间',{exact:true}).inputValue(),'09:00')
+    assert.equal(await form.getByLabel('结束时间',{exact:true}).count(),0)
+    if(process.env.WB_CAPTURE){await page.waitForTimeout(500);await page.screenshot({path:process.env.TEMP+'/wb-point-form.png',scale:'css'})}
+    if(process.argv.includes('--series')){
+      await form.getByLabel('自定义卡片颜色').fill('#be61eb')
+      await form.getByLabel('持续提醒',{exact:true}).selectOption('10')
+      await form.getByLabel('停止条件').selectOption('5')
+      await form.getByLabel('重复',{exact:true}).selectOption('week')
+      await form.getByLabel('重复结束方式').selectOption('count')
+      await form.getByLabel('重复次数').fill('4')
+      if(process.env.WB_CAPTURE){await form.getByLabel('重复次数').evaluate(e=>e.scrollIntoView({block:'end'}));await page.waitForTimeout(700);await page.screenshot({path:process.env.TEMP+'/wb-series.png',scale:'css'})}
+    }
+    await form.locator('.schedule-editor-save').click()
+    const point=page.locator('[data-agenda-committed] .agenda-entry[data-point]').filter({hasText:'取快递'}).first()
+    await point.waitFor()
+    assert.notEqual(await point.evaluate(el=>getComputedStyle(el).boxShadow),'none')
+    await point.scrollIntoViewIfNeeded()
+    if(process.env.WB_CAPTURE){await page.waitForTimeout(700);await page.screenshot({path:process.env.TEMP+'/wb-point-time.png',scale:'css'})}
+    const row=()=>mobileWorkspaces.get(bob.id).workspace.schedules[0]
+    if(process.argv.includes('--series')){
+      const rows=mobileWorkspaces.get(bob.id).workspace.schedules
+      assert.equal(rows.length,4)
+      assert.ok(rows.every(r=>r.series_id&&r.series_id===rows[0].series_id&&r.tint==='#be61eb'&&r.repeat_stop==='5'&&r.reminder==='10'))
+      assert.equal(await point.evaluate(e=>e.style.getPropertyValue('--pigment')),'#be61eb')
+    }else assert.equal(row().reminder,'once')
+    assert.equal(row().start_time,'09:00')
+    assert.equal(row().end_time,null)
+    await page.evaluate(()=>location.hash='#/')
+    const homePoint=page.locator('.workbench-next[data-point]').filter({hasText:'取快递'}).first()
+    await homePoint.waitFor()
+    assert.equal(await homePoint.evaluate(el=>getComputedStyle(el).boxShadow),'none')
+    const order=()=>page.locator('.dash-block[data-module]').evaluateAll(nodes=>nodes.map(n=>n.dataset.module))
+    const before=await order()
+    assert.ok(before.indexOf('next')<before.indexOf('rings'))
+    await homePoint.click()
+    const detail=page.locator('dialog[data-kind="agenda-detail"]')
+    assert.ok(await detail.getByLabel('更多操作').getByText('开始专注').count())
+    if(process.env.WB_CAPTURE){await page.waitForTimeout(500);await page.screenshot({path:process.env.TEMP+'/wb-point-detail.png',scale:'css'})}
+    if(process.argv.includes('--convert')){
+     await detail.getByLabel('更多操作').selectOption('转为日程')
+     await form.getByLabel('结束时间',{exact:true}).fill('10:00')
+     await form.locator('.schedule-editor-save').click()
+     await form.waitFor({state:'detached'})
+     assert.equal(row().reminder,null)
+     assert.equal(row().end_time,'10:00')
+     assert.equal(mobileWorkspaces.get(bob.id).workspace.schedules.length,1)
+    }else{
+     await detail.getByLabel('稍后提醒',{exact:true}).selectOption('10 分钟后')
+     await page.waitForTimeout(1950)
+     assert.equal(row().snoozed,'yes')
+     await button('标记完成').click()
+     await detail.locator('.point-complete[data-feedback="drawing"]').waitFor()
+     assert.equal(await detail.locator('.agenda-more').getAttribute('data-phase'),null)
+     await detail.locator('.point-complete:not([data-feedback])').waitFor()
+     assert.equal(await detail.locator('.point-complete .me-avatar-action-label').textContent(),'标为未完成')
+     const after=await order()
+     assert.ok(after.indexOf('rings')<after.indexOf('next'))
+     assert.ok(row().completed_at)
+     await button('标为未完成').click()
+     await detail.locator('.point-complete[data-feedback="drawing"]').waitFor()
+     await detail.locator('.point-complete:not([data-feedback])').waitFor()
+     assert.ok(!row().completed_at)
+     assert.equal(await detail.locator('.point-complete .me-avatar-action-label').textContent(),'标记完成')
+    }
+    assert.deepEqual(errors,[])
+    console.log('PASS point reminder editor, timeline, home, completion')
+  }else if(process.argv.includes('--startup-sync')){
+    const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=='
+    avatars.set(alice.id,{image,image_etag:randomUUID()})
+    await page.goto(origin+'/')
+    await continueFromWelcome()
+    await login(alice.email,basePassword)
+    const avatar=page.locator('.workbench-avatar img').first()
+    await page.waitForFunction(src=>document.querySelector('.workbench-avatar img')?.src===src,image)
+    await page.evaluate(()=>location.hash='#/me')
+    await page.locator('.me-home:visible').waitFor()
+    await page.locator('.me-home:visible a[href="#/me/data"]').click()
+    const sync=page.locator('.sync-page:visible')
+    await sync.getByText('已同步',{exact:true}).waitFor()
+    await sync.locator('.sync-link-art').waitFor()
+    await page.evaluate(()=>location.hash='#/me')
+    await page.locator('.me-home:visible').waitFor()
+    assert.equal(await page.locator('.me-home:visible').getByText('已同步',{exact:true}).count(),0)
+    await page.locator('.me-home:visible a[href="#/me/data"]').click()
+    await sync.locator('.sync-link-art').waitFor()
+    assert.equal(await sync.getByRole('switch').count(),0)
+    assert.equal(await sync.getByText(/备份与迁移|暂不可用|数据来源|AI 数据同步/).count(),0)
+    assert.equal(await sync.locator('.me-pill').getAttribute('data-tone'),'signed-in')
+    await page.evaluate(()=>location.hash='#/')
+    await avatar.waitFor()
+    await page.route(project+'/rest/v1/workbench_profile_avatars**',route=>route.abort())
+    await page.reload()
+    await continueFromWelcome()
+    await avatar.waitFor()
+    assert.equal(await avatar.getAttribute('src'),image)
+    console.log('PASS startup avatar cache and sync UI')
+  }else if(process.argv.includes('--verified-actions')){
+   await page.goto(origin+'/')
+   await continueFromWelcome()
+   await login(alice.email,basePassword)
+   await page.locator('.tab-bar').first().waitFor()
+   await page.evaluate(()=>location.hash='#/me/data')
+   await button('清空所有数据').click()
+   await page.getByRole('alertdialog').getByText('取消',{exact:true}).click()
+   await page.getByRole('alertdialog').waitFor({state:'detached'})
+   await button('清空所有数据').click()
+   await button('确认删除').click()
+   await page.getByLabel('邮箱验证码',{exact:true}).fill('654321')
+   await page.getByText('数据已清空',{exact:true}).waitFor()
+   assert(users.has(alice.email))
+   await button('完成').click()
+   await continueFromWelcome()
+   await page.locator('.tab-bar').first().waitFor()
+   await page.evaluate(()=>location.hash='#/me/profile')
+   await button('注销账号').click()
+   await button('确认注销').click()
+   const otp=page.getByLabel('邮箱验证码',{exact:true})
+   await otp.fill('999999')
+   await page.getByText('验证码错误或已失效').waitFor()
+   assert(users.has(alice.email))
+   await otp.fill('654321')
+   await page.getByText('账号已注销',{exact:true}).waitFor()
+   await button('完成').click()
+   await page.getByRole('heading',{name:'欢迎回来',exact:true}).waitFor()
+   assert(!users.has(alice.email)&&users.has(bob.email))
+   console.log('PASS verified actions')
+  }else{
   // 1. Standalone login gate (no Tab Bar / workspace nav / bottom arc), smooth keyboard lift, validation & Alice synced workspace
   await page.goto(`${origin}/`);
   const welcome = page.locator('.welcome-scene');
@@ -904,6 +1447,23 @@ try {
 
   const tab = (name) =>
     page.getByRole('navigation', { name: '主要导航' }).getByRole('link', { name, exact: true });
+  await tab('我的').click()
+  await page.getByRole('link',{name:/数据与同步/}).click()
+  await page.getByRole('link',{name:/回收站/}).click()
+  const binControls=page.locator('.bin-page .me-section-title button,.bin-actions button:first-child')
+  await binControls.first().waitFor()
+  const sizes=()=>binControls.evaluateAll(els=>els.map(el=>[el.offsetWidth,el.offsetHeight]))
+  const resting=await sizes()
+  await page.getByRole('button',{name:/回收站测试任务/}).click()
+  assert.deepEqual(await sizes(),resting)
+  await page.waitForTimeout(550)
+  assert.deepEqual(await sizes(),resting)
+  await page.getByRole('button',{name:'彻底删除',exact:true}).click()
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.app-frame')).filter==='blur(8px)')
+  await page.getByRole('alertdialog').getByRole('button',{name:'取消'}).click()
+  await page.locator('.nav-back').filter({hasText:'数据与同步'}).click()
+  await page.locator('.nav-back').filter({hasText:'我的'}).click()
+  await tab('工作台').click()
   const homeAvatar = page.getByRole('link', { name: '打开个人资料' });
   assert.equal(await homeAvatar.locator('img').getAttribute('src'), profiles.get(alice.id).avatar_url);
   const bell=page.getByRole('button',{name:'提醒中心',exact:true});
@@ -1072,12 +1632,30 @@ try {
   editor=await createAgenda('新建日程');
   await editor.getByLabel('名称',{exact:true}).fill('跨夜复习');
   await editor.getByLabel('时段').selectOption('exact');
+  await editor.getByLabel('提前出发分钟').selectOption('25')
+  const address=editor.locator('input[name=address]')
+  await address.scrollIntoViewIfNeeded()
+  await address.evaluate(el=>{
+    const screen=el.closest('.screen')
+    screen.scrollTop=Math.max(0,screen.scrollTop-100)
+    el.focus({preventScroll:true})
+    Object.defineProperty(visualViewport,'height',{configurable:true,value:410})
+    Object.defineProperty(visualViewport,'offsetTop',{configurable:true,value:27})
+    visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await page.waitForFunction(()=>document.querySelector('input[name=address]').getBoundingClientRect().bottom<=visualViewport.height+visualViewport.offsetTop-12)
+  assert(await page.evaluate(()=>Math.abs(document.querySelector('.app-frame').getBoundingClientRect().top-visualViewport.offsetTop)<2))
+  await address.evaluate(el=>{
+   el.blur();delete visualViewport.height;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event('resize'))
+  })
+  await page.locator('.app-frame:not([data-editor-keyboard])').waitFor()
   await editor.getByLabel('开始时间').fill('23:30');
   await editor.getByLabel('结束时间').fill('01:15');
   await editor.getByLabel('结束日期').fill(tomorrow);
   await saveAgenda(editor);
+  assert.equal(stored().schedules[0].leave_minutes,'25');
   assert.equal(stored().schedules.length,2);
-  await page.locator('.agenda-entry').filter({hasText:'跨夜复习'}).waitFor();
+  await page.locator('[data-agenda-committed] .agenda-entry').filter({hasText:'跨夜复习'}).waitFor();
   editor=await createAgenda('新建日程');
   await editor.getByLabel('名称',{exact:true}).fill('时间冲突测试');
   await editor.getByLabel('时段').selectOption('exact');
@@ -1100,8 +1678,11 @@ try {
   await editor.getByLabel('名称', { exact: true }).fill('移动端截止任务');
   await editor.getByLabel('项目', { exact: true }).selectOption({ label: '移动端项目' });
   await editor.getByLabel('阶段', { exact: true }).selectOption({ label: '第一阶段' });
+  await editor.getByLabel('预计耗时小时').selectOption('1');
+  await editor.getByLabel('预计耗时分钟').selectOption('15');
   await editor.getByLabel('截止时间').fill('08:30');
   await saveAgenda(editor);
+  assert.equal(stored().tasks[0].estimated_minutes,'75')
   assert.equal(stored().tasks[0].stage_id, stored().stages[0].id);
   editor = await createAgenda('新建日程');
   const dateField = await editor.locator('label:has(input[name="date"]) .schedule-native-field').boundingBox();
@@ -1129,8 +1710,8 @@ try {
   conflictOnPublish = false;
   await saveAgenda(editor);
   assert.equal(stored().schedules[0].task_id, stored().tasks[0].id);
-  const scheduleCard = page.locator('.agenda-entry[data-kind="schedule"]');
-  const deadlineCard = page.locator('.agenda-entry[data-kind="deadline"]');
+  const scheduleCard = page.locator('[data-agenda-committed] .agenda-entry[data-kind="schedule"]');
+  const deadlineCard = page.locator('[data-agenda-committed] .agenda-entry[data-kind="deadline"]');
   assert.equal((await scheduleCard.boundingBox()).height, 48);
   assert.notEqual((await scheduleCard.boundingBox()).x, (await deadlineCard.boundingBox()).x);
   // Older snapshots can omit archive metadata on active records.
@@ -1149,12 +1730,15 @@ try {
   await taskDetail.waitFor({ state: 'hidden' });
   assert(stored().tasks[0].archived_at);
   assert.equal(stored().schedules.length, 1);
-  await scheduleCard.waitFor({ state: 'hidden' });
+  await deadlineCard.waitFor({ state: 'hidden' });
+  await scheduleCard.waitFor({state:'visible'});
+  assert.equal(stored().schedules[0].task_id,stored().tasks[0].id);
   await button('归档').click();
   await archive.getByRole('button', { name: '移动端截止任务' }).click();
   await taskDetail.getByRole('button', { name: '取消归档' }).click();
   await taskDetail.waitFor({ state: 'hidden' });
   assert.equal(stored().tasks[0].archived_at, null);
+  await deadlineCard.waitFor();
   await scheduleCard.waitFor();
 
   await button('管理任务与项目').click();
@@ -1250,7 +1834,7 @@ try {
   assert.equal(stored().tasks.length, 0);
   assert.equal(stored().schedules.length, 0);
   assert.equal(stored().events.length, 1);
-  const axis = page.locator('.agenda-axis');
+  const axis = page.locator('[data-agenda-committed] .agenda-axis');
   await axis.evaluate((element) => {
     const top = element.getBoundingClientRect().top;
     element.dispatchEvent(
@@ -1293,15 +1877,26 @@ try {
   const verificationDetail = agendaDialog('阶段验收任务');
   await verificationDetail.getByRole('button', { name: '关联日程', exact: true }).click();
   const plans = page.locator('.screen[data-current] .task-plans');
-  await plans.getByRole('button', { name: '新增日程' }).click();
-  await plans.getByRole('button', { name: '新增日程' }).click();
-  const plansSave = plans.getByRole('button', { name: '保存关联日程', exact: true });
-  await plansSave.click();
-  await plans.getByRole('alert').getByText('同一任务在同一天、同一时段已有安排。').waitFor();
-  assert.equal(stored().schedules.length, 0);
-  await plans.getByLabel('时段', { exact: true }).last().selectOption('morning');
-  await plansSave.click();
-  await plans.waitFor({ state: 'detached' });
+  const linkedEditor = page.locator('.screen[data-current] .schedule-editor-form:not(.task-plans)');
+  const leavePlans = async () => {
+    await page.locator('.nav-back').filter({hasText:'返回'}).last().click();
+    await stagesPage.waitFor();
+  };
+  for (const count of [1,2]){
+    await plans.getByRole('button', { name: '新增日程' }).click();
+    const taskField=linkedEditor.getByLabel('关联任务',{exact:true});
+    assert.equal(await taskField.inputValue(),verificationTask.id);
+    assert(await taskField.isDisabled());
+    const save=linkedEditor.getByRole('button',{name:'保存',exact:true});
+    if(count===2){
+      await save.click();
+      await linkedEditor.getByText(/同一天、同一时段/).first().waitFor();
+      await linkedEditor.getByLabel('时段',{exact:true}).selectOption('morning');
+    }
+    await save.click();
+    await plans.locator('.linked-plan').nth(count-1).waitFor();
+  }
+  await leavePlans();
   assert.equal(stored().schedules.length, 2);
   assert(stored().schedules.every(({ task_id }) => task_id === verificationTask.id));
   assert.equal(stored().tasks[0].due_date, verificationTask.due_date);
@@ -1315,19 +1910,20 @@ try {
   mobileWorkspaces.get(bob.id).revision++;
   await stagesPage.getByRole('button', { name: /阶段验收任务/ }).click();
   await verificationDetail.getByRole('button', { name: '关联日程 · 2 条' }).click();
+  await plans.getByLabel('筛选日期').fill(desktopSchedule.date);
   await plans.getByLabel('独立日程', { exact: true }).selectOption(desktopSchedule.id);
   await plans.getByRole('button', { name: '添加到任务' }).click();
-  await plansSave.click();
-  await plans.waitFor({ state: 'detached' });
+  await plans.locator('.linked-plan').nth(2).waitFor();
+  await leavePlans();
   const linkedWindowsSchedule = stored().schedules.find(({ id }) => id === desktopSchedule.id);
   assert.equal(linkedWindowsSchedule.task_id, verificationTask.id);
   assert.equal(linkedWindowsSchedule.completed_at, desktopSchedule.completed_at);
   await stagesPage.getByRole('button', { name: /阶段验收任务/ }).click();
   await verificationDetail.getByRole('button', { name: '关联日程 · 3 条' }).click();
   await plans.getByRole('button', { name: '移除安排 2' }).click();
-  await plansSave.click();
   await page.getByRole('alertdialog').getByRole('button', { name: '确认删除' }).click();
-  await plans.waitFor({ state: 'detached' });
+  await plans.locator('.linked-plan').nth(2).waitFor({state:'detached'});
+  await leavePlans();
   assert.equal(stored().schedules.length, 2);
   await page.getByRole('link', { name: '工作台', exact: true }).click();
   await page.getByRole('heading', { name: '今天', exact: true }).waitFor();
@@ -1945,10 +2541,17 @@ try {
   await reopened.getByRole('heading', { name: 'NewMobileUser' }).waitFor();
   assert(await reopened.getByText(newEmail, { exact: true }).isVisible());
 
-  await reopened.getByRole('button', { name: '注销云端账户', exact: true }).click();
-  await reopened.getByLabel('当前密码', { exact: true }).fill(newPassword);
+  await reopened.getByRole('button', { name: '注销账号', exact: true }).click();
+  await reopened.getByRole('alertdialog').waitFor();
   assert.equal(challengeAttempts.length,0);
   await reopened.getByRole('button', { name: '确认注销', exact: true }).click();
+  const verifyDeletion=reopened.getByLabel('邮箱验证码',{exact:true})
+  await verifyDeletion.fill('999999')
+  await reopened.getByText('验证码错误或已失效').waitFor()
+  assert(users.has(newEmail))
+  await verifyDeletion.fill('654321')
+  await reopened.getByText('账号已注销',{exact:true}).waitFor()
+  await reopened.getByRole('button',{name:'完成',exact:true}).click()
   await reopened.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor();
   assert(!users.has(newEmail));
   assert(users.has(alice.email));
@@ -2015,6 +2618,7 @@ try {
   console.log(
     `PASS ${useWebKit ? 'WebKit' : 'Chromium'} unified mobile authentication, account isolation and revision-checked schedule CRUD`,
   );
+  }
 } finally {
   await browser?.close();
   if (server) {

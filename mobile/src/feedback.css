@@ -80,20 +80,13 @@
     filter: blur(5px);
   }
 }
-.workbench-next[data-tone],
-.workbench-task[data-tone],
-.workbench-deadline[data-tone] {
-  --accent: var(--agenda-tone);
+.workbench-next[data-tone]:not([data-point]) { --accent: var(--agenda-tone); }
+.workbench-next[data-tone] {
   background: color-mix(in srgb, var(--agenda-tone) 10%, var(--bg-surface));
-  border-radius: 15px;
+  border-radius: var(--radius-tile, 18px);
   transition: background-color 0.4s var(--ease-ios-standard);
 }
-.workbench-task[data-tone],
-.workbench-deadline[data-tone] {
-  padding-inline: 12px;
-  margin-block: 5px;
-  box-shadow: inset 3px 0 var(--agenda-tone);
-}
+
 .workbench-next[data-tone]::before {
   background: var(--agenda-tone);
 }
@@ -128,11 +121,11 @@
   gap: 10px;
   background: var(--agenda-fill);
   border: 0;
-  border-inline-start: 3px solid var(--agenda-tone);
   margin-bottom: 8px;
   padding: 12px;
-  animation: wb-rise 0.42s var(--ease-ios-decel);
+  animation: none;
 }
+.agenda-checklist .agenda-untimed[data-tone]:not([data-kind='deadline'],[data-point]) {border-inline-start:3px solid var(--agenda-tone)}
 .agenda-checklist .agenda-untimed span {
   flex: none;
 }
@@ -151,7 +144,7 @@
 .agenda-collection-page > button[data-tone] {
   --accent: var(--agenda-tone);
   background: color-mix(in srgb, var(--agenda-tone) 10%, var(--bg-surface));
-  border-radius: 14px;
+  border-radius: var(--radius-tile, 18px);
   padding-inline: 12px;
   margin: 3px 0;
 }
@@ -202,7 +195,18 @@
   height: 100%;
   background: currentColor;
   border-radius: inherit;
+  transform-origin: left;
   transition: width 540ms var(--ease-ios-decel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion], [data-page-transition='off']) .wb-meter i {
+    animation: wb-meter-fill 600ms var(--ease-ios-decel);
+  }
+}
+@keyframes wb-meter-fill {
+  from {
+    transform: scaleX(0);
+  }
 }
 .wb-live {
   width: 100%;
@@ -291,3 +295,21 @@
 .wb-toast-close:active svg {
   opacity: 0.55;
 }
+
+.motion-row{display:grid;grid-template-rows:1fr;min-height:0}
+.motion-row>div{min-height:0;overflow:hidden}
+.motion-body{display:flow-root}
+@keyframes row-open{from{grid-template-rows:0fr}to{grid-template-rows:1fr}}
+@media(prefers-reduced-motion:no-preference){
+ :root:not([data-reduced-motion],[data-page-transition="off"]) {
+  & .motion-row:not(.plan-stack > *)[data-enter]{animation:row-open 480ms var(--ease-ios-decel)}
+  & .motion-row:not(.plan-stack > *)[data-exit]{animation:row-open 480ms cubic-bezier(.55,0,.85,.45) reverse both}
+  & .motion-row[data-enter]>.row-clip>.motion-body{animation:wb-rise 460ms var(--ease-ios-decel)}
+  & .motion-row[data-exit]>.row-clip>.motion-body{animation:wb-leave 275ms var(--ease-ios-standard) both}
+ }
+}
+
+@media(prefers-reduced-motion:no-preference){
+ :root:not([data-reduced-motion],[data-page-transition="off"]) .agenda-views[data-list] .agenda-checklist {animation:agenda-list-in 240ms var(--ease-ios-decel)}
+}
+@keyframes agenda-list-in{from{opacity:.25;filter:blur(2px)}to{opacity:1;filter:none}}

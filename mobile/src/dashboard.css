@@ -68,7 +68,7 @@
 .dash-tomorrow,
 .dash-stack,
 .dash-ai {
-  border-radius: 20px;
+  border-radius: var(--radius-card, 22px);
   background: var(--bg-surface);
   padding: 16px;
   margin-top: 12px;
@@ -87,11 +87,15 @@
   height: auto;
   overflow: visible;
 }
-.dash-arc {
+.dash-rings .activity-arc {
   transition:
     stroke-dashoffset 0.75s var(--ease-ios-decel),
     opacity 0.35s;
-  animation: dash-draw 0.9s var(--ease-ios-decel);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion], [data-page-transition='off']) .dash-rings .activity-arc {
+    animation: dash-draw 0.85s var(--ease-ios-decel);
+  }
 }
 @keyframes dash-draw {
   from {
@@ -181,17 +185,57 @@
   flex: none;
 }
 .dash-stack {
+  position: relative;
   padding: 0 6px;
   overflow: clip;
 }
+.dash-stack[data-reordering] {
+  overflow: visible;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.dash-stack[data-reordering] .dash-setting:not([data-dragging]) {
+  transition:
+    transform 260ms var(--ease-ios-decel),
+    background-color 220ms var(--ease-ios-decel),
+    box-shadow 220ms var(--ease-ios-decel);
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-stack[data-reordering] .dash-setting:not([data-dragging]) {
+    transition: none;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  .dash-stack[data-reordering]
+  .dash-setting:not([data-dragging]) {
+  transition: none;
+}
 .dash-setting {
+  position: relative;
   display: grid;
-  grid-template-columns: 42px 1fr 42px 42px;
+  grid-template-columns: 40px minmax(0, 1fr) 34px 34px 40px;
   align-items: center;
   min-height: 54px;
+  border-radius: 14px;
+  background: transparent;
+  transition: background-color 220ms var(--ease-ios-decel), box-shadow 220ms var(--ease-ios-decel);
 }
 .dash-setting + .dash-setting {
   border-top: 1px solid var(--border-hairline);
+}
+.dash-setting[data-dragging] {
+  z-index: 10;
+  border-top-color: transparent;
+  background: var(--bg-surface-elevated, var(--bg-surface));
+  box-shadow: 0 10px 28px rgb(0 0 0 / 0.24), 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--border-hairline));
+  will-change: transform;
+}
+:root[data-theme='light'] .dash-setting[data-dragging] {
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.12), 0 0 0 1px color-mix(in srgb, var(--accent) 32%, var(--border-hairline));
+}
+.dash-setting[data-settling] {
+  box-shadow: none;
 }
 .dash-setting svg {
   width: 18px;
@@ -200,13 +244,47 @@
 .dash-setting button {
   justify-content: center;
 }
+.dash-setting button:first-child > .fog-swap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.dash-setting button:first-child > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.dash-setting .dash-step svg {
+  width: 16px;
+  color: var(--text-secondary);
+}
+.dash-setting .dash-drag-handle {
+  touch-action: none;
+  cursor: grab;
+}
+.dash-setting[data-dragging] .dash-drag-handle {
+  cursor: grabbing;
+}
+.dash-setting .dash-drag-handle svg {
+  width: 18px;
+  color: var(--text-secondary);
+}
+.dash-setting[data-dragging] .dash-drag-handle svg {
+  color: var(--accent);
+}
 .dash-setting b {
   font-size: 15px;
   font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dash-setting button:disabled {
-  opacity: 0.3;
+  opacity: 0.28;
 }
 .dash-setting[data-hidden] button:first-child svg {
   color: var(--text-secondary);

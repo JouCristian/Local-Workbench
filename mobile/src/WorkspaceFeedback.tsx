@@ -3,13 +3,23 @@ import { Check, X, Undo2, RotateCw } from 'lucide-react';
 import type { WorkspaceView } from './cloud-workspace';
 import './feedback.css';
 export function WorkspaceFeedback({ view }: { view: WorkspaceView }) {
-  const { undo, phase, refreshing } = view;
+  const { undo, phase, refreshing, syncNotice } = view;
   const [modal, setModal] = useState(false);
   const [message, show] = useState('');
   const [busy, lock] = useState(false);
   const start = useRef(0);
   const toast = useRef<HTMLDivElement>(null);
   const exit = useRef<Animation | null>(null);
+  const lastSyncNotice = useRef('');
+
+  useEffect(() => {
+    if (syncNotice && syncNotice !== lastSyncNotice.current) {
+      lastSyncNotice.current = syncNotice;
+      show(syncNotice);
+    } else if (!syncNotice) {
+      lastSyncNotice.current = '';
+    }
+  }, [syncNotice]);
   function retire(done: () => void) {
     const el = toast.current;
     if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) {

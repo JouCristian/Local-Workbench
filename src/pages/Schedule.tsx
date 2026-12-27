@@ -2,8 +2,19 @@ import { ViewSwitch } from '../components/PageTransition';
 import { activeData } from '../domain/records';
 import { useContentEntrance } from '../components/motion';
 import { motion } from 'motion/react';
-import { useRef, useState } from 'react';
-import { Plus, ChevronLeft, ChevronRight, CircleHelp, Flag, CalendarDays } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Plus,
+  ChevronLeft,
+  ChevronRight,
+  CircleHelp,
+  Flag,
+  CalendarDays,
+  ZoomIn,
+  ZoomOut,
+  ListTodo,
+  Bell,
+} from 'lucide-react';
 import { useStore } from '../state';
 import { addDays, calendarDate } from '../domain/dates';
 import { validDate } from '../domain/model';
@@ -12,10 +23,11 @@ import { DateStrip } from '../components/DateStrip';
 import { DatePicker, Popover } from '../components/Controls';
 import { useClock } from '../components/Timeline';
 import { AgendaDeadlines, AgendaViewport } from '../components/AgendaViewport';
+import { ScheduleListView, ScheduleMultiDayView } from '../components/ScheduleMultiView';
 import type { EditorSpec } from '../components/Editor';
 
-// Keep each transition pane's anchor independent: unmounting an outgoing pane must
-// never clear the incoming pane's ref and strand a top-layer popup at (0, 0).
+type ScheduleViewMode = 'day' | '3day' | '7day' | 'list';
+
 function ScheduleHelp() {
   const [help, setHelp] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
@@ -38,10 +50,9 @@ function ScheduleHelp() {
         anchor={anchor}
         className="help-popover"
       >
-        <p>可关联已有任务，也可创建独立日程。同一时刻允许多条安排。</p>
-        <p>上午、下午、晚上单独列出；只有明确填写的小时才会进入时间刻度。</p>
-        <p>当天截止的任务固定在时间轴上方。没有关联日程的任务会标为待安排。</p>
-        <p>勾选只完成本次安排。关联任务尚未完成时，可选择是否同时完成任务；其他日程保持独立。</p>
+        <p>支持一日、三日、七日时间轴、日程清单及月历/年历视图。</p>
+        <p>在多日时间轴中：按住拖动日程移动/跨日，拖动底边调整时长，框选空白新建，Ctrl + 滚轮缩放刻度。</p>
+        <p>展开右侧「待安排任务」可直接把任务拖入时间轴；右键日程块可快捷专注、推迟或取消。</p>
       </Popover>
     </>
   );
@@ -61,29 +72,92 @@ export function SchedulePage({
   onCalendar?: () => void;
 }) {
   const entrance = useContentEntrance();
-  const { data: allData } = useStore(),
-    data = activeData(allData),
-    now = useClock();
+  const { data: allData } = useStore();
+  const data = activeData(allData);
+  const now = useClock();
   const [showDone, setShowDone] = useState(false);
-  const start = addDays(date, -((calendarDate(date).getDay() + 6) % 7));
+  const [viewMode, setViewMode] = useState<ScheduleViewMode>('day');
+  const [pxPerHour, setPxPerHour] = useState(56);
+  const [showTaskDock, setShowTaskDock] = useState(false);
+
+  const weekStart = addDays(date, -((calendarDate(date).getDay() + 6) % 7));
   const isToday = date === today;
-  const agenda = agendaForDate(data, date).filter((entry) => entry.schedule),
-    events = data.events.filter((event) => event.date === date);
+  const agenda = agendaForDate(data, date).filter((entry) => entry.schedule);
+  const events = data.events.filter((event) => event.date === date);
+
+  const visibleDays = useMemo(() => {
+    if (viewMode === '3day') return [date, addDays(date, 1), addDays(date, 2)];
+    if (viewMode === '7day') return Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+    return [date];
+  }, [viewMode, date, weekStart]);
+
+  const unscheduledTasks = useMemo(() => {
+    const scheduledTaskIds = new Set(
+      data.schedules.filter((s) => s.task_id && !s.completed_at).map((s) => s.task_id!),
+    );
+    return data.tasks
+      .filter((t) => t.status !== 'done' && !scheduledTaskIds.has(t.id))
+      .slice(0, 24);
+  }, [data.tasks, data.schedules]);
+
+  const stepDays = viewMode === '3day' ? 3 : viewMode === '7day' ? 7 : 7;
+
   return (
     <div className="schedule-page">
       <motion.div variants={entrance} className="page-heading">
         <h1>日程</h1>
         <div className="button-group">
+          <div className="segmented" role="group" aria-label="日程视图切换">
+            {(
+              [
+                ['day', '一日'],
+                ['3day', '三日'],
+                ['7day', '七日'],
+                ['list', '清单'],
+              ] as [ScheduleViewMode, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={viewMode === id ? 'selected' : ''}
+                aria-pressed={viewMode === id}
+                onClick={() => setViewMode(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {onCalendar && (
             <button
-              className="icon-button"
-              aria-label="查看月历"
-              title="查看月历"
+              type="button"
               onClick={onCalendar}
+              title="月历 / 年历视图"
             >
-              <CalendarDays size={17} />
+              <CalendarDays size={15} />
+              月历/年历
             </button>
           )}
+          <button
+            type="button"
+            className={showTaskDock ? 'selected' : ''}
+            onClick={() => setShowTaskDock(!showTaskDock)}
+            title="拖拽待安排任务到时间轴"
+          >
+            <ListTodo size={15} />
+            拖入任务 ({unscheduledTasks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              edit({
+                table: 'schedules',
+                defaults: { date, period: 'exact', start_time: '09:00', reminder: 'once' },
+              })
+            }
+          >
+            <Bell size={15} />
+            提醒
+          </button>
           <button onClick={() => edit({ table: 'events', defaults: { date } })}>
             <Flag size={15} />
             标记事件
@@ -97,14 +171,37 @@ export function SchedulePage({
           </button>
         </div>
       </motion.div>
+
       <motion.div variants={entrance} className="schedule-date-navigation">
         <h2>{dateHeading(date)}</h2>
         <div className="button-group">
+          {(viewMode === '3day' || viewMode === '7day') && (
+            <>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="缩小时间轴"
+                title="缩小刻度（Ctrl+滚轮）"
+                onClick={() => setPxPerHour((p) => Math.max(36, p - 8))}
+              >
+                <ZoomOut size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="放大时间轴"
+                title="放大刻度（Ctrl+滚轮）"
+                onClick={() => setPxPerHour((p) => Math.min(110, p + 8))}
+              >
+                <ZoomIn size={16} />
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="icon-button"
-            aria-label="上一周"
-            onClick={() => setDate(addDays(date, -7))}
+            aria-label="上一周期"
+            onClick={() => setDate(addDays(date, -stepDays))}
           >
             <ChevronLeft size={17} />
           </button>
@@ -114,8 +211,8 @@ export function SchedulePage({
           <button
             type="button"
             className="icon-button"
-            aria-label="下一周"
-            onClick={() => setDate(addDays(date, 7))}
+            aria-label="下一周期"
+            onClick={() => setDate(addDays(date, stepDays))}
           >
             <ChevronRight size={17} />
           </button>
@@ -129,50 +226,157 @@ export function SchedulePage({
           />
         </div>
       </motion.div>
+
       <motion.div variants={entrance}>
-        <DateStrip start={start} count={7} selected={date} onSelect={setDate} now={now} />
+        <DateStrip start={weekStart} count={7} selected={date} onSelect={setDate} now={now} />
       </motion.div>
-      <ViewSwitch
-        viewKey={date}
-        order={Number(date.replaceAll('-', ''))}
-        layout="viewport"
-        className="schedule-day-switch"
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: showTaskDock ? 'minmax(0, 1fr) 248px' : 'minmax(0, 1fr)',
+          gap: 14,
+          alignItems: 'start',
+          minHeight: 0,
+        }}
       >
-        <motion.section variants={entrance} className="daily-agenda">
-          <div className="view-section-heading">
-            <h2>当天安排</h2>
-            <div className="agenda-toolbar">
-              <label className="inline-check">
-                <input
-                  type="checkbox"
-                  checked={showDone}
-                  onChange={(event) => setShowDone(event.target.checked)}
+        <div style={{ minWidth: 0 }}>
+          {viewMode === 'day' && (
+            <ViewSwitch
+              viewKey={date}
+              order={Number(date.replaceAll('-', ''))}
+              layout="viewport"
+              className="schedule-day-switch"
+            >
+              <motion.section variants={entrance} className="daily-agenda">
+                <div className="view-section-heading">
+                  <h2>当天安排</h2>
+                  <div className="agenda-toolbar">
+                    <label className="inline-check">
+                      <input
+                        type="checkbox"
+                        checked={showDone}
+                        onChange={(event) => setShowDone(event.target.checked)}
+                      />
+                      显示已完成
+                    </label>
+                    <ScheduleHelp />
+                  </div>
+                </div>
+                <AgendaDeadlines
+                  date={date}
+                  data={data}
+                  today={isToday}
+                  showDone={showDone}
+                  now={now}
+                  edit={edit}
                 />
-                显示已完成
-              </label>
-              <ScheduleHelp />
+                <AgendaViewport
+                  date={date}
+                  today={isToday}
+                  entries={agenda}
+                  events={events}
+                  showDone={showDone}
+                  now={now}
+                  edit={edit}
+                  className="schedule-agenda-scroll"
+                />
+              </motion.section>
+            </ViewSwitch>
+          )}
+
+          {(viewMode === '3day' || viewMode === '7day') && (
+            <section className="daily-agenda">
+              <div className="view-section-heading">
+                <h2>{viewMode === '3day' ? '三日时间轴' : '七日时间轴'}</h2>
+                <div className="agenda-toolbar">
+                  <label className="inline-check">
+                    <input
+                      type="checkbox"
+                      checked={showDone}
+                      onChange={(event) => setShowDone(event.target.checked)}
+                    />
+                    显示已完成
+                  </label>
+                  <ScheduleHelp />
+                </div>
+              </div>
+              <ScheduleMultiDayView
+                data={data}
+                days={visibleDays}
+                today={today}
+                now={now}
+                showDone={showDone}
+                pxPerHour={pxPerHour}
+                onZoomChange={setPxPerHour}
+                edit={edit}
+                onSelectDate={(d) => {
+                  setDate(d);
+                  setViewMode('day');
+                }}
+              />
+            </section>
+          )}
+
+          {viewMode === 'list' && (
+            <section className="daily-agenda">
+              <div className="view-section-heading">
+                <h2>未来 14 天日程清单</h2>
+                <label className="inline-check">
+                  <input
+                    type="checkbox"
+                    checked={showDone}
+                    onChange={(event) => setShowDone(event.target.checked)}
+                  />
+                  显示已完成
+                </label>
+              </div>
+              <ScheduleListView data={data} startDate={date} showDone={showDone} edit={edit} />
+            </section>
+          )}
+        </div>
+
+        {showTaskDock && (
+          <aside className="panel" style={{ padding: 12, position: 'sticky', top: 8 }}>
+            <h3 style={{ fontSize: '0.92rem', marginBottom: 6 }}>待安排任务</h3>
+            <p className="field-hint" style={{ marginBottom: 10 }}>
+              在三日/七日视图中，拖动任务卡片到时间轴即可直接排程。
+            </p>
+            <div className="dash-mini-list">
+              {unscheduledTasks.map((t) => (
+                <div
+                  key={t.id}
+                  className="dash-mini-item"
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData('text/workbench-task-id', t.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }}
+                  style={t.tint ? { borderLeft: `3px solid ${t.tint}` } : undefined}
+                >
+                  <span className="item-title" style={{ fontSize: '0.82rem' }}>
+                    {t.title}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    style={{ padding: '2px 4px', fontSize: '0.75rem' }}
+                    onClick={() =>
+                      edit({
+                        table: 'schedules',
+                        defaults: { task_id: t.id, title: t.title, date, period: 'exact', start_time: '10:00' },
+                      })
+                    }
+                  >
+                    排程
+                  </button>
+                </div>
+              ))}
+              {!unscheduledTasks.length && <p className="field-hint">所有未完成任务都已有安排。</p>}
             </div>
-          </div>
-          <AgendaDeadlines
-            date={date}
-            data={data}
-            today={isToday}
-            showDone={showDone}
-            now={now}
-            edit={edit}
-          />
-          <AgendaViewport
-            date={date}
-            today={isToday}
-            entries={agenda}
-            events={events}
-            showDone={showDone}
-            now={now}
-            edit={edit}
-            className="schedule-agenda-scroll"
-          />
-        </motion.section>
-      </ViewSwitch>
+          </aside>
+        )}
+      </div>
     </div>
   );
 }

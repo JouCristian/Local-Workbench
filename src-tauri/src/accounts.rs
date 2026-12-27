@@ -446,6 +446,18 @@ impl Accounts {
                                     if scope == expected_scope
                                         && link.cloud_user_id == cloud_uid =>
                                 {
+                                    if let Err(err) =
+                                        verify_existing_workspace_db(&dir.join("workbench.db"))
+                                            .await
+                                    {
+                                        return Ok(Bootstrap {
+                                            configured: true,
+                                            login: None,
+                                            blocking_notice: Some(err),
+                                            session_notice,
+                                            pending_registration: None,
+                                        });
+                                    }
                                     let session = self.session(uid.clone(), Some(hash));
                                     session.connect().await?;
                                     sync.set_session(
@@ -989,6 +1001,42 @@ async fn verify_existing_workspace_db(db_path: &Path) -> Result<()> {
         return Err("本地工作空间数据库文件缺失，已暂停打开以保护数据".into());
     }
     let mut conn = crate::workspace::open(db_path, false, false).await?;
+    // Create an automatic pre-upgrade backup before applying any pending SQLite migrations.
+    let applied_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='_sqlx_migrations'",
+    )
+    .fetch_one(&mut conn)
+    .await
+    .unwrap_or(0);
+    let latest_applied: i64 = if applied_count > 0 {
+        sqlx::query_scalar("SELECT coalesce(max(version), 0) FROM _sqlx_migrations WHERE success=1")
+            .fetch_one(&mut conn)
+            .await
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let target_version = crate::workspace::MIGRATOR
+        .iter()
+        .map(|m| m.version)
+        .max()
+        .unwrap_or(0);
+    if target_version > latest_applied {
+        if let Some(dir) = db_path.parent() {
+            let backups = dir.join("backups");
+            if fs::create_dir_all(&backups).is_ok() {
+                let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+                let backup_file =
+                    backups.join(format!("before-migration-v{target_version}-{stamp}.db"));
+                if !backup_file.exists() {
+                    let _ = sqlx::query("VACUUM INTO ?")
+                        .bind(backup_file.to_string_lossy().as_ref())
+                        .execute(&mut conn)
+                        .await;
+                }
+            }
+        }
+    }
     crate::workspace::MIGRATOR
         .run_direct(&mut conn)
         .await
@@ -2325,5 +2373,60 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(b_projects, 0);
+    }
+
+    #[tokio::test]
+    async fn verify_existing_workspace_db_upgrades_pre_v2_database_with_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("workbench.db");
+        let mut conn = open(&db_path, true, false).await.unwrap();
+        // Run migrations 001..012 only (simulating an existing V1 desktop database)
+        let v1_migrations: Vec<_> = MIGRATOR
+            .iter()
+            .filter(|m| m.version <= 12)
+            .cloned()
+            .collect();
+        let v1_migrator = sqlx::migrate::Migrator {
+            migrations: std::borrow::Cow::Owned(v1_migrations),
+            ..sqlx::migrate::Migrator::DEFAULT
+        };
+        v1_migrator.run_direct(&mut conn).await.unwrap();
+        sqlx::query("INSERT INTO tasks(id,title,notes,priority,status,created_at,updated_at) VALUES('11111111-1111-4111-8111-111111111111','V1 Task','','medium','todo','2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+
+        // Running verify_existing_workspace_db (now also called in Accounts::bootstrap) upgrades to 013!
+        verify_existing_workspace_db(&db_path).await.unwrap();
+
+        let mut upgraded = open(&db_path, false, true).await.unwrap();
+        let tint: Option<String> = sqlx::query_scalar(
+            "SELECT tint FROM tasks WHERE id='11111111-1111-4111-8111-111111111111'",
+        )
+        .fetch_one(&mut upgraded)
+        .await
+        .unwrap();
+        assert!(tint.is_none());
+        let focus_table: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='focus_sessions'",
+        )
+        .fetch_one(&mut upgraded)
+        .await
+        .unwrap();
+        assert_eq!(focus_table, 1);
+        upgraded.close().await.unwrap();
+
+        let backups_dir = dir.path().join("backups");
+        let backup_count = fs::read_dir(&backups_dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("before-migration-v13-")
+            })
+            .count();
+        assert_eq!(backup_count, 1);
     }
 }

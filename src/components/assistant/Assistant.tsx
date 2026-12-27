@@ -20,7 +20,12 @@ import {
   RotateCcw,
   Check,
   Pin,
+  Brain,
 } from 'lucide-react';
+import { useOptionalV2, useV2 } from '../../v2-state';
+import { v2Data } from '../../data/v2';
+import { MemoriesModal } from './MemoriesModal';
+import type { EntityLinkMatch } from '../../domain/v2-reply-links';
 import { open as pickFile } from '@tauri-apps/plugin-dialog';
 import Strands from '../../vendor/strands/Strands';
 import { appleEase, quickFadeMs, useMotionMode, useMotionPreference } from '../motion';
@@ -277,6 +282,10 @@ export function AssistantArtwork({
   );
 }
 export function useAssistantController(active: boolean) {
+  const { aiContext, clearAiContext } = useV2();
+  const aiContextRef = useRef(aiContext);
+  aiContextRef.current = aiContext;
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
   const readingPositions = useRef(new Map<string, ConversationReading>());
   const [artwork] = useState(() => {
     const elements = {
@@ -623,11 +632,17 @@ export function useAssistantController(active: boolean) {
         setHistory((old) => sortConversations([c, ...old]));
       }
       if (!retry && !options?.event && !options?.operationId) {
+        const ctx = aiContextRef.current;
+        const rawText = turnText.trim() || '请帮我理解附件里的内容，并整理相关任务。';
+        const effectiveText = ctx
+          ? `【当前对象上下文：${ctx.summary}】\n${rawText}`
+          : rawText;
+        if (ctx) clearAiContext();
         const user: ChatMessage = {
           id: crypto.randomUUID(),
           conversation_id: conversationId,
           role: 'user',
-          text: turnText.trim() || '请帮我理解附件里的内容，并整理相关任务。',
+          text: effectiveText,
           attachments: turnAttachments,
           proposals: [],
           draft_state: 'none',
@@ -756,6 +771,7 @@ export function useAssistantController(active: boolean) {
       setPendingMessage(null);
       setStream('');
       await refreshHistory();
+      void v2Data.syncAssistant('history', 'local').catch(() => {});
     } catch (e) {
       if (answerStored) {
         setError(`回答已保存，刷新对话时出错：${errorMessage(e)}`);
@@ -875,12 +891,16 @@ export function useAssistantController(active: boolean) {
         text: '请只重新整理上一条需求涉及的表单，保留已有手动修改；正文不需要重写，不要重复新建已有任务。',
       }),
     hasImages,
+    memoriesOpen,
+    setMemoriesOpen,
   };
 }
 export function Assistant({
   controller,
+  onOpenEntity,
 }: {
   controller: ReturnType<typeof useAssistantController>;
+  onOpenEntity?: (match: EntityLinkMatch) => void;
 }) {
   const {
     history,
@@ -897,6 +917,8 @@ export function Assistant({
     removeConversation,
     renameConversation,
     pinConversation,
+    memoriesOpen,
+    setMemoriesOpen,
   } = controller;
   const layout = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -974,6 +996,14 @@ export function Assistant({
           </AnimatePresence>
         </div>
         <button
+          className="assistant-settings-link"
+          disabled={sending}
+          onClick={() => setMemoriesOpen(true)}
+        >
+          <Brain size={17} />
+          长期记忆管理
+        </button>
+        <button
           className={`assistant-settings-link ${settings ? 'active' : ''}`}
           disabled={sending}
           onClick={() => {
@@ -1025,19 +1055,25 @@ export function Assistant({
               <ApiSettings onConfigured={refreshConfig} />
             </div>
           ) : (
-            <AssistantConversation controller={controller} />
+            <AssistantConversation controller={controller} onOpenEntity={onOpenEntity} />
           )}
         </ViewSwitch>
       </section>
+      <AnimatePresence>
+        {memoriesOpen && <MemoriesModal close={() => setMemoriesOpen(false)} />}
+      </AnimatePresence>
     </div>
   );
 }
 
 function AssistantConversation({
   controller,
+  onOpenEntity,
 }: {
   controller: ReturnType<typeof useAssistantController>;
+  onOpenEntity?: (match: EntityLinkMatch) => void;
 }) {
+  const { aiContext, clearAiContext } = useV2();
   const composer = useRef<HTMLTextAreaElement>(null);
   const pasteFallback = useRef<number | undefined>(undefined);
   const currentController = useRef(controller);
@@ -1150,10 +1186,39 @@ function AssistantConversation({
           axis="y"
           className="assistant-thread-switch"
         >
-          <AssistantMessages controller={controller} onActiveMessage={setActiveMessage} />
+          <AssistantMessages
+            controller={controller}
+            onActiveMessage={setActiveMessage}
+            onOpenEntity={onOpenEntity}
+          />
         </ViewSwitch>
       </div>
       <div className="assistant-composer-area">
+        {aiContext && (
+          <div className="ai-context-chip" role="status">
+            <Sparkles size={13} />
+            <span>已携带上下文：{aiContext.title}（仅作用于本轮，发送后自动清除）</span>
+            {aiContext.prompt && !input.trim() && (
+              <button
+                type="button"
+                className="text-button"
+                style={{ padding: '1px 6px', minHeight: 22 }}
+                onClick={() => setInput(aiContext.prompt!)}
+              >
+                填入建议提问
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-button"
+              style={{ minHeight: 22, padding: 2 }}
+              aria-label="清除当前上下文"
+              onClick={clearAiContext}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
         {voice.error && (
           <div className="assistant-error" role="alert">
             <span>{voice.error}。原有文字已保留。</span>
@@ -1402,9 +1467,11 @@ type MessageActions = Pick<
 function AssistantMessages({
   controller,
   onActiveMessage,
+  onOpenEntity,
 }: {
   controller: ReturnType<typeof useAssistantController>;
   onActiveMessage: (id: string) => void;
+  onOpenEntity?: (match: EntityLinkMatch) => void;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   const latest = useRef(controller);
@@ -1448,7 +1515,11 @@ function AssistantMessages({
       ref={scroll}
       onScroll={onScroll}
     >
-      <MessageContent controller={controller} actions={actions} />
+      <MessageContent
+        controller={controller}
+        actions={actions}
+        onOpenEntity={onOpenEntity}
+      />
     </div>
   );
 }
@@ -1457,11 +1528,16 @@ const MessageContent = memo(
   function MessageContent({
     controller,
     actions,
+    onOpenEntity,
   }: {
     controller: AssistantController;
     actions: MessageActions;
+    onOpenEntity?: (match: EntityLinkMatch) => void;
   }) {
     const { newMessageIds, pendingMessage, messages, sending, stream, agentPhase } = controller;
+    const { data: workspaceData } = useStore();
+    const v2Optional = useOptionalV2();
+    const focusRecords = v2Optional?.focusRecords;
     const motionMode = useMotionMode();
     const reduced = motionMode !== 'full';
     const displayedMessages = pendingMessage
@@ -1529,7 +1605,12 @@ const MessageContent = memo(
             >
               {(m.text ? (
                 m.role === 'assistant' ? (
-                  <MarkdownMessage text={m.text} />
+                  <MarkdownMessage
+                    text={m.text}
+                    data={workspaceData}
+                    focusRecords={focusRecords}
+                    onOpenEntity={onOpenEntity}
+                  />
                 ) : (
                   m.text
                 )

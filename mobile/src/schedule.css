@@ -25,17 +25,52 @@
   color: var(--text-secondary);
   font-size: 0.875rem;
   font-weight: 560;
+  font-variant-numeric: tabular-nums;
   touch-action: manipulation;
   transition: background-color 140ms var(--ease-ios-decel);
+}
+
+.schedule-month-link > .fog-swap {
+  position: relative;
+  display: inline-grid;
+  min-width: 5.6em;
+  justify-items: start;
+  align-items: center;
+}
+
+.schedule-month-link > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  white-space: nowrap;
+}
+
+.schedule-heading-ym {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .schedule-month-link svg {
   width: 15px;
   height: 15px;
+  transition: transform 280ms var(--ease-ios-decel);
+}
+
+.schedule-month-link[aria-expanded='true'] svg {
+  transform: rotate(180deg);
 }
 
 .schedule-top-nav .schedule-today {
   font-size: 0.9375rem;
+  transition: opacity 220ms var(--ease-ios-decel), color 220ms var(--ease-ios-decel);
+}
+
+.schedule-top-nav .schedule-today[data-current] {
+  opacity: 0.56;
 }
 
 .agenda-archive {
@@ -245,8 +280,29 @@
 }
 
 .schedule-month-heading h2 {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
   font-size: 1rem;
   font-weight: 650;
+}
+.schedule-month-title > .fog-swap {
+  position: relative;
+  width: 100%;
+  display: grid;
+  place-items: center;
+}
+.schedule-month-title > .fog-swap > span {
+  grid-area: 1/1;
+  justify-self: center;
+  min-width: max-content;
+}
+.schedule-month-title > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
 }
 
 .schedule-month-heading button {
@@ -338,6 +394,8 @@
 .calendar-pager-track {
   display: flex;
   transform: translate3d(-100%, 0, 0);
+  will-change: transform;
+  backface-visibility: hidden;
 }
 .calendar-pager-track > div {
   flex: 0 0 100%;
@@ -434,13 +492,38 @@
   gap: 3px;
   text-align: right;
 }
+.agenda-summary-date > .fog-swap {
+  position: relative;
+  width: 100%;
+  display: grid;
+  justify-items: start;
+}
+.agenda-summary-date > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  justify-self: start;
+  pointer-events: none;
+}
 .agenda-summary-meta strong {
   border-radius: 999px;
   padding: 5px 9px;
   background: var(--bg-surface);
   font-size: 0.71rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.agenda-summary-meta strong > .fog-swap {
+  position: relative;
+  display: inline-grid;
+  justify-items: end;
+}
+.agenda-summary-meta strong > .fog-swap > .fog-swap-previous {
+  position: absolute;
+  inset: 0;
+  justify-self: end;
+  white-space: nowrap;
+  pointer-events: none;
 }
 .agenda-library {
   display: grid;
@@ -467,6 +550,28 @@
   min-height: 0;
   overflow: hidden;
   isolation: isolate;
+}
+.agenda-timeline::before,
+.agenda-timeline::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  height: 14px;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+.agenda-timeline::before {
+  top: 0;
+  -webkit-mask-image: linear-gradient(#000, transparent);
+  mask-image: linear-gradient(#000, transparent);
+}
+.agenda-timeline::after {
+  bottom: 0;
+  -webkit-mask-image: linear-gradient(transparent, #000);
+  mask-image: linear-gradient(transparent, #000);
 }
 .agenda-scroll {
   position: absolute;
@@ -658,7 +763,7 @@
 }
 .agenda-entry[data-kind='deadline'] {
   background: var(--agenda-fill);
-  border-inline-start: 2px solid var(--agenda-tone);
+  border-inline-start: 0;
   padding-block: 3px;
 }
 .agenda-entry[data-kind='deadline'] .agenda-entry-duration {
@@ -770,6 +875,16 @@
     animation: agenda-appear-reduced 100ms var(--ease-ios-in-out) backwards;
   }
 }
+/* Prevent the FAB from jumping up above the iOS keyboard when Global Search or another input opens */
+.app-frame:has(.global-search-dialog[open]:not([data-closing])) .agenda-fab,
+:root[data-mobile-keyboard] .agenda-fab {
+  opacity: 0;
+  transform: scale(0.84);
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease-ios-standard),
+    transform 240ms var(--ease-ios-standard);
+}
 .agenda-fab {
   position: absolute;
   z-index: 3;
@@ -807,9 +922,9 @@
   align-items: center;
   gap: 10px;
   min-height: 49px;
-  padding: 5px 11px;
+  padding: 5px 14px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-field, 14px);
   background: var(--bg-surface-elevated);
   color: var(--text-primary);
   text-align: start;
@@ -839,9 +954,9 @@
 }
 .agenda-delete {
   --save-return-label-from: #fc6b66;
-  min-height: 44px;
+  min-height: 46px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control, 22px);
   color: var(--save-return-label-from);
 }
 :root[data-theme='light'] .agenda-delete {
@@ -855,6 +970,69 @@
   vertical-align: middle;
   margin-right: 7px;
   width: 16px;
+}
+.agenda-detail > .rule-reveal {
+  margin-top: -9px;
+}
+.agenda-detail > .rule-reveal > div > .rule-content {
+  padding-top: 9px;
+}
+.agenda-detail .rule-content {
+  display: grid;
+}
+.agenda-detail .workbench-detail-button {
+  width: 100%;
+}
+.agenda-detail .resolution-controls {
+  gap: 0;
+}
+.agenda-detail .resolution-controls > .rule-reveal:first-child:has(+ .rule-reveal[data-open='true']) > div > .rule-content {
+  padding-bottom: 9px;
+}
+.agenda-quick-reschedule {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.agenda-defer-chip {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-field, 14px);
+  background: var(--fill-press);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 560;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 180ms var(--ease-ios-decel), border-color 180ms var(--ease-ios-decel), transform 180ms var(--ease-ios-decel);
+}
+.agenda-defer-chip:active {
+  transform: scale(0.97);
+}
+.agenda-defer-chip svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 5px;
+  color: var(--accent);
+}
+.agenda-defer-ai {
+  border-color: color-mix(in srgb, var(--accent) 36%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--fill-press));
+  color: var(--accent);
+}
+.agenda-detail .schedule-detail dd > .fog-swap {
+  display: inline-grid;
+  justify-items: start;
+}
+.agenda-detail .schedule-detail dd > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  justify-self: start;
+  white-space: nowrap;
 }
 .schedule-editor-form {
   gap: 16px;
@@ -870,8 +1048,8 @@
 .project-stage {
   display: grid;
   gap: 10px;
-  padding: 12px;
-  border-radius: 12px;
+  padding: 14px;
+  border-radius: var(--radius-card, 22px);
   background: var(--bg-surface);
 }
 .project-stage-heading, .project-stage-actions {
@@ -895,15 +1073,18 @@
   height: 16px;
   vertical-align: text-bottom;
 }
-.task-plan { animation: task-plan-enter 280ms var(--ease-ios-decel) both; }
-@keyframes task-plan-enter {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-:root:is([data-reduced-motion], [data-page-transition='off']) .task-plan { animation: none; }
-@media (prefers-reduced-motion: reduce) { .task-plan { animation: none; } }
-.task-plan .task-plan-remove { color: var(--schedule-urgent, #fc6b66); }
-:root[data-theme='light'] .task-plan .task-plan-remove { color: #a81e24; }
+
+.plan-stack{overflow-anchor:none;min-width:0}
+.plan-stack .motion-body {padding-bottom:12px}
+.linked-plan {background:var(--bg-surface);border-radius:var(--radius-card, 22px);overflow:hidden}
+.linked-plan .wb-tile[data-tone]{display:flex;width:100%;align-items:center;gap:12px;margin:0;padding:16px 14px 16px 27px;text-align:left;color:var(--text-primary)}
+.linked-plan .linked-icon {color:var(--tile-ink)}
+.linked-plan .workbench-row-copy {flex:1;min-width:0;overflow-wrap:anywhere}
+.linked-plan small {color:var(--text-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.linked-plan button>svg {width:16px;color:var(--text-secondary)}
+.task-plan-remove,.plan-clear {display:flex;align-items:center;justify-content:center;gap:6px;width:100%;min-height:44px;border:none;background:none;color:var(--accent);font:inherit;font-size:15px}
+.linked-plan .task-plan-remove,.linked-plan .task-plan-remove svg {color:var(--schedule-urgent,#ed5651)}
+
 .schedule-editor-form fieldset {
   min-inline-size: 0;
   margin: 0;
@@ -920,11 +1101,12 @@
   display: grid;
   min-inline-size: 0;
   gap: 10px;
-  padding: 12px;
-  border-radius: 13px;
+  padding: 14px;
+  border-radius: var(--radius-card, 22px);
   background: var(--bg-surface);
 }
-.schedule-editor-form label {
+.schedule-editor-form label,
+.schedule-editor-form .schedule-field-row {
   display: grid;
   grid-template-columns: 4.65em minmax(0, 1fr);
   gap: 8px;
@@ -932,9 +1114,14 @@
   align-items: center;
   font-size: 0.9rem;
 }
-.schedule-editor-form label:has(textarea) {
+.schedule-editor-form :is(label, .schedule-field-row):has(textarea) {
   align-items: start;
   padding-block-start: 3px;
+}
+.schedule-field-label {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
 }
 
 .schedule-editor-form :is(input, select, textarea) {
@@ -945,9 +1132,9 @@
   max-inline-size: 100%;
   min-height: 44px;
   margin: 0;
-  padding: 7px 9px;
+  padding: 7px 11px;
   border: 1px solid var(--border-hairline);
-  border-radius: 9px;
+  border-radius: var(--radius-field, 14px);
   background: var(--bg-surface-elevated);
   color: var(--text-primary);
   font: inherit;
@@ -965,7 +1152,7 @@
   grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   border: 1px solid var(--border-hairline);
-  border-radius: 9px;
+  border-radius: var(--radius-field, 14px);
   background: var(--bg-surface-elevated);
 }
 :is(.schedule-editor-form, .assistant-operation-items) .schedule-native-field input {
@@ -988,10 +1175,249 @@
   min-inline-size: 0;
   padding: 0;
 }
-.schedule-editor-save {
-  min-height: 46px;
+
+/* Equal full-width Date & Time controls with smooth animated clear button slot */
+.schedule-reveal-group {
+  display: grid;
+  gap: 10px;
+  padding-top: 10px;
+  min-width: 0;
+}
+.schedule-reveal-group > p {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+}
+
+.schedule-pill-control {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.schedule-pill-trigger {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-hairline));
+  border-radius: var(--radius-field, 14px);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: 15.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 240ms var(--ease-ios-standard),
+    border-color 240ms var(--ease-ios-standard),
+    color 240ms var(--ease-ios-standard),
+    transform 160ms var(--ease-ios-decel),
+    opacity 160ms ease;
+}
+.schedule-pill-trigger:active {
+  transform: scale(0.985);
+}
+.schedule-pill-trigger[data-empty='true'] {
+  border-color: var(--border-hairline);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.schedule-pill-trigger[data-disabled='true'],
+.schedule-pill-trigger:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.schedule-pill-trigger svg {
+  flex: none;
+  opacity: 0.88;
+}
+.schedule-pill-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.schedule-pill-label > .fog-swap {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+}
+.schedule-pill-label > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  justify-self: start;
+  white-space: nowrap;
+}
+.schedule-pill-trigger input[type='time'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  margin: 0;
+  padding: 0;
   border: 0;
-  border-radius: 11px;
+  cursor: pointer;
+}
+
+/* Clear button slot smoothly expands/collapses width so sibling pill naturally shrinks/stretches */
+.schedule-pill-clear-slot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 0;
+  margin-left: 0;
+  opacity: 0;
+  transform: scale(0.76);
+  filter: blur(4px);
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    width 360ms var(--ease-ios-decel),
+    margin-left 360ms var(--ease-ios-decel),
+    opacity 240ms var(--ease-ios-standard),
+    transform 360ms var(--ease-ios-decel),
+    filter 240ms var(--ease-ios-standard);
+}
+.schedule-pill-clear-slot[data-visible='true'] {
+  width: 34px;
+  margin-left: 8px;
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+  pointer-events: auto;
+}
+.schedule-pill-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fill-press);
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 150ms var(--ease-ios-decel),
+    background-color 150ms ease;
+}
+.schedule-pill-clear:active {
+  transform: scale(0.9);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+.schedule-date-clear-btn {
+  width: 100%;
+  background: var(--fill-press);
+  color: var(--text-secondary);
+}
+
+/* Native picker select with smooth FogSwap label transition */
+.fog-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-field, 14px);
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+  touch-action: manipulation;
+  overflow: hidden;
+  transition:
+    border-color 190ms var(--ease-ios-in-out),
+    box-shadow 190ms var(--ease-ios-in-out),
+    background-color 180ms var(--ease-ios-standard),
+    transform 160ms var(--ease-ios-decel),
+    opacity 160ms ease;
+}
+.fog-select:active {
+  transform: scale(0.988);
+}
+.fog-select[data-disabled='true'],
+.fog-select:has(> select:disabled) {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.fog-select-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fog-select-label > .fog-swap {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+}
+.fog-select-label > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  justify-self: start;
+  white-space: nowrap;
+}
+.fog-select-chevron {
+  flex: none;
+  color: var(--text-secondary);
+  opacity: 0.78;
+  pointer-events: none;
+}
+:is(.schedule-editor-form, .assistant-operation-items, .plan-default) .fog-select > .fog-select-native,
+.fog-select > .fog-select-native {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .schedule-pill-clear-slot,
+  .schedule-pill-trigger,
+  .fog-select {
+    transition: none !important;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.schedule-pill-clear-slot, .schedule-pill-trigger, .fog-select) {
+  transition: none !important;
+}
+.schedule-editor-save {
+  min-height: 48px;
+  border: 0;
+  border-radius: var(--radius-control, 22px);
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 680;
@@ -1113,3 +1539,10 @@
 
 [data-tone='low']{--agenda-tone:#a5a5ad}
 :root[data-theme='light'] [data-tone='low']{--agenda-tone:#60606a}
+
+/* Commit geometry once; only translate surviving rows and the controls below. */
+.task-plans,.task-plans .plan-stack{position:relative;overflow-anchor:none}
+.task-plans .plan-stack .motion-row[data-row-id]{animation:none}
+.plan-stack .motion-row[data-exit]{position:absolute;inset-inline:0;pointer-events:none;z-index:1}
+.plan-stack .motion-row[data-enter] .motion-body{animation-delay:90ms;animation-fill-mode:backwards}
+.plan-stack .motion-row[data-exit] .motion-body{animation-duration:210ms}

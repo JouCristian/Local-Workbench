@@ -14,7 +14,7 @@ export type DeepSeekContentPart =
 export type DeepSeekMessage =
   | { role: 'user'; content: string | DeepSeekContentPart[] }
   | { role: 'system'; content: string }
-  | { role: 'assistant'; content: string | null; tool_calls?: DeepSeekToolCall[] }
+  | { role: 'assistant'; content: string | null; reasoning_content?: string; tool_calls?: DeepSeekToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 export type DeepSeekTool = {
   type: 'function'; function: { name: string; description: string; parameters: object };
@@ -23,6 +23,7 @@ export const deepSeekModelLabel = (model: DeepSeekModel) =>
   deepSeekModels.find(({ id }) => id === model)?.label ?? deepSeekModels[0].label;
 
 export const deepSeekFailureText = {
+  workspace: '暂时无法读取工作台，未修改记录，请联网后重试。',
   auth: 'DeepSeek 拒绝了密钥，请在设置中检查 API Key。',
   quota: 'DeepSeek 账户余额不足。',
   limit: 'DeepSeek 请求过于频繁，请稍后再试。',
@@ -47,11 +48,35 @@ const endpoint = 'https://api.deepseek.com/chat/completions';
 const streamIdleTimeout = 60_000;
 const streamDeadline = 180_000;
 const bufferedDeadline = 75_000;
+const dsmlPattern = /<\s*[｜|]\s*[｜|]\s*DSML\s*[｜|]\s*[｜|]/i;
+
+export function containsDsml(text: string) {
+  return dsmlPattern.test(text);
+}
+
+export function stripDsml(text: string) {
+  const match = dsmlPattern.exec(text);
+  return match ? text.slice(0, match.index).trim() : text;
+}
+
+function dsmlHoldback(text: string) {
+  const idx = text.lastIndexOf('<');
+  if (idx < 0 || text.length - idx > 28) return 0;
+  const tail = text.slice(idx);
+  if (/^<\s*[｜|]?(?:\s*[｜|]?(?:\s*D(?:S(?:M(?:L(?:\s*[｜|]?(?:\s*[｜|]?)?)?)?)?)?)?)?$/i.test(tail)) {
+    return tail.length;
+  }
+  return 0;
+}
+
 type RequestOptions = {
   maxTokens?: number;
   tools?: DeepSeekTool[];
   toolChoice?: 'auto' | 'required';
   buffered?: boolean;
+  thinking?: boolean;
+  onReasoningDelta?: (delta: string) => void;
+  onToolCallStart?: (name: string) => void;
 };
 
 export function validDeepSeekKey(key: string) {
@@ -70,7 +95,10 @@ function failForStatus(status: number): never {
 
 type Chunk = {
   error?: unknown;
-  choices?: { delta?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
+  choices?: {
+    delta?: { content?: unknown; reasoning_content?: unknown; tool_calls?: unknown };
+    finish_reason?: unknown;
+  }[];
 };
 
 function completeArguments(raw: string) {
@@ -87,7 +115,15 @@ export async function streamDeepSeek(
   messages: DeepSeekMessage[],
   signal: AbortSignal,
   onDelta: (delta: string) => void,
-  { maxTokens = 3072, tools, toolChoice = 'auto', buffered = false }: RequestOptions = {},
+  {
+    maxTokens = 3072,
+    tools,
+    toolChoice = 'auto',
+    buffered = false,
+    thinking = false,
+    onReasoningDelta,
+    onToolCallStart,
+  }: RequestOptions = {},
 ) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -107,8 +143,35 @@ export async function streamDeepSeek(
   let data: string[] = [];
   let eventSize = 0;
   let text = '';
+  let reasoningText = '';
+  let emitted = 0;
+  let dsmlBlocked = false;
   const calls = new Map<number, DeepSeekToolCall>();
+  const announcedCalls = new Set<number>();
+  const toolNames = new Set((tools ?? []).map((t) => t.function.name));
   let finish: unknown;
+
+  function flushSafeText(final = false) {
+    if (dsmlBlocked) return;
+    const match = dsmlPattern.exec(text);
+    if (match) {
+      dsmlBlocked = true;
+      const safeEnd = match.index;
+      if (safeEnd > emitted) {
+        const piece = text.slice(emitted, safeEnd);
+        emitted = safeEnd;
+        onDelta(piece);
+      }
+      return;
+    }
+    const hold = final ? 0 : dsmlHoldback(text);
+    const safeEnd = text.length - hold;
+    if (safeEnd > emitted) {
+      const piece = text.slice(emitted, safeEnd);
+      emitted = safeEnd;
+      onDelta(piece);
+    }
+  }
 
   function consumeEvent() {
     const event = data.join('\n');
@@ -129,11 +192,18 @@ export async function streamDeepSeek(
     if (!chunk || chunk.error) throw new DeepSeekFailure('unavailable');
     const choice = chunk.choices?.[0];
     if (choice?.finish_reason) finish = choice.finish_reason;
+    const reasoningDelta = choice?.delta?.reasoning_content;
+    if (typeof reasoningDelta === 'string' && reasoningDelta.length) {
+      reasoningText += reasoningDelta;
+      if (reasoningText.length > 131_072) throw new DeepSeekFailure('length');
+      onReasoningDelta?.(reasoningDelta);
+      controller.signal.throwIfAborted();
+    }
     const delta = choice?.delta?.content;
     if (typeof delta === 'string' && delta.length) {
       text += delta;
       if (text.length > 131_072) throw new DeepSeekFailure('length');
-      onDelta(delta);
+      flushSafeText(false);
       controller.signal.throwIfAborted();
     }
     if (tools?.length && Array.isArray(choice?.delta?.tool_calls)) {
@@ -145,6 +215,15 @@ export async function streamDeepSeek(
         if (typeof part.id === 'string') call.id += part.id;
         if (typeof part.function?.name === 'string') call.function.name += part.function.name;
         if (typeof part.function?.arguments === 'string') call.function.arguments += part.function.arguments;
+        if (
+          onToolCallStart &&
+          !announcedCalls.has(index) &&
+          call.function.name &&
+          (toolNames.has(call.function.name) || call.function.arguments.length > 0)
+        ) {
+          announcedCalls.add(index);
+          onToolCallStart(call.function.name);
+        }
         if (call.id.length > 128 || call.function.name.length > 80 || call.function.arguments.length > 96_000)
           throw new DeepSeekFailure('length');
       }
@@ -174,10 +253,10 @@ export async function streamDeepSeek(
       body: JSON.stringify({
         model: session.model,
         messages,
-        thinking: { type: 'disabled' },
+        thinking: { type: thinking ? 'enabled' : 'disabled' },
         stream: !buffered,
-        max_tokens: maxTokens,
-        ...(tools?.length ? { tools, tool_choice: toolChoice, parallel_tool_calls: false } : {}),
+        max_tokens: thinking ? Math.max(maxTokens, 6144) : maxTokens,
+        ...(tools?.length ? { tools, tool_choice: toolChoice } : {}),
       }),
       signal: controller.signal,
     });
@@ -193,7 +272,18 @@ export async function streamDeepSeek(
       const tool_calls = Array.isArray(message?.tool_calls)
         ? message.tool_calls.map((call: object, index: number) => ({ ...call, index }))
         : undefined;
-      consumeChunk({ choices: [{ delta: { content: message?.content, tool_calls }, finish_reason: choice?.finish_reason }] });
+      consumeChunk({
+        choices: [
+          {
+            delta: {
+              content: message?.content,
+              reasoning_content: message?.reasoning_content,
+              tool_calls,
+            },
+            finish_reason: choice?.finish_reason,
+          },
+        ],
+      });
     } else if (!buffered && response.body && contentType?.includes('text/event-stream')) {
       startTimeout();
       reader = response.body.getReader();
@@ -225,16 +315,29 @@ export async function streamDeepSeek(
     }
     if (finish === 'length') throw new DeepSeekFailure('length');
     if (finish === 'content_filter') throw new DeepSeekFailure('filtered');
+    flushSafeText(true);
     if (finish === 'tool_calls' && tools?.length && calls.size) {
       const toolCalls = [...calls].sort(([left], [right]) => left - right).map(([, call]) => call);
       const ids = new Set(toolCalls.map(({ id }) => id));
       if (ids.size === toolCalls.length && toolCalls.every(({ id, function: fn }) =>
         id.trim() && fn.name.trim() && completeArguments(fn.arguments))) {
-        return { role: 'assistant', content: text || null, tool_calls: toolCalls } as const;
+        const clean = stripDsml(text);
+        return {
+          role: 'assistant',
+          content: clean || null,
+          ...(reasoningText ? { reasoning_content: reasoningText } : {}),
+          tool_calls: toolCalls,
+        } as const;
       }
     }
-    if (finish !== 'stop' || !text.trim() || calls.size) throw new DeepSeekFailure('interrupted');
-    return { role: 'assistant', content: text } as const;
+    const cleanText = stripDsml(text);
+    if (finish !== 'stop' || !cleanText.trim() || calls.size) throw new DeepSeekFailure('interrupted');
+    return {
+      role: 'assistant',
+      content: cleanText,
+      ...(reasoningText ? { reasoning_content: reasoningText } : {}),
+      leakedDsml: dsmlBlocked,
+    } as const;
   } catch (error) {
     if (signal.aborted || error instanceof DeepSeekFailure) throw error;
     throw new DeepSeekFailure(

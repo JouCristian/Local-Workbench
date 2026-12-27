@@ -2,10 +2,23 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
-export type AccentId = 'blue' | 'mint' | 'purple' | 'orange' | 'graphite';
+export type AccentId =
+  | 'blue'
+  | 'mint'
+  | 'purple'
+  | 'orange'
+  | 'graphite'
+  | 'rose'
+  | 'teal'
+  | 'sky'
+  | 'indigo'
+  | 'gold'
+  | 'coral'
+  | `#${string}`;
 export type TransitionStyle = 'smooth' | 'snappy' | 'off';
 
 export interface MobilePreferences {
+  weight:'light'|'medium'|'bold';
   themeMode: ThemeMode;
   accent: AccentId;
   pageTransition: TransitionStyle;
@@ -70,6 +83,24 @@ export const accentOptions: ReadonlyArray<{
     lightSoft: 'rgb(99 99 102 / 0.14)',
     swatch: '#8e8e93',
   },
+  ...(
+    [
+      ['rose', '玫瑰粉', '#ff528d', '#c52765'],
+      ['teal', '湖水绿', '#30c9af', '#008470'],
+      ['sky', '晴空蓝', '#55b9ff', '#0977ac'],
+      ['indigo', '靛青', '#8882ff', '#5345c7'],
+      ['gold', '金盏黄', '#ffd04a', '#996600'],
+      ['coral', '珊瑚红', '#ff695e', '#cb362b'],
+    ] as const
+  ).map(([id, label, dark, light]) => ({
+    id,
+    label,
+    dark,
+    light,
+    darkSoft: dark + '29',
+    lightSoft: light + '20',
+    swatch: dark,
+  })),
 ];
 
 export const themeLabels: Record<ThemeMode, string> = {
@@ -85,6 +116,7 @@ export const transitionLabels: Record<TransitionStyle, string> = {
 };
 
 const defaultPreferences: MobilePreferences = {
+  weight:'medium',
   themeMode: 'dark',
   accent: 'blue',
   pageTransition: 'smooth',
@@ -97,7 +129,10 @@ function isThemeMode(value: unknown): value is ThemeMode {
 }
 
 function isAccentId(value: unknown): value is AccentId {
-  return accentOptions.some((item) => item.id === value);
+  return (
+    (typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value)) ||
+    accentOptions.some((item) => item.id === value)
+  );
 }
 
 function isTransitionStyle(value: unknown): value is TransitionStyle {
@@ -113,6 +148,7 @@ export function readPreferences(): MobilePreferences {
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Record<keyof MobilePreferences, unknown>>;
       return {
+        weight:parsed.weight==="light"||parsed.weight==="bold"?parsed.weight:"medium",
         themeMode: isThemeMode(parsed.themeMode) ? parsed.themeMode : themeMode,
         accent: isAccentId(parsed.accent) ? parsed.accent : defaultPreferences.accent,
         pageTransition: isTransitionStyle(parsed.pageTransition)
@@ -149,18 +185,36 @@ function applyPreferences(
   root.toggleAttribute('data-mobile-auth', showingAuth);
   root.dataset.theme = resolved;
   root.dataset.themeMode = prefs.themeMode;
+  root.dataset.weight=prefs.weight;
   root.dataset.accent = prefs.accent;
   root.dataset.pageTransition = prefs.pageTransition;
   root.toggleAttribute('data-spring-off', !prefs.springFeedback);
   root.toggleAttribute('data-reduced-motion', prefs.reducedMotion);
 
-  const option = accentOptions.find((item) => item.id === prefs.accent) ?? accentOptions[0];
+  const option = prefs.accent.startsWith('#')
+    ? {
+        dark: prefs.accent,
+        light: prefs.accent,
+        darkSoft: prefs.accent + '29',
+        lightSoft: prefs.accent + '20',
+      }
+    : (accentOptions.find((item) => item.id === prefs.accent) ?? accentOptions[0]);
   root.style.setProperty('--accent', resolved === 'light' ? option.light : option.dark);
   root.style.setProperty(
     '--accent-soft',
     resolved === 'light' ? option.lightSoft : option.darkSoft,
   );
 
+  if (prefs.accent.startsWith('#')) {
+    const channels = [1, 3, 5].map((i) => parseInt(prefs.accent.slice(i, i + 2), 16) / 255);
+    const [r, g, b] = channels.map((x) =>
+      x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4,
+    );
+    root.style.setProperty(
+      '--on-accent',
+      0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff',
+    );
+  } else root.style.removeProperty('--on-accent');
   const colorScheme = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
   if (colorScheme) colorScheme.content = showingWelcome ? 'dark' : resolved;
   const themeColor = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');

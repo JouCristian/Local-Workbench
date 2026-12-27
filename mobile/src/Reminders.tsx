@@ -1,3 +1,4 @@
+import {afterMinutes} from './point-reminders'
 import {Defaults} from './Planning';
 import {
   createContext,
@@ -14,13 +15,14 @@ import { scheduleTime, formatDate } from '../../src/domain/dates';
 import { requireClient } from './cloud-auth';
 import { MobileSheet } from './MobileSheet';
 import { AgendaDetail, type AgendaEntry } from './AgendaDetail';
-import type { WorkspaceView } from './cloud-workspace';
+import { canCommitWorkspace, type WorkspaceView } from './cloud-workspace';
 import type { EditorTarget } from './ScheduleEditor';
 import { ReminderPush, useReminderPush } from './ReminderPush';
 import './reminders.css';
 type Mark = 'ignore' | 'cancel' | 'skip';
 type Marks = Record<string, Mark>;
 const Context = createContext({
+  defaults: '15,-1',
   now: 0,
   count: 0,
   open: () => {},
@@ -34,10 +36,11 @@ export function executionLabel(
   now: number,
   state?: Mark,
 ) {
-  if (s.completed_at) return '已执行';
+  if (s.completed_at) return s.reminder?'已完成':'已执行';
   if (state === 'skip') return '已跳过';
   if (state === 'cancel') return '已取消';
   const start = s.start_time ? Date.parse(s.date + 'T' + s.start_time + ':00Z') : Infinity;
+  if(s.reminder)return now>=start?'待处理':s.snoozed?'已稍后提醒':'待提醒'
   const end = Date.parse(
     (s.end_date ?? s.date) +
       'T' +
@@ -61,19 +64,38 @@ export function ReminderProvider({
   workspace,
   children,
   onEdit,
-  onPlans,
+  onPlan,onPlans,
   onStages,
 }: {
   uid?: string;
   workspace: WorkspaceView;
   children: ReactNode;
   onEdit: (t: EditorTarget) => void;
+  onPlan?:(prompt:string)=>void;
   onPlans: (id: string) => void;
   onStages: (id: string) => void;
 }) {
   const push = useReminderPush(uid);
-  const [defaults,setDefaults]=useState('15,-1')
-  useEffect(()=>{if(!uid)return;let live=true;void requireClient().from('workbench_planner_settings').select('alerts').eq('owner_id',uid).maybeSingle().then(({data})=>{if(live&&data)setDefaults(data.alerts)});return()=>{live=false}},[uid])
+  const rulesKey = 'workbench:reminder-defaults:' + uid;
+  const revision = useRef(0);
+  const [defaults, setDefaults] = useState(() => {
+    try { return (uid && localStorage.getItem(rulesKey)) ?? '15,-1'; }
+    catch { return '15,-1'; }
+  });
+  function rememberRules(value: string) {
+    revision.current++;
+    setDefaults(value);
+    try { localStorage.setItem(rulesKey, value); } catch { /* storage unavailable */ }
+  }
+  useEffect(() => {
+    if (!uid) return;
+    const request = ++revision.current;
+    void requireClient().from('workbench_planner_settings').select('alerts')
+      .eq('owner_id', uid).maybeSingle().then(({data, error}) => {
+        if (!error && request === revision.current) rememberRules(data?.alerts ?? '15,-1');
+      });
+    return () => { revision.current++; };
+  }, [uid]);
   const marksKey = 'workbench:reminder-marks:' + uid;
   const [marks, setMarks] = useState<Marks>(() => {
       try {
@@ -90,21 +112,29 @@ export function ReminderProvider({
     [confirm, ask] = useState(false);
   const generation = useRef(0);
   const data = workspace.data;
-  const [target, setTarget] = useState<{ owner: string; kind: string; id: string }>();
+  const [target, setTarget] = useState<{ owner: string; kind: string; id: string;action?:string;version?:string }>();
   const [marksReady, ready] = useState(false);
   useEffect(() => {
     if (!target || !uid || !data || workspace.phase === 'loading') return;
+    if(target.action&&target.owner===uid&&!marksReady)return
     setTarget(undefined);
     if (target.owner !== uid) return;
     const { kind, id } = target;
     const schedule = data.schedules.find((x) => x.id === id),
       task = data.tasks.find((x) => x.id === id),
       project = data.projects.find((x) => x.id === id);
+    if(kind==='schedule'&&schedule?.reminder&&target.version===schedule.updated_at&&!schedule.completed_at&&!marks[scheduleSlot(schedule)]&&canCommitWorkspace(workspace)&&(target.action==='complete-point'||target.action==='later-point')){
+      const stamp=new Date().toISOString()
+      const next=afterMinutes(10)
+      const record:typeof schedule=target.action==='complete-point'?{...schedule,completed_at:stamp,updated_at:stamp}:{...schedule,date:next.date,start_time:next.time,snoozed:'yes',updated_at:stamp}
+      void workspace.commit([{table:'schedules',expected:schedule.updated_at,record}]).catch(()=>{show(true);warn('操作未完成，请重新核对提醒')})
+      return
+    }
     if (kind === 'schedule' && schedule) select({ kind, item: schedule });
     else if (kind === 'deadline' && task) select({ kind, item: task });
     else if (kind === 'project' && project) select({ kind, item: project });
     else show(true);
-  }, [target, data, uid, workspace.phase]);
+  }, [target, data, uid, workspace.phase,marksReady,marks]);
 
   useEffect(() => {
     const update = () => tick(wall(new Date()));
@@ -115,13 +145,21 @@ export function ReminderProvider({
     };
     if (location.hash.startsWith('#/?reminders')) {
       const params = new URLSearchParams(location.hash.slice(3));
-      if (params.has('owner'))
-        setTarget({
-          owner: params.get('owner')!,
-          kind: params.get('kind') ?? '',
-          id: params.get('id') ?? '',
-        });
-      else show(true);
+      if(params.has('owner')){
+        const base={owner:params.get('owner')!,kind:params.get('kind')??'',id:params.get('id')??''}
+        const nonce=params.get('ticket')
+        if(!nonce)setTarget(base)
+        else void (async()=>{
+          try{
+           const box=await caches.open('wb-clicks')
+           const saved=await (await box.match('/reminder-click'))?.json()
+           if(saved?.nonce===nonce&&saved.data.owner===base.owner&&saved.data.id===base.id&&Date.now()-saved.created<120000&&await box.delete('/reminder-click')){
+             setTarget(saved.data);return
+           }
+          }catch{}
+          setTarget(base)
+        })()
+      }else show(true);
       history.replaceState(null, '', '#/');
     }
     navigator.serviceWorker?.addEventListener('message', receive);
@@ -186,6 +224,21 @@ export function ReminderProvider({
     () => (data && uid ? reminders(data, now,defaults).filter((r) => !marks[r.slot]) : []),
     [data, marks, now, uid,defaults],
   );
+  useEffect(()=>{
+   if(!uid||!marksReady||!data||!navigator.serviceWorker||workspace.phase!=='ready')return
+   let valid=true
+   void navigator.serviceWorker.getRegistration().then(reg=>reg?.getNotifications?.()).then(list=>{
+    if(!valid)return
+    for(const notice of list??[]){
+     const p=notice.data
+     if(p?.owner!==uid||!p.id)continue
+     const row=liveRows.find(r=>r.kind===p.kind&&r.id===p.id)
+     const item=(p.kind==='schedule'?data.schedules:p.kind==='deadline'?data.tasks:data.projects).find(x=>x.id===p.id)
+     if(!row||!item||(p.slot&&row.slot!==p.slot)||(p.itemTitle&&p.itemTitle!==Array.from(item.title).slice(0,100).join(""))||(p.trigger&&p.trigger!==row.trigger))notice.close()
+    }
+   }).catch(()=>{})
+   return ()=>{valid=false}
+  },[uid,marksReady,data,workspace.phase,liveRows])
   const pendingCount = liveRows.filter((r) => r.late).length;
   useEffect(() => {
     if (!uid || !marksReady || !data || !navigator.setAppBadge) return;
@@ -209,7 +262,7 @@ export function ReminderProvider({
   const rows = held ?? liveRows;
   const late = rows.filter((r) => r.late),
     historyRows = late.filter((r) => now - r.at > 7 * 86400000);
-  const commit = workspace.phase === 'ready' ? workspace.commit : undefined;
+  const commit = canCommitWorkspace(workspace) ? workspace.commit : undefined;
   async function run(slot: string, fn: () => Promise<void>) {
     if (busy) return;
     hold(rows);
@@ -240,6 +293,7 @@ export function ReminderProvider({
     <Context.Provider
       value={{
         now,
+        defaults,
         count: late.length,
         marks,
         mark,
@@ -264,6 +318,7 @@ export function ReminderProvider({
         >
           {(close) => (
             <>
+              <div className="rem-feed">
               {error && <small role="alert">{error}</small>}
               {historyRows.length > 0 && (
                 <button
@@ -402,7 +457,11 @@ export function ReminderProvider({
                       </section>
                     ),
                 )}
-              {uid && <><ReminderPush {...push} /><Defaults uid={uid} value={defaults} onSaved={setDefaults}/></>}
+              </div>
+              {uid && <div className="rem-footer">
+                <ReminderPush {...push} />
+                <Defaults uid={uid} value={defaults} onSaved={rememberRules}/>
+              </div>}
             </>
           )}
         </MobileSheet>
@@ -424,6 +483,7 @@ export function ReminderProvider({
           }}
           backLabel="提醒中心"
           onEdit={onEdit}
+          onPlan={onPlan}
           onPlans={onPlans}
           onStages={onStages}
           setNotice={() => {}}

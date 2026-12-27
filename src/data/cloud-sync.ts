@@ -97,5 +97,26 @@ export function useCloudSync(data: Data, ready: boolean, reload: () => Promise<v
     }
   }
 
-  return { status, changing, error, setEnabled };
+  async function resolveConflict(choice: 'local' | 'remote') {
+    if (modifying.current) return false;
+    modifying.current = true;
+    setChanging(true);
+    try {
+      const next = await sessionInvoke<SyncStatus>('cloud_sync_resolve', { choice });
+      if (mounted.current) {
+        if (next.local_changed) await latestReload.current();
+        setStatus(next);
+        setError('');
+      }
+      return true;
+    } catch (cause) {
+      if (mounted.current) setError(String(cause));
+      return false;
+    } finally {
+      modifying.current = false;
+      if (mounted.current) setChanging(false);
+    }
+  }
+
+  return { status, changing, error, setEnabled, syncNow: sync, resolveConflict };
 }

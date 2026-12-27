@@ -56,13 +56,14 @@ export function useScreenMotion<T extends HTMLElement>(
   kind: ScreenTransition,
   onSettled: () => void,
   calendar = false,
+  wholeLayer = false,
 ) {
   const incoming = useRef<T>(null);
   const outgoing = useRef<T>(null);
   const running = useRef<Animation[]>([]);
 
   useLayoutEffect(() => {
-    const layered = kind === 'push' || kind === 'pop';
+    const layered = kind === 'push' || kind === 'pop' || wholeLayer;
     const animatedContent = (element: HTMLElement | null) =>
       !layered && element?.matches('.screen-layer')
         ? element.querySelector<HTMLElement>('.screen')
@@ -95,7 +96,7 @@ export function useScreenMotion<T extends HTMLElement>(
       latest = false;
       preference.removeEventListener('change', onMotionPreference);
     };
-  }, [previous, kind, onSettled, calendar]);
+  }, [previous, kind, onSettled, calendar, wholeLayer]);
 
   return { incoming, outgoing };
 }

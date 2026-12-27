@@ -103,8 +103,8 @@ export async function checkLiveAssistant(browser, origin, options) {
  await session.detach()
  }else await row.evaluate(el=>el.scrollTo({left:el.scrollWidth,behavior:'smooth'}))
       await row.locator('[inert]').waitFor({state:'detached'})
-      await page.waitForFunction(el => el.scrollLeft === 144, await row.elementHandle(), {timeout:2000});
-      assert.equal(await row.evaluate(el=>el.scrollLeft),144)
+      await page.waitForFunction(el => el.scrollLeft === 206, await row.elementHandle(), {timeout:2000});
+      assert.equal(await row.evaluate(el=>el.scrollLeft),206)
     }
 
     await page.addInitScript((key) => {
@@ -415,6 +415,13 @@ export async function checkLiveAssistant(browser, origin, options) {
       dialog
         .locator('.assistant-history-row')
         .filter({ has: page.locator(`[data-thread-id="${id}"]`) });
+    await swipe(row(firstId));
+    await row(firstId).getByRole('button',{name:'重命名'}).tap()
+    const rename=page.getByRole('dialog',{name:'重命名对话'})
+    await rename.locator('input').fill('学习规划')
+    await rename.getByRole('button',{name:'确认修改'}).tap()
+    await rename.waitFor({state:'detached'})
+    assert.equal((await read()).threads.find(t=>t.id===firstId).title,'学习规划')
     await swipe(row(firstId));
     await row(firstId).getByRole('button', { name: '置顶', exact: true }).tap();
     await page.waitForFunction(

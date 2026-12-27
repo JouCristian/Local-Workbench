@@ -8,10 +8,30 @@ pub struct Plan {
     task_id: Option<String>,
     title: String,
     date: String,
+    #[serde(default)]
+    end_date: Option<String>,
     period: String,
     start_time: Option<String>,
     end_time: Option<String>,
     notes: String,
+    #[serde(default)]
+    reminder: Option<String>,
+    #[serde(default)]
+    tint: Option<String>,
+    #[serde(default)]
+    series_id: Option<String>,
+    #[serde(default)]
+    repeat_stop: Option<String>,
+    #[serde(default)]
+    snoozed: Option<String>,
+    #[serde(default)]
+    place: String,
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    leave_minutes: Option<String>,
+    #[serde(default)]
+    alerts: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -101,7 +121,12 @@ pub async fn apply(
             || (plan.period != "exact" && (plan.start_time.is_some() || plan.end_time.is_some()))
             || plan.start_time.as_deref().is_some_and(|t| !time_ok(t))
             || plan.end_time.as_deref().is_some_and(|t| !time_ok(t))
-            || (plan.end_time.is_some() && plan.end_time <= plan.start_time)
+            || (plan.end_date.is_none()
+                && plan.end_time.is_some()
+                && plan.end_time <= plan.start_time)
+            || plan.end_date.as_deref().is_some_and(|ed| {
+                ed <= plan.date.as_str() || plan.end_time.is_none() || plan.period != "exact"
+            })
         {
             return Err("日程字段无效，请检查标题、日期及开始结束时间；未保存任何改动".into());
         }
@@ -128,9 +153,12 @@ pub async fn apply(
         .execute(&mut *tx)
         .await?;
     for p in plans {
-        sqlx::query("INSERT INTO schedules(id,task_id,title,date,period,start_time,end_time,notes,created_at,updated_at,completed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-            .bind(&p.id).bind(task).bind(&p.title).bind(&p.date).bind(&p.period).bind(&p.start_time).bind(&p.end_time)
-            .bind(&p.notes).bind(&p.created_at).bind(&p.updated_at).bind(completions.get(&p.id).cloned().flatten()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO schedules(id,task_id,title,date,end_date,period,start_time,end_time,notes,created_at,updated_at,completed_at,reminder,tint,series_id,repeat_stop,snoozed,place,address,leave_minutes,alerts) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+            .bind(&p.id).bind(task).bind(&p.title).bind(&p.date).bind(&p.end_date).bind(&p.period).bind(&p.start_time).bind(&p.end_time)
+            .bind(&p.notes).bind(&p.created_at).bind(&p.updated_at).bind(completions.get(&p.id).cloned().flatten())
+            .bind(&p.reminder).bind(&p.tint).bind(&p.series_id).bind(&p.repeat_stop).bind(&p.snoozed)
+            .bind(&p.place).bind(&p.address).bind(&p.leave_minutes).bind(&p.alerts)
+            .execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(plans.len())
@@ -145,6 +173,7 @@ mod tests {
             include_str!("../migrations/001_initial.sql"),
             include_str!("../migrations/004_archives.sql"),
             include_str!("../migrations/008_schedule_completion.sql"),
+            include_str!("../migrations/013_v2_data_foundation.sql"),
         ] {
             sqlx::raw_sql(sql).execute(&mut c).await.unwrap();
         }
@@ -157,10 +186,20 @@ mod tests {
             task_id: Some("task".into()),
             title: id.into(),
             date: "2026-11-13".into(),
+            end_date: None,
             period: period.into(),
             start_time: None,
             end_time: None,
             notes: "".into(),
+            reminder: None,
+            tint: None,
+            series_id: None,
+            repeat_stop: None,
+            snoozed: None,
+            place: "".into(),
+            address: "".into(),
+            leave_minutes: None,
+            alerts: None,
             created_at: "now".into(),
             updated_at: "later".into(),
         }

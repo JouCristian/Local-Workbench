@@ -84,8 +84,22 @@ export const repository = {
   },
   async load(): Promise<Data> {
     const names = Object.keys(emptyData) as Table[];
-    const rows = await Promise.all(names.map((name) => workspaceRead(name)));
-    return Object.fromEntries(names.map((name, i) => [name, rows[i]])) as Data;
+    const rows = await Promise.all(names.map((name) => workspaceRead<Record<string, unknown>[]>(name)));
+    const result = Object.fromEntries(
+      names.map((name, i) => [
+        name,
+        name === 'schedules'
+          ? rows[i].map((row) => {
+              const next = { ...row };
+              if (next.end_date === null) delete next.end_date;
+              if (next.place === null) next.place = '';
+              if (next.address === null) next.address = '';
+              return next;
+            })
+          : rows[i],
+      ]),
+    );
+    return result as Data;
   },
   save<K extends Table>(table: K, record: Tables[K]): Promise<void> {
     return serialized(async () => {

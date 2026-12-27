@@ -1,0 +1,708 @@
+.focus-mode {
+  --snow: #ffffff;
+  --night: #000000;
+  --ink: #ffffff;
+  --edge: rgb(255 255 255 / 0.34);
+  --shade: rgb(0 0 0 / 0.2);
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #ffffff;
+  font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  touch-action: pan-y;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+:root[data-mobile-mode='standalone'] .focus-mode {
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: auto;
+  width: 100%;
+  height: 100vh;
+  height: max(100vh, 100%);
+  min-height: 100%;
+}
+@media (display-mode: standalone) {
+  .focus-mode {
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: auto;
+    width: 100%;
+    height: 100vh;
+    height: max(100vh, 100%);
+    min-height: 100%;
+  }
+}
+.focus-mode[data-open] {
+  display: block;
+}
+.focus-mode[data-open][data-exit] {
+  pointer-events: none;
+}
+
+/* Progressive frosted scrim behind the rising drawer: static backdrop-filter + GPU opacity fade
+   so blur intensifies smoothly as the drawer rises without per-frame blur re-rasterization. */
+.focus-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.3);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  pointer-events: none;
+  animation: focus-scrim-in 640ms cubic-bezier(0.24, 0.9, 0.32, 1) both;
+}
+.focus-mode[data-open][data-exit] .focus-scrim {
+  animation: focus-scrim-out 540ms cubic-bezier(0.36, 0.08, 0.24, 1) forwards;
+}
+
+/* Immersive drawer with iPhone-matched top corners; opens & closes directly with all UI present. */
+.focus-sheet {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 44px 44px 0 0;
+  background: #000000;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  animation: focus-sheet-in 640ms cubic-bezier(0.24, 0.9, 0.32, 1) backwards;
+}
+.focus-mode[data-open][data-exit] .focus-sheet {
+  will-change: transform;
+  animation: focus-sheet-out 540ms cubic-bezier(0.36, 0.08, 0.24, 1) forwards;
+}
+
+@keyframes focus-scrim-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes focus-scrim-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes focus-sheet-in {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes focus-sheet-out {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+.focus-sky,
+.focus-sky::after,
+.focus-sky img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.focus-sky img {
+  object-fit: cover;
+  animation: focus-wall-fog 460ms var(--ease-ios-decel) both;
+}
+.focus-sky img.focus-sky-prev,
+.focus-sky img[data-instant] {
+  animation: none;
+}
+.focus-settings img {
+  object-fit: cover;
+}
+@keyframes focus-wall-fog {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(1.025);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+.focus-sky::after {
+  content: '';
+  background: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / 0.16),
+    transparent 18%,
+    transparent 64%,
+    rgb(0 0 0 / 0.28)
+  );
+}
+
+/* Keep button containers free of opacity/filter/transform so WebKit preserves backdrop-filter on every frame. */
+.focus-tools,
+.focus-buttons {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  z-index: 2;
+  pointer-events: none;
+}
+.focus-tools {
+  top: calc(max(var(--safe-top), env(safe-area-inset-top)) + 16px);
+  left: calc(18px + var(--safe-left));
+  right: calc(18px + var(--safe-right));
+  justify-content: space-between;
+}
+.focus-buttons {
+  left: 0;
+  right: 0;
+  justify-content: center;
+  bottom: calc(max(var(--device-bottom), var(--safe-bottom)) + clamp(26px, 6vh, 68px));
+  gap: 16px;
+}
+
+.focus-tools > button,
+.focus-buttons > button {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.34);
+  border-radius: 999px;
+  color: #ffffff;
+  background: linear-gradient(
+    145deg,
+    rgb(255 255 255 / 0.16),
+    rgb(255 255 255 / 0.05) 56%,
+    rgb(0 0 0 / 0.12)
+  );
+  -webkit-backdrop-filter: blur(11px) saturate(145%);
+  backdrop-filter: blur(11px) saturate(145%);
+  box-shadow:
+    0 6px 20px rgb(0 0 0 / 0.16),
+    inset 0 1px 1px rgb(255 255 255 / 0.36);
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.22);
+  transition:
+    opacity 0.36s ease,
+    transform 0.32s var(--ease-ios-decel);
+}
+.focus-buttons > button {
+  height: 56px;
+  width: 56px;
+  position: relative;
+}
+.focus-buttons > button:first-child {
+  width: min(49vw, 211px);
+  font-size: 18px;
+  font-weight: 580;
+}
+.focus-tools > button:active,
+.focus-buttons > button:active {
+  transform: scale(0.95);
+  transition-duration: 0.16s;
+}
+
+/* Center layout: 3-row grid guarantees the clock is strictly centered vertically and horizontally. */
+.focus-center {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: 1fr auto 1fr;
+  justify-items: center;
+  width: 100%;
+  padding-inline: max(20px, var(--safe-left), var(--safe-right));
+  text-align: center;
+  color: #ffffff;
+  text-shadow: 0 2px 12px rgb(0 0 0 / 0.24);
+  pointer-events: none;
+}
+
+/* Plain, non-interactive schedule title positioned cleanly above the centered clock. */
+.focus-title {
+  align-self: end;
+  margin-bottom: clamp(16px, 3.2vh, 30px);
+  max-width: min(86vw, 560px);
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  font-size: clamp(16px, 4.3vw, 20px);
+  font-weight: 560;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.22);
+}
+.focus-title span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.focus-title small {
+  font-size: 0.88em;
+  white-space: nowrap;
+  font-weight: 480;
+  opacity: 0.88;
+}
+
+.focus-time,
+.focus-mini b,
+.focus-summary b {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+}
+.focus-time {
+  align-self: center;
+  font-size: min(26vw, 17dvh, 162px);
+  font-weight: 620;
+  color: #ffffff;
+}
+.focus-time[data-hours='true'] {
+  font-size: min(18vw, 15dvh, 137px);
+}
+.focus-caption {
+  align-self: start;
+  margin-top: clamp(16px, 3vh, 28px);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  font-weight: 530;
+  color: #ffffff;
+  opacity: 0.9;
+  transition:
+    opacity 0.35s ease,
+    filter 0.35s ease;
+}
+
+/* Quiet dimming: no filter on frosted buttons so backdrop-filter stays seamless on wake. */
+.focus-mode[data-quiet='true'] :is(.focus-tools > button, .focus-buttons > button) {
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.96);
+}
+.focus-mode[data-quiet='true'] .focus-caption {
+  opacity: 0;
+  filter: blur(4px);
+  pointer-events: none;
+}
+
+.focus-buttons .fog-swap > span {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+.focus-buttons svg:not(.focus-hold) {
+  fill: currentColor;
+  stroke-linejoin: round;
+  width: 21px;
+  height: 21px;
+}
+.focus-buttons .focus-stop {
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.12), rgb(0 0 0 / 0.24));
+  touch-action: none;
+}
+.focus-hold {
+  position: absolute;
+  inset: -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 10px);
+  transform: rotate(-90deg);
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-dasharray: 1;
+  animation: focus-hold 0.9s linear both;
+}
+@keyframes focus-hold {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* Draggable, edge-snapping minimized floating orb with light frosted glass material & fog exit. */
+.focus-mini {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 50;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform;
+}
+.focus-mini[data-leaving] {
+  z-index: 2001;
+  pointer-events: none;
+}
+.focus-mini-face {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 12px;
+  white-space: nowrap;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 999px;
+  background:
+    linear-gradient(145deg, rgb(255 255 255 / 0.14), rgb(255 255 255 / 0.03)),
+    rgb(28 28 30 / 0.22);
+  color: var(--text-primary);
+  -webkit-backdrop-filter: blur(6px) saturate(135%);
+  backdrop-filter: blur(6px) saturate(135%);
+  box-shadow:
+    0 8px 22px rgb(0 0 0 / 0.22),
+    inset 0 1px 1px rgb(255 255 255 / 0.32);
+  font-size: 14px;
+  transition:
+    transform 170ms var(--ease-ios-decel),
+    box-shadow 170ms ease,
+    background-color 170ms ease;
+  animation: focus-mini-in 0.28s var(--ease-ios-decel) backwards;
+}
+.focus-mini[data-pressed] .focus-mini-face,
+.focus-mini:active .focus-mini-face {
+  transform: scale(0.9);
+  box-shadow:
+    0 4px 14px rgb(0 0 0 / 0.2),
+    inset 0 1px 1.5px rgb(255 255 255 / 0.45);
+}
+.focus-mini[data-dragging] .focus-mini-face {
+  transform: scale(0.95);
+  box-shadow:
+    0 14px 30px rgb(0 0 0 / 0.28),
+    inset 0 1px 1.5px rgb(255 255 255 / 0.44);
+}
+.focus-mini[data-leaving] .focus-mini-face {
+  animation: focus-mini-fog-out 240ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.focus-mini[data-snapping] {
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+:root[data-theme='light'] .focus-mini-face {
+  border-color: rgb(255 255 255 / 0.68);
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.52), rgb(255 255 255 / 0.26));
+  box-shadow:
+    0 8px 20px rgb(0 0 0 / 0.09),
+    0 1px 4px rgb(0 0 0 / 0.04),
+    inset 0 1px 1px rgb(255 255 255 / 0.85);
+}
+@keyframes focus-mini-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: scale(0.86);
+  }
+}
+@keyframes focus-mini-fog-out {
+  to {
+    opacity: 0;
+    filter: blur(8px);
+    transform: scale(0.84);
+  }
+}
+.focus-mini b {
+  color: var(--accent);
+  font-size: 15px;
+}
+.focus-mini:has(b[data-hours='true']) {
+  width: 74px;
+  height: 74px;
+}
+.focus-mini b[data-hours='true'] {
+  font-size: 13px;
+}
+:root[data-mobile-keyboard] .focus-mini {
+  visibility: hidden;
+}
+
+.focus-settings,
+.focus-summary {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.focus-settings > div,
+.focus-settings > label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.focus-settings > label {
+  position: relative;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: var(--radius-control, 22px);
+  font-weight: 550;
+  overflow: hidden;
+}
+.focus-settings input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.focus-settings section {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 32%;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  gap: 12px;
+}
+.focus-settings section button {
+  height: 124px;
+  scroll-snap-align: start;
+  border-radius: 18px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: end;
+  padding: 9px;
+}
+.focus-settings img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.focus-settings section span {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 4px 10px;
+  font-size: 13px;
+  border-radius: 20px;
+}
+.focus-settings section svg {
+  color: var(--accent);
+}
+.focus-summary {
+  text-align: center;
+  gap: 10px;
+}
+.focus-summary b {
+  font-size: 50px;
+  font-weight: 600;
+}
+.focus-summary p {
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+.focus-summary .workbench-detail-button,
+.focus-abandon,
+.focus-retry-later {
+  border-radius: var(--radius-control, 22px);
+  min-height: 49px;
+  width: 100%;
+}
+.focus-summary button:first-of-type:not([data-feedback]) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.focus-abandon {
+  border: 0;
+  background: color-mix(in srgb, #ff453a 13%, var(--fill-press));
+  color: var(--danger, #ff453a);
+  font-weight: 560;
+  padding: 0 16px;
+  transition:
+    transform 0.16s var(--ease-ios-standard),
+    background-color 0.16s ease;
+}
+.focus-abandon:active {
+  transform: scale(0.98);
+  background: color-mix(in srgb, #ff453a 20%, var(--fill-press));
+}
+.focus-retry-later {
+  border: 0;
+  background: var(--fill-press);
+  color: var(--text-primary);
+  font-weight: 550;
+}
+
+.flip-clock,
+.flip-clock > span,
+.flip-clock > span > span {
+  display: inline-block;
+}
+.flip-clock > span {
+  position: relative;
+  perspective: 4em;
+}
+.flip-clock .turn {
+  animation: flip-in 0.29s var(--ease-ios-decel) both;
+}
+.flip-clock > span:has(.turn)::before {
+  content: attr(data-old);
+  position: absolute;
+  inset: 0;
+  animation: flip-out 0.16s ease-in both;
+}
+@keyframes flip-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.16em) rotateX(-85deg);
+    filter: blur(0.035em);
+  }
+}
+@keyframes flip-out {
+  to {
+    opacity: 0;
+    transform: translateY(-0.17em) rotateX(85deg);
+    filter: blur(0.035em);
+  }
+}
+
+@media (orientation: landscape) {
+  .focus-tools {
+    top: calc(10px + var(--safe-top));
+  }
+  .focus-title {
+    max-width: 65vw;
+    font-size: 15px;
+    margin-bottom: clamp(8px, 2dvh, 16px);
+  }
+  .focus-time {
+    font-size: min(25vw, 34dvh);
+  }
+  .focus-time[data-hours='true'] {
+    font-size: min(17vw, 31dvh);
+  }
+  .focus-caption {
+    font-size: 14px;
+    margin-top: clamp(10px, 2.4dvh, 20px);
+  }
+  .focus-buttons {
+    bottom: calc(10px + var(--device-bottom));
+  }
+  .focus-buttons > button {
+    height: 44px;
+    width: 44px;
+  }
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.focus-sheet, .focus-scrim, .focus-sky img, .focus-mini-face, .flip-clock .turn),
+:root:is([data-reduced-motion], [data-page-transition='off']) .flip-clock > span::before {
+  animation-duration: 1ms;
+  animation-delay: 0s;
+}
+:root:is([data-reduced-motion], [data-page-transition='off']) .focus-mini[data-snapping] {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .focus-sheet,
+  .focus-scrim,
+  .focus-sky img,
+  .focus-mini-face,
+  .flip-clock .turn,
+  .flip-clock > span::before {
+    animation-duration: 1ms;
+    animation-delay: 0s;
+  }
+  .focus-mini[data-snapping] {
+    transition: none;
+  }
+}
+
+.launch-stage {
+  position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;
+  padding:calc(65px + var(--safe-top)) 18px calc(30px + var(--safe-bottom));
+  overflow:auto;
+}
+.launch-glass {
+  position:relative;width:min(calc(100vw - 36px),360px);border-radius:32px;
+  border:1px solid rgb(255 255 255 / .32);color:white;
+  background:linear-gradient(140deg,rgb(32 34 43 / .41),rgb(12 15 24 / .62));
+  -webkit-backdrop-filter:blur(26px) saturate(135%);backdrop-filter:blur(26px) saturate(135%);
+  box-shadow:0 18px 60px rgb(0 0 0 / .15);
+  overflow:hidden;text-align:center;box-sizing:border-box;
+  clip-path:inset(0 round 32px);
+  transition:clip-path .54s var(--ease-ios-decel),opacity .3s,filter .3s;
+}
+.launch-options {width:min(calc(100vw - 38px),358px);margin:auto;padding:24px 18px 18px;transition:opacity .19s,filter .23s}
+.launch-options>svg {margin-inline:auto}
+.launch-options h2 {font-size:21px;margin:6px 0 18px}
+.launch-fields {padding:0 12px;margin-bottom:18px;border-radius:18px;background:rgb(255 255 255 / .11)}
+.launch-fields label,.launch-fields span {display:flex;align-items:center;justify-content:space-between}
+.launch-fields label {min-height:46px;font-size:15px;font-weight:550}
+.launch-fields span {position:relative;gap:5px;font:inherit;line-height:1.3;min-height:44px;white-space:nowrap}
+.launch-fields label {position:relative;line-height:1.3}
+.launch-fields label:has(:focus-visible) svg {opacity:.7}
+.launch-fields :is(select,input){
+  position:absolute;inset:0;width:100%;height:100%;min-width:0;margin:0;padding:0;
+  opacity:0;outline:none!important;box-shadow:none!important;font-size:16px;
+  cursor:pointer;-webkit-tap-highlight-color:transparent;
+}
+.launch-fields option{color:var(--text-primary);background:var(--bg-surface)}
+.launch-fields span svg {flex:none;pointer-events:none}
+.launch-fields p {padding:10px 0 14px;border-top:1px solid rgb(255 255 255 / .17);font-size:13px;opacity:.88}
+.launch-options button {width:100%}
+.launch-glass[data-ball=true]{clip-path:inset(calc(50% - 64px) round 64px)}
+.launch-glass[data-ball=true] .launch-options{opacity:0;filter:blur(7px)}
+.launch-glass[data-out=true]{opacity:0;filter:blur(9px)}
+.launch-glass b{position:absolute;inset:0;display:grid;place-items:center;font-size:60px;font-weight:550;animation:launch-flip .45s var(--ease-ios-decel) both}
+.launch-glass b[data-go=true],.launch-glass[data-out=true] b{font-size:28px}
+.launch-end{display:grid}
+@keyframes launch-flip {from{opacity:0;transform:perspective(320px) rotateX(-78deg);filter:blur(7px)}}
+@keyframes launch-show {from{opacity:0;transform:translateY(-9px);filter:blur(6px)}}
+@media(prefers-reduced-motion:no-preference){
+ :root:not([data-reduced-motion]) .focus-center > * {animation:launch-show .48s var(--ease-ios-decel) backwards}
+ .focus-center > .focus-time {animation-delay:.09s!important}
+ .focus-center > .focus-caption {animation-delay:.17s!important}
+}
+@media(max-height:500px){
+ .launch-stage{padding-block:12px}
+ .launch-options{padding:12px}
+ .launch-options>svg{display:none}
+ .launch-options h2,.launch-fields{margin-bottom:8px}
+ .launch-fields label,.launch-fields span{min-height:36px}
+}
+@media(prefers-reduced-motion:reduce){.launch-glass,.launch-options,.launch-glass b{transition:none;animation:none}}

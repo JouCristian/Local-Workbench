@@ -7,17 +7,23 @@
   margin-block: 6px 14px;
 }
 .accent-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 680px) {
+  .accent-options {
+    grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  }
 }
 .accent-option {
   flex-direction: column;
   border-color: var(--clear);
-  padding: 8px;
+  padding: 8px 6px;
   gap: 6px;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   background: var(--clear);
+  min-width: 0;
 }
 .accent-option[aria-pressed='true'] {
   border-color: var(--primary);

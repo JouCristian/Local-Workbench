@@ -1,3 +1,4 @@
+import { bufferMinutes } from './planning-rules';
 import type { Schedule } from '../../src/domain/model';
 export const timeOf = (s: Schedule, end = false) =>
   new Date(
@@ -25,24 +26,33 @@ export function nextFreeSlot(rows: Schedule[], day: string, now: Date) {
   const clock = (n: number) =>
     String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
   let cursor = Math.ceil((now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60) / 5) * 5;
-  const busy = rows
-    .filter((s) => !s.completed_at && s.date <= day && (s.end_date ?? s.date) >= day)
-    .map((s) => {
-      if (!s.start_time) {
-        if (s.period === 'morning') return [0, 720];
-        if (s.period === 'afternoon') return [720, 1080];
-        if (s.period === 'evening') return [1080, 1440];
-        // Untimed items do not reserve a clock interval.
-        return [0, 0];
-      }
-      const start = s.date < day ? 0 : minute(s.start_time);
-      return [
-        start,
-        s.end_date && s.end_date > day ? 1440 : s.end_time ? minute(s.end_time) : start + 1,
-      ];
-    })
-    .sort((a, b) => a[0] - b[0]);
-  for (const [start, end] of [...busy, [1439, 1440]]) {
+  const buffer = bufferMinutes();
+  const dayOffset = (d: string) => (Date.parse(d) - Date.parse(day)) / 60000;
+  const busy: number[][] = [];
+  for (const s of rows) {
+    if (s.completed_at || s.reminder) continue;
+    const base = dayOffset(s.date);
+    const period =
+      s.period === 'morning'
+        ? [0, 720]
+        : s.period === 'afternoon'
+          ? [720, 1080]
+          : s.period === 'evening'
+            ? [1080, 1440]
+            : null;
+    if (!s.start_time && !period) continue;
+    const start = base + (s.start_time ? minute(s.start_time) : period![0]);
+    const end = s.end_time
+      ? dayOffset(s.end_date ?? s.date) + minute(s.end_time)
+      : period
+        ? base + period[1]
+        : start + 30;
+    const left = Math.max(0, start - buffer - Number(s.leave_minutes || 0));
+    const right = Math.min(1440, (end > start ? end : start + 30) + buffer);
+    if (right > left) busy.push([left, right]);
+  }
+  busy.sort((a, b) => a[0] - b[0]);
+  for (const [start, end] of [...busy, [1440, 1440]]) {
     if (start - cursor >= 15)
       return { start: clock(cursor), end: clock(start), minutes: start - cursor };
     cursor = Math.max(cursor, Math.ceil(end / 5) * 5);

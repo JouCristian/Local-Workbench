@@ -4,10 +4,11 @@ import {
   calendarLevelIntent,
   type MotionIntent,
 } from './presentation/navigation';
-import { activeData } from './domain/records';
+import { activeData, uniqueSchedules } from './domain/records';
 import { ViewSwitch } from './components/PageTransition';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { Titlebar } from './components/Titlebar';
 import { AccountAvatar } from './components/AccountAvatar';
 import type { AccountProfile } from './data/session';
@@ -15,6 +16,8 @@ import { useCloudSync } from './data/cloud-sync';
 import workbenchLogo from '../src-tauri/icons/source.svg';
 import { ScheduleCompletion } from './components/ScheduleCompletion';
 import { ScheduleReview } from './components/ScheduleReview';
+import { ReminderEngine } from './components/ReminderEngine';
+import { GlobalSearch } from './components/GlobalSearch';
 import { projectStyle } from './presentation/view';
 import {
   LayoutDashboard,
@@ -28,16 +31,34 @@ import {
   RefreshCw,
   CheckCircle2,
   Sparkles,
+  Bell,
+  Timer,
+  BarChart3,
+  Search,
 } from 'lucide-react';
 import { useStore } from './state';
+import { useV2 } from './v2-state';
 import { localDate } from './domain/dates';
+import { isPointReminder, scheduleSlotKey } from './domain/v2-planning';
+import {
+  displayClockTime,
+  elapsedClockMs,
+  readActiveCheckpoint,
+  type ActiveFocusCheckpoint,
+} from './domain/v2-focus';
 import { Dashboard } from './pages/Dashboard';
 import { Tasks } from './pages/Tasks';
 import { SchedulePage } from './pages/Schedule';
+import { RemindersPage } from './pages/Reminders';
+import { FocusPage } from './pages/Focus';
+import { GrowthPage } from './pages/Growth';
+import { DailyStatsPage } from './pages/DailyStats';
 import { Settings } from './pages/Settings';
 import { Profile } from './pages/Profile';
 import { CalendarPage } from './pages/Calendar';
 import { Editor, type EditorSpec } from './components/Editor';
+import { FocusEditorModal } from './components/FocusEditorModal';
+import type { FocusRecord } from './data/v2';
 import { appleEase, useMotionMode } from './components/motion';
 import {
   Assistant,
@@ -55,9 +76,13 @@ const pages = [
   { id: 'dashboard', label: '总览', icon: LayoutDashboard },
   { id: 'tasks', label: '任务与项目', icon: ListTodo },
   { id: 'schedule', label: '日程', icon: CalendarDays },
+  { id: 'reminders', label: '提醒中心', icon: Bell },
+  { id: 'focus', label: '专注模式', icon: Timer },
+  { id: 'growth', label: '数据统计', icon: BarChart3 },
   { id: 'assistant', label: '工作台助手', icon: Sparkles },
   { id: 'settings', label: '设置', icon: SettingsIcon },
 ];
+
 export default function App({
   profile,
   onProfileChange,
@@ -68,15 +93,18 @@ export default function App({
   onLogout: () => Promise<void>;
 }) {
   const { data, loading, error, toast, reload, report } = useStore();
+  const v2 = useV2();
   const cloudSync = useCloudSync(data, !loading, reload);
-  const [page, setPage] = useState('dashboard'),
-    [editor, setEditor] = useState<EditorSpec | null>(null),
-    [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
+  const [page, setPage] = useState('dashboard');
+  const [editor, setEditor] = useState<EditorSpec | null>(null);
+  const [editingFocus, setEditingFocus] = useState<FocusRecord | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => window.innerWidth <= 980);
   const [compact, setCompact] = useState(() => window.innerWidth <= 760);
   const assistant = useAssistantController(page === 'assistant');
   const [assistantCache] = useState(createAssistantViewCache);
-  const sidebar = useRef<HTMLElement>(null),
-    sidebarToggle = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
   const [today, setToday] = useState(localDate());
   const [dashboardVisit, setDashboardVisit] = useState(0);
   const [showCompletedToday, setShowCompletedToday] = useState(false);
@@ -84,11 +112,29 @@ export default function App({
   const [scheduleDate, setScheduleDate] = useState(localDate());
   const [calendarDate, setCalendarDate] = useState(localDate());
   const [calendarVisit, setCalendarVisit] = useState(0);
+  const [dailyStatsDate, setDailyStatsDate] = useState(localDate());
+  const [dailyStatsReturn, setDailyStatsReturn] = useState('dashboard');
+
+  // Shared live focus state across routes
+  const [activeFocus, setActiveFocus] = useState<ActiveFocusCheckpoint | null>(() =>
+    readActiveCheckpoint(),
+  );
+  const [focusImmersive, setFocusImmersive] = useState(false);
+  const [miniClockNow, setMiniClockNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!activeFocus) return;
+    const id = window.setInterval(() => setMiniClockNow(Date.now()), 500);
+    return () => window.clearInterval(id);
+  }, [activeFocus]);
+
   const transitionKey = `${page}:${page === 'tasks' ? selectedProject : page === 'calendar' ? calendarVisit : page === 'assistant' ? `${assistant.settings}:${assistant.viewSession}` : ''}`;
-  const navigationPage = page === 'calendar' ? 'dashboard' : page;
+  const navigationPage =
+    page === 'calendar' ? 'dashboard' : page === 'daily-stats' ? 'growth' : page;
   const order = (id: string) =>
     id === 'profile' ? Number.MAX_SAFE_INTEGER : pages.findIndex((item) => item.id === id);
   const [routeMotion, setRouteMotion] = useState<MotionIntent>({ axis: 'y', direction: 1 });
+
   const navigate = (destination: string, intent?: MotionIntent) => {
     if (destination === 'assistant' && page !== 'assistant') assistant.focusLatestOnEntry();
     if (destination === 'dashboard' && page !== 'dashboard')
@@ -103,13 +149,56 @@ export default function App({
     if (compact) setCollapsed(true);
     if (destination === 'tasks') setSelectedProject('independent');
   };
+
+  // Register global cross-module navigation handlers in V2Provider
+  useEffect(() => {
+    v2.onOpenAiHandler.current = () => {
+      assistant.setSettings(false);
+      navigate('assistant');
+    };
+    v2.onOpenFocusHandler.current = () => {
+      navigate('focus');
+    };
+    v2.onOpenDailyStatsHandler.current = (d: string) => {
+      setDailyStatsReturn(page === 'growth' ? 'growth' : 'dashboard');
+      setDailyStatsDate(d);
+      navigate('daily-stats', { axis: 'x', direction: 1 });
+    };
+  });
+
+  // Respect tray background setting on window close (user can still quit explicitly from tray)
+  useEffect(() => {
+    if (!v2.trayBackground) return;
+    let unlisten: (() => void) | undefined;
+    try {
+      const win = getCurrentWebviewWindow();
+      void win
+        .onCloseRequested((event) => {
+          event.preventDefault();
+          void win.hide();
+        })
+        .then((fn) => {
+          unlisten = fn;
+        });
+    } catch {
+      /* browser preview mode */
+    }
+    return () => unlisten?.();
+  }, [v2.trayBackground]);
+
   const openCalendar = (date: string) => {
     setCalendarDate(date);
     setCalendarVisit((value) => value + 1);
     navigate('calendar', calendarLevelIntent(-1));
   };
+
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !event.repeat) {
+        event.preventDefault();
+        setSearchOpen((v) => !v);
+        return;
+      }
       if (
         (event.ctrlKey || event.metaKey) &&
         event.key.toLowerCase() === 'j' &&
@@ -124,8 +213,10 @@ export default function App({
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, [page, compact]);
+
   const motionMode = useMotionMode();
   const reduced = motionMode !== 'full';
+
   useEffect(() => {
     if (motionMode !== 'system') return;
     for (const animation of document.getAnimations()) {
@@ -133,11 +224,13 @@ export default function App({
       else animation.cancel();
     }
   }, [motionMode]);
+
   useEffect(() => {
     if (!compact || collapsed) return;
     sidebar.current?.querySelector<HTMLButtonElement>('nav button')?.focus({ preventScroll: true });
     return () => sidebarToggle.current?.focus({ preventScroll: true });
   }, [compact, collapsed]);
+
   useEffect(() => {
     const media = matchMedia('(max-width: 760px)');
     const update = () => {
@@ -147,6 +240,7 @@ export default function App({
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
   }, []);
+
   useEffect(() => {
     const update = () => setToday(localDate());
     const timer = setInterval(update, 30000);
@@ -168,8 +262,27 @@ export default function App({
       window.removeEventListener('keydown', shortcut);
     };
   }, []);
+
   const active = activeData(data);
   const unfinished = active.tasks.filter((t) => t.status !== 'done').length;
+  const pendingReminderCount = useMemo(
+    () =>
+      uniqueSchedules(active.schedules).filter(
+        (s) =>
+          isPointReminder(s) &&
+          !s.completed_at &&
+          !['skip', 'cancel'].includes(v2.reminders.marks[scheduleSlotKey(s)] ?? '') &&
+          s.date <= today,
+      ).length,
+    [active.schedules, v2.reminders.marks, today],
+  );
+
+  const miniElapsed = activeFocus ? elapsedClockMs(activeFocus.clock, miniClockNow) : 0;
+  const miniShown =
+    activeFocus && activeFocus.targetMs > 0
+      ? Math.max(0, activeFocus.targetMs - miniElapsed)
+      : miniElapsed;
+
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'never'}>
       <div className="desktop-shell">
@@ -204,7 +317,7 @@ export default function App({
               <img className="brand-mark" src={workbenchLogo} alt="" width={26} height={26} />
               <div>
                 <strong>Local Workbench</strong>
-                <span>个人工作台</span>
+                <span>个人工作台 V2</span>
               </div>
             </div>
             <div className="workspace-label" aria-hidden={collapsed} inert={collapsed}>
@@ -247,6 +360,9 @@ export default function App({
                   <span>{label}</span>
                   {id === 'tasks' && unfinished > 0 && (
                     <span className="nav-count">{unfinished}</span>
+                  )}
+                  {id === 'reminders' && pendingReminderCount > 0 && (
+                    <span className="nav-count">{pendingReminderCount}</span>
                   )}
                 </button>
               ))}
@@ -318,14 +434,40 @@ export default function App({
                   我的工作台 <span>/</span>{' '}
                   <strong>
                     {page === 'calendar'
-                      ? '日历'
-                      : page === 'profile'
-                        ? '个人资料'
-                        : pages.find((p) => p.id === page)?.label}
+                      ? '月历与年历'
+                      : page === 'daily-stats'
+                        ? '每日统计'
+                        : page === 'profile'
+                          ? '个人资料'
+                          : pages.find((p) => p.id === page)?.label}
                   </strong>
                 </span>
               </div>
               <div className="topbar-actions">
+                {activeFocus && !focusImmersive && (
+                  <button
+                    type="button"
+                    className="text-button tabular-nums"
+                    title="返回专注模式"
+                    onClick={() => {
+                      navigate('focus');
+                      setFocusImmersive(true);
+                    }}
+                  >
+                    <Timer size={15} />
+                    {activeFocus.title} · {displayClockTime(miniShown)}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-button quick-trigger"
+                  aria-label="全局搜索"
+                  title="全局搜索 · Ctrl K"
+                  onClick={() => setSearchOpen(true)}
+                >
+                  <Search size={15} />
+                  搜索 <kbd>Ctrl K</kbd>
+                </button>
                 <button
                   className="icon-button assistant-entry"
                   aria-label="打开 AI 助手"
@@ -378,7 +520,9 @@ export default function App({
                         ? `calendar:${calendarVisit}`
                         : page === 'tasks'
                           ? `${page}:${selectedProject}`
-                          : page
+                          : page === 'daily-stats'
+                            ? `daily-stats:${dailyStatsDate}`
+                            : page
                     }
                     page={page}
                     axis={routeMotion.axis}
@@ -408,8 +552,10 @@ export default function App({
                               setSelectedProject(id);
                               setPage('tasks');
                             }}
+                            onOpenTasksAll={() => navigate('tasks')}
+                            onOpenReminders={() => navigate('reminders')}
                           />
-                        )}{' '}
+                        )}
                         {page === 'calendar' && (
                           <CalendarPage
                             key={calendarDate}
@@ -428,7 +574,7 @@ export default function App({
                             initialProject={selectedProject}
                             edit={setEditor}
                           />
-                        )}{' '}
+                        )}
                         {page === 'schedule' && (
                           <SchedulePage
                             today={today}
@@ -437,7 +583,33 @@ export default function App({
                             edit={setEditor}
                             onCalendar={() => openCalendar(scheduleDate)}
                           />
-                        )}{' '}
+                        )}
+                        {page === 'reminders' && <RemindersPage edit={setEditor} />}
+                        {page === 'focus' && (
+                          <FocusPage
+                            activeCheckpoint={activeFocus}
+                            setActiveCheckpoint={setActiveFocus}
+                            immersive={focusImmersive}
+                            setImmersive={setFocusImmersive}
+                          />
+                        )}
+                        {page === 'growth' && (
+                          <GrowthPage
+                            onOpenDailyStats={(d) => {
+                              setDailyStatsReturn('growth');
+                              setDailyStatsDate(d);
+                              navigate('daily-stats', { axis: 'x', direction: 1 });
+                            }}
+                          />
+                        )}
+                        {page === 'daily-stats' && (
+                          <DailyStatsPage
+                            date={dailyStatsDate}
+                            setDate={setDailyStatsDate}
+                            onBack={() => navigate(dailyStatsReturn, { axis: 'x', direction: -1 })}
+                            edit={setEditor}
+                          />
+                        )}
                         {page === 'assistant' && <AssistantViewHost cache={assistantCache} />}
                         {page === 'settings' && (
                           <Settings
@@ -459,7 +631,7 @@ export default function App({
                           page,
                         ) && (
                           <footer className="workspace-footer">
-                            <span>Local Workbench</span>
+                            <span>Local Workbench V2</span>
                             <span>你的计划，只属于你。</span>
                           </footer>
                         )}
@@ -479,7 +651,24 @@ export default function App({
                 close={() => setEditor(null)}
               />
             )}
+            {editingFocus && (
+              <FocusEditorModal
+                key={`focus-${editingFocus.id}`}
+                record={editingFocus}
+                close={() => setEditingFocus(null)}
+              />
+            )}
           </AnimatePresence>
+          <GlobalSearch
+            open={searchOpen}
+            close={() => setSearchOpen(false)}
+            edit={setEditor}
+            onSelectProject={(id) => {
+              setSelectedProject(id);
+              navigate('tasks');
+            }}
+            onOpenFocus={() => navigate('focus')}
+          />
           <div className="toast-position">
             <AnimatePresence mode="wait">
               {toast && (
@@ -500,17 +689,35 @@ export default function App({
           </div>
         </div>
         <AssistantViewCache cache={assistantCache} active={!loading && page === 'assistant'}>
-          <Assistant controller={assistant} />
+          <Assistant
+            controller={assistant}
+            onOpenEntity={(match) => {
+              if (match.kind === 'focus' && match.focusRecord) {
+                setEditingFocus(match.focusRecord);
+              } else if (match.kind === 'task' && match.task) {
+                setEditor({ table: 'tasks', record: match.task });
+              } else if (match.kind === 'schedule' && match.schedule) {
+                setEditor({ table: 'schedules', record: match.schedule });
+              } else if (match.kind === 'project' && match.project) {
+                setSelectedProject(match.project.id);
+                navigate('tasks');
+              }
+            }}
+          />
         </AssistantViewCache>
         <AssistantArtwork
           controller={assistant}
           active={!loading && page === 'assistant' && !(compact && !collapsed)}
         />
+        <ReminderEngine />
         <ScheduleCompletion />
         <ScheduleReview
           transitionKey={transitionKey}
           blocked={
             !!editor ||
+            !!editingFocus ||
+            searchOpen ||
+            focusImmersive ||
             !!assistant.previewAttachment ||
             assistant.voice.busy ||
             assistant.sending ||

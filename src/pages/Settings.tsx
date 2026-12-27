@@ -21,6 +21,7 @@ import {
   ChevronRight,
   Cloud,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { getVersion } from '@tauri-apps/api/app';
@@ -31,7 +32,8 @@ import { localDate } from '../domain/dates';
 import { Confirm } from '../components/Modal';
 import type { useCloudSync } from '../data/cloud-sync';
 import { sessionInvoke } from '../data/session';
-import { accents } from '../domain/preferences';
+import { accents, contrastOnHex, type FontWeight } from '../domain/preferences';
+import { useV2 } from '../v2-state';
 
 export function Settings({
   onAssistantSettings,
@@ -63,9 +65,29 @@ export function Settings({
   const [pending, setPending] = useState<Snapshot | null>(null),
     [working, setWorking] = useState(false),
     [result, setResult] = useState('');
+  const {
+    fontWeight,
+    setFontWeight,
+    reminderNotify,
+    setReminderNotify,
+    trayBackground,
+    setTrayBackground,
+    reminders,
+    setPlannerAlerts,
+    setBufferMinutes,
+    syncConflicts,
+    dismissSyncConflict,
+    syncAllV2,
+  } = useV2();
+  const [customHex, setCustomHex] = useState(accent.startsWith('#') ? accent : '#2f5d8a');
+  const [alertsDraft, setAlertsDraft] = useState(reminders.alerts);
+  const [syncingV2, setSyncingV2] = useState(false);
   const [syncConsent, setSyncConsent] = useState(false);
   const [sample, setSample] = useState<'active' | 'legacy' | 'none'>();
   const [sampleAction, setSampleAction] = useState<'import' | 'withdraw'>();
+  useEffect(() => {
+    setAlertsDraft(reminders.alerts);
+  }, [reminders.alerts]);
   useEffect(() => {
     let current = true;
     void sessionInvoke<typeof sample>('workspace_sample_status').then(
@@ -207,6 +229,54 @@ export function Settings({
                   {color.label}
                 </button>
               ))}
+              <label
+                className={`accent-option accent-custom-option ${accent.startsWith('#') ? 'selected' : ''}`}
+                title="自定义强调色"
+              >
+                <span
+                  style={{
+                    background: accent.startsWith('#') ? accent : customHex,
+                    color: contrastOnHex(accent.startsWith('#') ? accent : customHex),
+                  }}
+                >
+                  {accent.startsWith('#') && <Check size={14} />}
+                </span>
+                <input
+                  type="color"
+                  aria-label="自定义强调色"
+                  value={accent.startsWith('#') ? accent : customHex}
+                  onChange={(e) => {
+                    const hex = e.target.value as `#${string}`;
+                    setCustomHex(hex);
+                    void setAccent(hex).catch(() => {});
+                  }}
+                />
+                自定义
+              </label>
+            </div>
+          </div>
+          <div className="font-size-setting">
+            <div>
+              <h3>全局字体粗细</h3>
+              <p>调节正文字重以适配不同屏幕与 DPI 清晰度。</p>
+            </div>
+            <div className="segmented" role="group" aria-label="全局字体粗细">
+              {(
+                [
+                  ['light', '细'],
+                  ['medium', '中'],
+                  ['bold', '粗'],
+                ] as [FontWeight, string][]
+              ).map(([value, label]) => (
+                <button
+                  key={value}
+                  className={fontWeight === value ? 'selected' : ''}
+                  aria-pressed={fontWeight === value}
+                  onClick={() => void setFontWeight(value).catch(report)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
           <div className="font-size-setting">
@@ -266,6 +336,85 @@ export function Settings({
             </span>
             <ChevronRight size={17} />
           </button>
+          <div className="setting-row">
+            <span className="setting-icon">
+              <ShieldCheck size={19} />
+            </span>
+            <div>
+              <h3>桌面系统通知与提醒规则</h3>
+              <p>控制到期提醒弹窗、默认日程提醒与 AI 排程缓冲时间</p>
+            </div>
+            <SquishSwitch
+              ariaLabel="桌面系统通知"
+              checked={reminderNotify}
+              onChange={(v) => void setReminderNotify(v)}
+              width={44}
+              height={26}
+              trackColor="var(--scroll-thumb)"
+              trackOnColor="var(--primary)"
+              thumbColor="var(--on-primary)"
+              thumbOnColor="var(--on-primary)"
+            />
+          </div>
+          <div className="setting-row">
+            <span className="setting-icon">
+              <Monitor size={19} />
+            </span>
+            <div>
+              <h3>关闭主窗口时最小化到系统托盘</h3>
+              <p>保持提醒与悬浮专注时钟在后台运行；从托盘菜单可彻底退出应用</p>
+            </div>
+            <SquishSwitch
+              ariaLabel="最小化到系统托盘"
+              checked={trayBackground}
+              onChange={(v) => void setTrayBackground(v)}
+              width={44}
+              height={26}
+              trackColor="var(--scroll-thumb)"
+              trackOnColor="var(--primary)"
+              thumbColor="var(--on-primary)"
+              thumbOnColor="var(--on-primary)"
+            />
+          </div>
+          <div className="setting-row">
+            <span className="setting-icon">
+              <Cloud size={19} />
+            </span>
+            <div>
+              <h3>默认提醒与 AI 排程缓冲</h3>
+              <p>
+                提前提醒支持 0,5,15,30,60,1440,-1（逗号分隔）；AI 排程预留{' '}
+                {reminders.bufferMinutes} 分钟缓冲
+              </p>
+            </div>
+            <div className="setting-inline-fields">
+              <label className="setting-mini-field">
+                <span>提前提醒(分)</span>
+                <input
+                  aria-label="默认提醒分钟"
+                  style={{ width: 96 }}
+                  value={alertsDraft}
+                  onChange={(e) => setAlertsDraft(e.target.value)}
+                  onBlur={() => {
+                    const val = alertsDraft.trim();
+                    if (val !== reminders.alerts) void setPlannerAlerts(val).catch(report);
+                  }}
+                />
+              </label>
+              <label className="setting-mini-field">
+                <span>缓冲(分)</span>
+                <input
+                  aria-label="AI 缓冲分钟"
+                  type="number"
+                  min={0}
+                  max={120}
+                  style={{ width: 72 }}
+                  value={reminders.bufferMinutes}
+                  onChange={(e) => void setBufferMinutes(Number(e.target.value) || 0)}
+                />
+              </label>
+            </div>
+          </div>
         </motion.section>
         <motion.section variants={entrance} className="panel settings-section">
           <h2>数据与备份</h2>
@@ -299,11 +448,86 @@ export function Settings({
               />
             )}
           </div>
-          {syncStatus?.enabled && <Recycle/>}
+          {syncStatus?.enabled && (
+            <Recycle
+              refresh={() => void Promise.all([reload(), cloudSync.syncNow()])}
+              suppressError={cloudSync.error}
+            />
+          )}
           {cloudSync.error && (
-            <p className="file-result" role="alert">
-              {cloudSync.error}
-            </p>
+            <div className="sync-conflict-box" role="alert">
+              <p>{cloudSync.error}</p>
+              {cloudSync.error.includes('本地和云端各有改动') && (
+                <div className="button-group">
+                  <button
+                    type="button"
+                    disabled={cloudSync.changing}
+                    onClick={() =>
+                      void cloudSync.resolveConflict('local').then((ok) => {
+                        if (ok) notify('已备份并保留本地版本，已同步到云端');
+                      })
+                    }
+                  >
+                    保留本地覆盖云端
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cloudSync.changing}
+                    onClick={() =>
+                      void cloudSync.resolveConflict('remote').then((ok) => {
+                        if (ok) notify('已备份本地并恢复云端版本');
+                      })
+                    }
+                  >
+                    拉取云端覆盖本地
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {syncStatus?.enabled && (
+            <div className="setting-row">
+              <span className="setting-icon">
+                <Cloud size={17} />
+              </span>
+              <div>
+                <h3>立即同步扩展数据</h3>
+                <p>手动同步专注记录、成长统计、提醒状态与 AI 记忆/历史对话</p>
+              </div>
+              <button
+                type="button"
+                disabled={working || busy || syncingV2}
+                onClick={() => {
+                  setSyncingV2(true);
+                  void Promise.all([cloudSync.syncNow(), syncAllV2()])
+                    .then(() => notify('跨端数据已同步'))
+                    .catch(report)
+                    .finally(() => setSyncingV2(false));
+                }}
+              >
+                <RefreshCw size={14} className={syncingV2 ? 'v2-spin' : ''} />
+                {syncingV2 ? '同步中…' : '立即同步'}
+              </button>
+            </div>
+          )}
+          {syncConflicts.length > 0 && (
+            <div className="sync-conflict-box">
+              <strong>发现 {syncConflicts.length} 条待核对的专注同步冲突副本</strong>
+              {syncConflicts.map((c) => (
+                <div key={c.id} className="sync-conflict-item">
+                  <span>
+                    {c.kind} · {c.action} · {c.reason ?? '冲突已保留'}
+                  </span>
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => void dismissSyncConflict(c.id)}
+                  >
+                    已核对并忽略
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
           <div className="setting-row">
             <span className="setting-icon">

@@ -7,6 +7,8 @@ mod cloud_sync;
 mod schedule_completion;
 mod task_batch;
 mod task_schedules;
+mod v2_focus_window;
+mod v2_store;
 mod workspace;
 use serde_json::{json, Value};
 use sqlx::{Connection, SqliteConnection};
@@ -53,6 +55,9 @@ const TABLES: &[(&str, &[&str])] = &[
             "project_id",
             "stage_id",
             "archived_at",
+            "tint",
+            "urgency",
+            "estimated_minutes",
             "created_at",
             "updated_at",
         ],
@@ -64,6 +69,7 @@ const TABLES: &[(&str, &[&str])] = &[
             "task_id",
             "title",
             "date",
+            "end_date",
             "period",
             "start_time",
             "end_time",
@@ -71,6 +77,15 @@ const TABLES: &[(&str, &[&str])] = &[
             "created_at",
             "updated_at",
             "completed_at",
+            "reminder",
+            "tint",
+            "series_id",
+            "repeat_stop",
+            "snoozed",
+            "place",
+            "address",
+            "leave_minutes",
+            "alerts",
         ],
     ),
     (
@@ -243,7 +258,8 @@ fn save_restore_backup(
 }
 
 fn validate_snapshot(snapshot: &Value) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    if snapshot["format"] != "local-workbench" || snapshot["version"] != 1 {
+    let version = snapshot["version"].as_i64();
+    if snapshot["format"] != "local-workbench" || !matches!(version, Some(1 | 2)) {
         return Err("Unsupported backup format".into());
     }
     for (table, columns) in TABLES {
@@ -254,7 +270,24 @@ fn validate_snapshot(snapshot: &Value) -> Result<(), Box<dyn std::error::Error +
         for row in rows {
             if !row.is_object()
                 || columns.iter().any(|c| {
-                    (*c != "archived_at" && *c != "completed_at" && row.get(*c).is_none())
+                    let optional = matches!(
+                        *c,
+                        "archived_at"
+                            | "completed_at"
+                            | "tint"
+                            | "urgency"
+                            | "estimated_minutes"
+                            | "end_date"
+                            | "reminder"
+                            | "series_id"
+                            | "repeat_stop"
+                            | "snoozed"
+                            | "place"
+                            | "address"
+                            | "leave_minutes"
+                            | "alerts"
+                    );
+                    (!optional && row.get(*c).is_none())
                         || (!row[*c].is_string() && !row[*c].is_null())
                 })
             {
@@ -283,9 +316,124 @@ async fn replace_rows(
         for row in snapshot[*table].as_array().ok_or("Invalid table")? {
             let mut query = sqlx::query(&sql);
             for col in *columns {
-                query = query.bind(row[*col].as_str());
+                if *table == "schedules" && matches!(*col, "place" | "address") {
+                    query = query.bind(row[*col].as_str().unwrap_or(""));
+                } else {
+                    query = query.bind(row[*col].as_str());
+                }
             }
             query.execute(&mut **tx).await?;
+        }
+    }
+    if snapshot["version"].as_i64() == Some(2) {
+        if let Some(sessions) = snapshot.get("focus_sessions").and_then(Value::as_array) {
+            sqlx::query("DELETE FROM focus_sessions")
+                .execute(&mut **tx)
+                .await?;
+            for entry in sessions {
+                v2_store::upsert_focus_row(&mut **tx, entry)
+                    .await
+                    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            }
+        }
+        if let Some(growth) = snapshot.get("growth").and_then(Value::as_object) {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            if let Some(ledger) = growth.get("ledger").and_then(Value::as_object) {
+                sqlx::query("DELETE FROM growth_ledger")
+                    .execute(&mut **tx)
+                    .await?;
+                for (day, val) in ledger {
+                    sqlx::query("INSERT INTO growth_ledger(date, actual_minutes, delays, updated_at) VALUES (?,?,?,?)")
+                        .bind(day)
+                        .bind(val["actual"].as_i64())
+                        .bind(val["delays"].as_i64().unwrap_or(0))
+                        .bind(&now)
+                        .execute(&mut **tx)
+                        .await?;
+                }
+            }
+            if let Some(completions) = growth.get("completions").and_then(Value::as_object) {
+                sqlx::query("DELETE FROM growth_completions")
+                    .execute(&mut **tx)
+                    .await?;
+                for (tid, day) in completions {
+                    if let Some(d) = day.as_str() {
+                        sqlx::query("INSERT INTO growth_completions(task_id, completed_date, updated_at) VALUES (?,?,?)")
+                            .bind(tid)
+                            .bind(d)
+                            .bind(&now)
+                            .execute(&mut **tx)
+                            .await?;
+                    }
+                }
+            }
+            if let Some(reports) = growth.get("reports").and_then(Value::as_object) {
+                sqlx::query("DELETE FROM growth_reports")
+                    .execute(&mut **tx)
+                    .await?;
+                for (k, val) in reports {
+                    sqlx::query("INSERT INTO growth_reports(report_key, payload, updated_at) VALUES (?,?,?)")
+                        .bind(k)
+                        .bind(serde_json::to_string(val)?)
+                        .bind(&now)
+                        .execute(&mut **tx)
+                        .await?;
+                }
+            }
+        }
+        if let Some(marks) = snapshot.get("reminder_marks").and_then(Value::as_object) {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            sqlx::query("DELETE FROM reminder_marks")
+                .execute(&mut **tx)
+                .await?;
+            for (slot, state) in marks {
+                if let Some(s) = state
+                    .as_str()
+                    .filter(|s| matches!(*s, "skip" | "cancel" | "ignore"))
+                {
+                    sqlx::query(
+                        "INSERT INTO reminder_marks(slot, state, updated_at) VALUES (?,?,?)",
+                    )
+                    .bind(slot)
+                    .bind(s)
+                    .bind(&now)
+                    .execute(&mut **tx)
+                    .await?;
+                }
+            }
+        }
+        if let Some(memories) = snapshot.get("assistant_memories").and_then(Value::as_array) {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            sqlx::query("DELETE FROM assistant_memories")
+                .execute(&mut **tx)
+                .await?;
+            for m in memories {
+                if let (Some(id), Some(content)) = (m["id"].as_str(), m["content"].as_str()) {
+                    sqlx::query("INSERT INTO assistant_memories(id,category,content,locked,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
+                        .bind(id)
+                        .bind(m["category"].as_str().unwrap_or("general"))
+                        .bind(content)
+                        .bind(if m["locked"].as_bool().unwrap_or(false) { 1i64 } else { 0i64 })
+                        .bind(m["expiresAt"].as_str())
+                        .bind(m["createdAt"].as_str().unwrap_or(&now))
+                        .bind(m["updatedAt"].as_str().unwrap_or(&now))
+                        .execute(&mut **tx)
+                        .await?;
+                }
+            }
+        }
+        if let Some(settings) = snapshot.get("settings").and_then(Value::as_object) {
+            for (k, v) in settings {
+                if v2_store::SAFE_SETTING_KEYS.contains(&k.as_str()) {
+                    if let Some(val) = v.as_str() {
+                        sqlx::query("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                            .bind(k)
+                            .bind(val)
+                            .execute(&mut **tx)
+                            .await?;
+                    }
+                }
+            }
         }
     }
     if !sqlx::query("PRAGMA foreign_key_check")
@@ -319,6 +467,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(accounts::Accounts::new(app.handle()).map_err(std::io::Error::other)?);
             app.manage(cloud_sync::CloudSync::default());
+            let _ = v2_focus_window::setup_tray(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -345,7 +494,35 @@ pub fn run() {
             cloud_sync::cloud_sync_status,
             cloud_sync::cloud_sync_set_enabled,
             cloud_sync::cloud_sync_upload,
+            cloud_sync::cloud_sync_resolve,
             cloud_sync::cloud_recycle,
+            v2_store::v2_settings_get,
+            v2_store::v2_settings_set,
+            v2_store::v2_focus_list,
+            v2_store::v2_focus_save,
+            v2_store::v2_focus_delete,
+            v2_store::v2_focus_sync,
+            v2_store::v2_growth_load,
+            v2_store::v2_growth_record_completion,
+            v2_store::v2_growth_record_deferral,
+            v2_store::v2_growth_save_report,
+            v2_store::v2_growth_sync,
+            v2_store::v2_reminder_load,
+            v2_store::v2_reminder_set_mark,
+            v2_store::v2_reminder_sync,
+            v2_store::v2_memories_list,
+            v2_store::v2_memories_save,
+            v2_store::v2_memories_delete,
+            v2_store::v2_assistant_sync,
+            v2_store::v2_sync_conflicts,
+            v2_store::v2_dismiss_conflict,
+            v2_focus_window::v2_focus_widget_open,
+            v2_focus_window::v2_focus_widget_close,
+            v2_focus_window::v2_focus_widget_set_top,
+            v2_focus_window::v2_focus_widget_resize,
+            v2_focus_window::v2_focus_widget_focus_main,
+            v2_focus_window::v2_focus_widget_position,
+            v2_focus_window::v2_focus_broadcast,
             workspace::workspace_read,
             workspace::workspace_write,
             workspace::workspace_save,
@@ -404,6 +581,7 @@ mod tests {
                 include_str!("../migrations/005_project_delete_contents.sql"),
                 include_str!("../migrations/006_task_delete_schedules.sql"),
                 include_str!("../migrations/008_schedule_completion.sql"),
+                include_str!("../migrations/013_v2_data_foundation.sql"),
             ] {
                 sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
             }
@@ -461,6 +639,7 @@ mod tests {
                 include_str!("../migrations/005_project_delete_contents.sql"),
                 include_str!("../migrations/006_task_delete_schedules.sql"),
                 include_str!("../migrations/008_schedule_completion.sql"),
+                include_str!("../migrations/013_v2_data_foundation.sql"),
             ] {
                 sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
             }

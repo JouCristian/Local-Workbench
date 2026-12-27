@@ -1,8 +1,22 @@
-import { useState } from 'react';
-import { MobileSheet } from './MobileSheet';
+import { MotionRows } from './MotionRows';
+import { FogSwap } from './FogSwap';
+import { FlowSwap } from './FlowSwap';
+import { useState, useEffect } from 'react';
+import {
+  Trash2,
+  RefreshCw,
+  LoaderCircle,
+  RotateCcw,
+  Check,
+  CalendarDays,BellRing,
+  Folder,
+  Layers,
+  SquareCheck,
+  Star,
+} from 'lucide-react';
 import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { requireClient } from './cloud-auth';
-type Entry = { ticket: string; bucket: string; title: string | null; expires: string };
+type Entry = { reminder?:string|null;ticket: string; bucket: string; title: string | null; expires: string };
 const labels: Record<string, string> = {
   projects: '项目',
   tasks: '任务',
@@ -41,89 +55,126 @@ export function Recycle({ refresh }: { refresh?: () => void }) {
       lock(false);
     }
   }
-  const content = (
-    <div className="recycle-panel">
-      <p>仅保留已同步的删除记录 30 天。恢复时请一并选择已删除的关联项目和阶段。</p>
-      <div style={{ maxHeight: '40vh', overflowY: 'auto' }}>
-        {rows?.map((r) => (
-          <label
-            key={r.ticket}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '12px 0',
-              overflowWrap: 'anywhere',
-            }}
-          >
-            <input
-              type="checkbox"
-              disabled={busy}
-              checked={ids.includes(r.ticket)}
-              onChange={(e) =>
-                select(e.target.checked ? [...ids, r.ticket] : ids.filter((id) => id !== r.ticket))
-              }
-            />
-            <span>
-              {r.title || labels[r.bucket]}
-              <br />
-              <small>
-                {labels[r.bucket]} · {new Date(r.expires).toLocaleDateString()} 到期
-              </small>
-            </span>
-          </label>
-        ))}
-      </div>
-      {rows?.length === 0 && !busy && <p>回收站为空</p>}
-      <p role="status">{busy ? '同步中…' : note}</p>
-      <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-        <button disabled={busy} onClick={() => void run('list')}>
-          刷新
-        </button>
-        <button
-          disabled={busy || !ids.length || ids.length > 250}
-          onClick={() => void run('restore')}
-        >
-          恢复所选（{ids.length}）
-        </button>
-        <button
-          style={{ color: '#ed514b' }}
-          disabled={busy || !ids.length || ids.length > 250}
-          onClick={() => ask(true)}
-        >
-          彻底删除
-        </button>
-      </div>
-      {ids.length > 250 && <p>一次最多选择 250 条</p>}
-    </div>
-  );
 
+  useEffect(() => {
+    void run('list');
+  }, []);
+  const icons: Record<string, typeof Trash2> = {
+    tasks: SquareCheck,
+    schedules: CalendarDays,
+    projects: Folder,
+    stages: Layers,
+    events: Star,
+  };
   return (
-    <>
-      <button
-        className="workbench-detail-button"
-        onClick={() => {
-          set([]);
-          void run('list');
-        }}
-      >
-        回收站
-      </button>
-      {rows && (
-        <MobileSheet
-          title="回收站"
-          subtitle={null}
-          onDismiss={() => {
-            set(undefined);
-            select([]);
-          }}
-          dismissDisabled={busy}
-          sizeKey={String(rows.length)}
-          swipeToClose={!busy}
-        >
-          {content}
-        </MobileSheet>
-      )}
+    <div className="me-page me-subpage bin-page" aria-busy={busy}>
+      <div className="me-status-banner">
+        <span className="me-banner-icon">
+          <Trash2 />
+        </span>
+        <div className="me-banner-copy">
+          <strong>
+            <FogSwap inline compact view={String(rows?.length)}>
+              {rows ? rows.length + ' 条记录' : '云端回收站'}
+            </FogSwap>
+          </strong>
+          <p>删除后保留 30 天，到期自动清除</p>
+        </div>
+        <button aria-label="刷新回收站" disabled={busy} onClick={() => void run('list')}>
+          <FogSwap inline compact view={String(busy)}>
+            {busy ? <LoaderCircle /> : <RefreshCw />}
+          </FogSwap>
+        </button>
+      </div>
+      <FlowSwap identity={!rows ? 'loading' : rows.length ? 'list' : 'empty'}>
+        {rows?.length === 0 && (
+          <div className="bin-empty">
+            <Trash2 />
+            <strong>回收站为空</strong>
+            <p>已同步的删除记录会出现在这里</p>
+          </div>
+        )}
+        {!!rows?.length && (
+          <>
+            <section className="me-section">
+              <h2 className="me-section-title">
+                最近删除
+                <button
+                  disabled={busy}
+                  onClick={() => select(ids.length ? [] : rows.slice(0, 250).map((r) => r.ticket))}
+                >
+                  <FogSwap inline compact view={String(!!ids.length) + String(rows.length > 250)}>
+                    {ids.length ? '取消选择' : rows.length > 250 ? '选择前 250 条' : '全选'}
+                  </FogSwap>
+                </button>
+              </h2>
+              <div className="me-card">
+                <MotionRows items={rows} identify={(r) => r.ticket}>
+                  {(r) => {
+                    const Icon = r.reminder?BellRing:icons[r.bucket] ?? Trash2,
+                      yes = ids.includes(r.ticket),
+                      days = Math.max(
+                        1,
+                        Math.ceil((Date.parse(r.expires) - Date.now()) / 86400000),
+                      );
+                    return (
+                      <button
+                        className="me-row me-row-interactive bin-row"
+                        key={r.ticket}
+                        aria-pressed={yes}
+                        disabled={busy}
+                        onClick={() =>
+                          select(yes ? ids.filter((id) => id !== r.ticket) : [...ids, r.ticket])
+                        }
+                      >
+                        <Icon />
+                        <span>
+                          <strong>{r.title || labels[r.bucket]}</strong>
+                          <small>
+                            {r.reminder?'提醒事项':labels[r.bucket]} · {days} 天后清除
+                          </small>
+                        </span>
+                        <i>
+                          <Check />
+                        </i>
+                      </button>
+                    );
+                  }}
+                </MotionRows>
+              </div>
+              <p className="me-section-footer">
+                <FogSwap inline compact view={String(ids.length > 250)}>
+                  {ids.length > 250
+                    ? '一次最多选择 250 条'
+                    : '恢复时请一并选择已删除的关联项目和阶段。'}
+                </FogSwap>
+              </p>
+            </section>
+            <div className="bin-actions">
+              <button
+                disabled={busy || !ids.length || ids.length > 250}
+                onClick={() => void run('restore')}
+              >
+                <RotateCcw />
+                <FogSwap inline compact view={String(ids.length)}>
+                  恢复{ids.length ? '（' + ids.length + '）' : ''}
+                </FogSwap>
+              </button>
+              <button disabled={busy || !ids.length || ids.length > 250} onClick={() => ask(true)}>
+                <Trash2 />
+                彻底删除
+              </button>
+            </div>
+          </>
+        )}
+      </FlowSwap>
+      <FlowSwap identity={note}>
+        {note && (
+          <p role="status" className="me-section-footer">
+            {note}
+          </p>
+        )}
+      </FlowSwap>
       {confirm && (
         <AssistantDeleteDialog
           headingText="彻底删除所选记录？"
@@ -135,6 +186,6 @@ export function Recycle({ refresh }: { refresh?: () => void }) {
           }}
         />
       )}
-    </>
+    </div>
   );
 }

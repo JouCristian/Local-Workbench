@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { FogSelect } from './EditorControls';
+import { MobileSheet } from './MobileSheet';
+import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
+import { useRef, useLayoutEffect, useState, type ReactNode } from 'react';
 import type { Task } from '../../src/domain/model';
 import { duration } from './day-metrics';
 import { level, bufferMinutes } from './planning-rules';
@@ -22,6 +25,38 @@ const rules = [
   [0, '开始时'],
   [-1, '结束未完成'],
 ] as const;
+export function RuleReveal({ open, children }: { open: boolean; children: ReactNode }) {
+  // Keep the departing subtree until the grid track closes, without measuring layout.
+  const last = useRef<ReactNode>(null);
+  const [rendered, setRendered] = useState(open);
+  useLayoutEffect(() => {
+    if (open) {
+      last.current = children;
+      if (!rendered) setRendered(true);
+    } else if (
+      rendered &&
+      (matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.hasAttribute('data-reduced-motion') ||
+        document.documentElement.dataset.pageTransition === 'off')
+    )
+      setRendered(false);
+  }, [open, children, rendered]);
+  return (
+    <div
+      className="rule-reveal"
+      data-open={open}
+      inert={!open}
+      onTransitionEnd={(e) => {
+        if (e.target === e.currentTarget && e.propertyName === 'grid-template-rows' && !open) {
+          last.current = null;
+          setRendered(false);
+        }
+      }}
+    >
+      <div className="rule-content">{open ? children : rendered ? last.current : null}</div>
+    </div>
+  );
+}
 export function AlertChoices({
   value,
   set,
@@ -46,6 +81,7 @@ export function AlertChoices({
             onClick={() => set((yes ? chosen.filter((t) => t !== id) : [...chosen, id]).join(','))}
           >
             {label}
+            <span aria-hidden="true">{label}</span>
           </button>
         );
       })}
@@ -60,66 +96,95 @@ export function Defaults({
 }: {
   uid: string;
   value: string;
-  set?: (s: string) => void;
-  onSaved: (s: string) => void;
+  onSaved: (value: string) => void;
 }) {
-  const [draft, change] = useState<string>(),
-    [saving, lock] = useState(false),
-    [err, error] = useState(''),
-    [gap, space] = useState(bufferMinutes);
+  const [open, show] = useState(false);
   return (
-    <details className="plan-default">
-      <summary>提醒规则与 AI 缓冲时间</summary>
-      <p>日程默认提醒 · 可多选</p>
-      <fieldset disabled={saving}>
-        <AlertChoices value={draft ?? value} set={change} />
-      </fieldset>
-      <p>任务截止前提醒　紧急 48 小时 · 高 36 小时 · 普通 24 小时 · 低 6 小时</p>
-      <label>
-        本机 AI 日程间隔
-        <select
-          value={gap}
-          onChange={(e) => {
-            space(+e.target.value);
-            try {
-              localStorage.setItem('wb:plan-buffer', e.target.value);
-            } catch {
-              error('未能保存间隔');
-            }
-          }}
-        >
-          {[0, 5, 10, 15, 20, 30, 45, 60].map((n) => (
-            <option key={n} value={n}>
-              {n} 分钟
-            </option>
-          ))}
-        </select>
-      </label>
-      {draft !== undefined && draft !== value && (
-        <button
-          className="workbench-detail-button"
-          disabled={saving}
-          onClick={async () => {
-            lock(true);
-            error('');
-            try {
-              await requireClient()
-                .from('workbench_planner_settings')
-                .upsert({ owner_id: uid, alerts: draft })
-                .throwOnError();
-              onSaved(draft);
-              change(undefined);
-            } catch {
-              error('未能保存，请重试');
-            } finally {
-              lock(false);
-            }
-          }}
-        >
-          {saving ? '保存中…' : '保存提醒规则'}
-        </button>
+    <>
+      <button type="button" className="rule-heading" onClick={() => show(true)}>
+        提醒规则与 AI 缓冲时间
+      </button>
+      {open && <RuleSheet uid={uid} value={value} onSaved={onSaved} dismiss={() => show(false)} />}
+    </>
+  );
+}
+function RuleSheet({
+  uid,
+  value,
+  onSaved,
+  dismiss,
+}: {
+  uid: string;
+  value: string;
+  onSaved: (value: string) => void;
+  dismiss: () => void;
+}) {
+  const [draft, change] = useState<string>();
+  const [gap, space] = useState(bufferMinutes);
+  const [err, error] = useState('');
+  const feedback = useSaveFeedback();
+  const locked = feedback.phase !== null;
+  return (
+    <MobileSheet
+      kind="reminder-settings"
+      title="提醒规则与 AI 缓冲时间"
+      subtitle={null}
+      onDismiss={dismiss}
+      dismissDisabled={locked}
+      swipeToClose
+    >
+      {(close) => (
+        <div className="plan-default">
+          <fieldset disabled={locked}>
+            <legend>日程默认提醒 · 可多选</legend>
+            <AlertChoices value={draft ?? value} set={change} />
+            <p>任务截止前提醒　紧急 48 小时 · 高 36 小时 · 普通 24 小时 · 低 6 小时</p>
+            <div className="plan-default-row">
+              <span>本机 AI 日程间隔</span>
+              <FogSelect
+                className="plan-default-select"
+                aria-label="本机 AI 日程间隔"
+                value={gap}
+                onChange={(e) => space(Number(e.target.value))}
+              >
+                {[0, 5, 10, 15, 20, 30, 45, 60].map((n) => (
+                  <option key={n} value={n}>
+                    {n} 分钟
+                  </option>
+                ))}
+              </FogSelect>
+            </div>
+          </fieldset>
+          {err && <p role="alert">{err}</p>}
+          <button
+            type="button"
+            className="workbench-detail-button me-avatar-action"
+            data-feedback={feedback.phase ?? undefined}
+            disabled={locked}
+            onClick={async () => {
+              error('');
+              try {
+                await feedback.run(async () => {
+                  if (draft !== undefined && draft !== value) {
+                    await requireClient()
+                      .from('workbench_planner_settings')
+                      .upsert({ owner_id: uid, alerts: draft })
+                      .throwOnError();
+                    onSaved(draft);
+                  }
+                  if (gap !== bufferMinutes()) localStorage.setItem('wb:plan-buffer', String(gap));
+                });
+              } catch {
+                error('未能完成保存，请重试');
+              }
+            }}
+          >
+            <SaveFeedbackContent feedback={feedback} onFinished={() => close()}>
+              保存
+            </SaveFeedbackContent>
+          </button>
+        </div>
       )}
-      {err && <p role="alert">{err}</p>}
-    </details>
+    </MobileSheet>
   );
 }

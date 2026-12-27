@@ -23,12 +23,14 @@ export function FogSwap({
   const enter = useRef<HTMLElement | null>(null);
   const leave = useRef<HTMLElement | null>(null);
   const latestSettled = useRef(onSettled);
+  const lastFrame = useRef<{ opacity: string; transform: string; filter: string } | null>(null);
   useLayoutEffect(() => {
     latestSettled.current = onSettled;
   });
   useLayoutEffect(() => {
     if (!state.previous || !enter.current || !leave.current) return;
     const settle = () => {
+      lastFrame.current = null;
       setState((value) => ({ ...value, previous: null }));
       latestSettled.current?.();
     };
@@ -38,15 +40,17 @@ export function FogSwap({
     }
     const easing = getComputedStyle(enter.current).getPropertyValue('--ease-ios-in-out').trim();
     const exitDuration = compact ? 180 : 650;
-    const rest = { opacity: 1, transform: 'scale(1)', filter: 'blur(0)' };
+    const rest = { opacity: '1', transform: 'scale(1)', filter: 'blur(0px)' };
+    const startLeave = lastFrame.current ?? rest;
+    const leaveVisible = parseFloat(startLeave.opacity) > 0.05;
     const old = leave.current.animate(
-      [rest, { opacity: 0, transform: 'scale(.94)', filter: 'blur(7px)' }],
-      { duration: exitDuration, easing, fill: 'both', id: 'fog-swap-exit' },
+      [startLeave, { opacity: '0', transform: 'scale(.94)', filter: 'blur(7px)' }],
+      { duration: leaveVisible ? exitDuration : 1, easing, fill: 'both', id: 'fog-swap-exit' },
     );
     const next = enter.current.animate(
-      [{ opacity: 0, transform: 'scale(.95)', filter: 'blur(3px)' }, rest],
+      [{ opacity: '0', transform: 'scale(.95)', filter: 'blur(3px)' }, rest],
       {
-        delay: exitDuration,
+        delay: leaveVisible ? exitDuration : 0,
         duration: compact ? 320 : 460,
         easing,
         fill: 'both',
@@ -67,6 +71,10 @@ export function FogSwap({
     );
     return () => {
       current = false;
+      if (enter.current) {
+        const s = getComputedStyle(enter.current);
+        lastFrame.current = { opacity: s.opacity, transform: s.transform, filter: s.filter };
+      }
       reduce.removeEventListener('change', onMotion);
       old.cancel();
       next.cancel();

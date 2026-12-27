@@ -100,6 +100,21 @@ pub fn validate_workspace(table: &str, row: &Value, data: &Value) -> Result<()> 
     validate_record(table, row, data, true)
 }
 
+fn is_hex_color(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 7 && b[0] == b'#' && b[1..].iter().all(u8::is_ascii_hexdigit)
+}
+fn is_int_range(s: &str, min: i64, max: i64) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+        && s.parse::<i64>().ok().is_some_and(|n| n >= min && n <= max)
+}
+fn valid_repeat_stop(s: &str) -> bool {
+    matches!(s, "1" | "3" | "5" | "done") || clock(s)
+}
+fn valid_alerts(s: &str) -> bool {
+    s.len() <= 80 && (s.is_empty() || s.split(',').all(|v| is_int_range(v, -1, 10080)))
+}
 fn validate_record(table: &str, row: &Value, data: &Value, manual: bool) -> Result<()> {
     let fields = columns(table)?;
     for f in fields {
@@ -113,6 +128,18 @@ fn validate_record(table: &str, row: &Value, data: &Value, manual: bool) -> Resu
                 | "task_id"
                 | "start_time"
                 | "end_time"
+                | "tint"
+                | "urgency"
+                | "estimated_minutes"
+                | "end_date"
+                | "reminder"
+                | "series_id"
+                | "repeat_stop"
+                | "snoozed"
+                | "place"
+                | "address"
+                | "leave_minutes"
+                | "alerts"
         ) || (*f == "project_id" && table == "tasks");
         if !optional && !row[*f].is_string() {
             return Err(format!("字段 {f}：必填文本不能为空；备注无需填写内容时用空文本，其它必填业务信息须从上下文确定，不能编造"));
@@ -183,6 +210,21 @@ fn validate_record(table: &str, row: &Value, data: &Value, manual: bool) -> Resu
         if !["low", "medium", "high"].contains(&text(row, "priority")) {
             return Err("字段 priority：任务优先级只接受low/medium/high".into());
         }
+        if let Some(tint) = row["tint"].as_str() {
+            if !is_hex_color(tint) {
+                return Err("字段 tint：颜色需为 #RRGGBB 格式".into());
+            }
+        }
+        if let Some(urgency) = row["urgency"].as_str() {
+            if urgency != "urgent" {
+                return Err("字段 urgency：仅支持 urgent 或 null".into());
+            }
+        }
+        if let Some(est) = row["estimated_minutes"].as_str() {
+            if !is_int_range(est, 1, 10080) || est.starts_with('0') || est.starts_with('-') {
+                return Err("字段 estimated_minutes：预计耗时需为 1 至 10080 的整数分钟".into());
+            }
+        }
         if !row["due_time"].is_null() && row["due_date"].is_null() {
             return Err("字段 due_date：具体截止时刻必须有截止日期，请从上下文提取或询问用户；未提供的截止信息留空，不能用执行日期代替".into());
         }
@@ -222,22 +264,85 @@ fn validate_record(table: &str, row: &Value, data: &Value, manual: bool) -> Resu
                     .into(),
             );
         }
+        if let Some(rem) = row["reminder"].as_str() {
+            if !["once", "5", "10", "15", "30", "60"].contains(&rem) {
+                return Err("字段 reminder：仅支持 once/5/10/15/30/60".into());
+            }
+            if period != "exact"
+                || row["start_time"].is_null()
+                || !row["end_time"].is_null()
+                || !row["end_date"].is_null()
+                || !row["leave_minutes"].is_null()
+            {
+                return Err(
+                    "提醒事项只需一个提醒时间，不能包含结束时间、跨天日期或提前出发".into(),
+                );
+            }
+        }
+        if let Some(tint) = row["tint"].as_str() {
+            if !is_hex_color(tint) {
+                return Err("字段 tint：颜色需为 #RRGGBB 格式".into());
+            }
+        }
+        if let Some(sid) = row["series_id"].as_str() {
+            if uuid::Uuid::parse_str(sid).is_err() {
+                return Err("字段 series_id：需要有效UUID".into());
+            }
+        }
+        if let Some(stop) = row["repeat_stop"].as_str() {
+            if !valid_repeat_stop(stop) {
+                return Err("字段 repeat_stop：无效的重复结束规则".into());
+            }
+        }
+        if let Some(snoozed) = row["snoozed"].as_str() {
+            if snoozed != "yes" {
+                return Err("字段 snoozed：仅支持 yes 或 null".into());
+            }
+        }
+        if text(row, "place").chars().count() > 150 {
+            return Err("字段 place：地点最多 150 字".into());
+        }
+        if text(row, "address").chars().count() > 400 {
+            return Err("字段 address：地址最多 400 字".into());
+        }
+        if let Some(leave) = row["leave_minutes"].as_str() {
+            if !is_int_range(leave, 1, 1440) || leave.starts_with('0') || leave.starts_with('-') {
+                return Err("字段 leave_minutes：提前出发需为 1 至 1440 分钟".into());
+            }
+        }
+        if let Some(alerts) = row["alerts"].as_str() {
+            if !valid_alerts(alerts) {
+                return Err("字段 alerts：提醒时间点格式无效".into());
+            }
+        }
         if period == "exact" && row["start_time"].is_null() {
             return Err("字段 start_time：精确日程缺少开始时刻；从已有对话提取，仍不明确才询问，不得自动改成模糊时段".into());
         }
         if period != "exact" && (!row["start_time"].is_null() || !row["end_time"].is_null()) {
             return Err("字段 start_time/end_time：模糊时段不能指定小时，应设为null；保留用户选择的上午/下午/晚上".into());
         }
-        if row["end_time"]
+        if let Some(end_date) = row["end_date"].as_str() {
+            if end_date <= text(row, "date") || row["end_time"].is_null() || period != "exact" {
+                return Err("字段 end_date：跨天日程需要更晚的结束日期和精确结束时间".into());
+            }
+        } else if row["end_time"]
             .as_str()
             .is_some_and(|e| e <= text(row, "start_time"))
         {
-            return Err("字段 end_time：结束必须晚于开始；核对用户原意，不得自行改变时间或丢弃用户明确的结束时间".into());
+            return Err("字段 end_time：结束必须晚于开始（跨日请设置 end_date）；核对用户原意，不得自行改变时间或丢弃用户明确的结束时间".into());
         }
         if !manual && !active(data, table, row) {
             return Err("请先恢复日程所属的任务和项目".into());
         }
         let same_plan = |r: &Value| {
+            let r_rem = !r["reminder"].is_null();
+            let row_rem = !row["reminder"].is_null();
+            if r_rem != row_rem {
+                return false;
+            }
+            if row_rem && norm(text(r, "title")) != norm(text(row, "title")) {
+                return false;
+            }
             r["task_id"] == row["task_id"]
                 && r["date"] == row["date"]
                 && r["period"] == row["period"]
@@ -417,7 +522,11 @@ pub fn preview(source: &Value, actions: &[Value]) -> Result<(Vec<Value>, Vec<Val
                         after["status"] = json!("todo");
                         after["priority"] = json!("medium");
                     }
-                    "schedules" => after["period"] = json!("anytime"),
+                    "schedules" => {
+                        after["period"] = json!("anytime");
+                        after["place"] = json!("");
+                        after["address"] = json!("");
+                    }
                     "events" => after["kind"] = json!("event"),
                     _ => (),
                 }
@@ -933,7 +1042,11 @@ pub async fn apply(
             );
             let mut q = sqlx::query(&sql);
             for f in fields {
-                q = q.bind(item["after"][*f].as_str());
+                if table == "schedules" && matches!(*f, "place" | "address") {
+                    q = q.bind(item["after"][*f].as_str().unwrap_or(""));
+                } else {
+                    q = q.bind(item["after"][*f].as_str());
+                }
             }
             q.execute(&mut *tx).await.map_err(|e| e.to_string())?;
         } else {
@@ -949,7 +1062,11 @@ pub async fn apply(
             );
             let mut q = sqlx::query(&sql);
             for f in fields.iter().filter(|f| **f != "id") {
-                q = q.bind(item["after"][*f].as_str());
+                if table == "schedules" && matches!(*f, "place" | "address") {
+                    q = q.bind(item["after"][*f].as_str().unwrap_or(""));
+                } else {
+                    q = q.bind(item["after"][*f].as_str());
+                }
             }
             q.bind(text(item, "id"))
                 .execute(&mut *tx)

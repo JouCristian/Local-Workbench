@@ -15,23 +15,29 @@ export function onDay(s: Schedule, d: string) {
     !!(s.end_date && s.date < d && (d < s.end_date || (d === s.end_date && s.end_time !== '00:00')))
   );
 }
-export function occurrenceDates(start: string, until: string, unit: string, step: number) {
+export function occurrenceDates(start: string, until: string, unit: string, step: number, count?:number) {
   if (!start || !until || until < start || !Number.isInteger(step) || step < 1 || step > 365)
     throw Error('请选择有效的重复周期和结束日期');
+  if(count!==undefined&&(!Number.isInteger(count)||count<1||count>366))throw Error('重复次数为 1 到 366 次')
   const dates: string[] = [];
   const base = calendarDate(start);
   for (let i = 0; ; i++) {
     let d: string;
-    if (unit === 'month') {
+    if (['month','last','nth'].includes(unit)) {
       const first = new Date(base.getFullYear(), base.getMonth() + i * step, 1, 12);
       if (first.getFullYear() > 9999) break;
       const last = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-      first.setDate(Math.min(last, base.getDate()));
+      if(unit==='nth'){
+        const n=1+(base.getDay()-first.getDay()+7)%7+7*Math.floor((base.getDate()-1)/7)
+        if(n>last){if(localDate(first)>until)break;continue}
+        first.setDate(n)
+      }else first.setDate(unit==='last'?last:Math.min(last, base.getDate()));
       d = localDate(first);
     } else d = addDays(start, i * (unit === 'week' ? 7 : 1) * step);
     if (d.length !== 10 || d > until) break;
     if (unit === 'weekday' && [0, 6].includes(calendarDate(d).getDay())) continue;
     dates.push(d);
+    if(dates.length===count)break
     if (dates.length > 366) throw Error('一次最多生成 366 次，请缩短重复范围');
   }
   if (!dates.length) throw Error('所选日期内没有工作日');
@@ -56,6 +62,7 @@ export function expandSeries(change: WorkspaceChange, dates: string[]): Workspac
   }
   if (change.table !== 'schedules') return [change];
   const s = change.record;
+  const series_id=crypto.randomUUID()
   const days = s.end_date ? dayDistance(s.end_date, s.date) : 0;
   if (days < 0 || days > 366 || dates.length * (days + 1) > 1500)
     throw Error('请缩短跨天或重复范围');
@@ -63,7 +70,7 @@ export function expandSeries(change: WorkspaceChange, dates: string[]): Workspac
     table: 'schedules',
     expected: i ? undefined : change.expected,
     record: {
-      ...s,
+      ...s,series_id,
       id: i ? crypto.randomUUID() : s.id,
       date,
       ...(days ? { end_date: addDays(date, days) } : {}),
@@ -73,7 +80,7 @@ export function expandSeries(change: WorkspaceChange, dates: string[]): Workspac
   }));
 }
 function bounds(s: Schedule) {
-  if (s.period !== 'exact' || !s.start_time) return;
+  if (s.reminder || s.period !== 'exact' || !s.start_time) return;
   const start = Date.parse(s.date + 'T' + s.start_time + ':00Z');
   const end = s.end_time ? Date.parse((s.end_date ?? s.date) + 'T' + s.end_time + ':00Z') : start;
   return [start, end] as const;
@@ -122,7 +129,13 @@ export function guardAssistantTimes(
   );
   for(const prev of before?.schedules??[]){if(!ids.has(prev.id))continue;const next=result.schedules.find(s=>s.id===prev.id);if(next&&prev.date===next.date&&prev.start_time===next.start_time&&prev.end_time===next.end_time&&prev.end_date===next.end_date&&prev.period===next.period)ids.delete(prev.id)}
   if (!ids.size) return;
-  const gap=bufferMinutes()*60000;
+  // A shorter interval cannot consume any additional buffer. Still check actual overlap.
+  const target = ids.size === 1 ? [...ids][0] : undefined
+  const old = target && before?.schedules.find(s=>s.id===target)
+  const next = target && result.schedules.find(s=>s.id===target)
+  const from = old && bounds(old), to = next && bounds(next)
+  const shorter = old && !old.completed_at && from && to && to[0]>=from[0] && to[1]<=from[1]
+  const gap=shorter?0:bufferMinutes()*60000;
   const conflict = conflictText(
     result.schedules.filter((s) => ids.has(s.id)),
     result.schedules,gap,

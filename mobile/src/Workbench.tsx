@@ -1,6 +1,12 @@
+import {BellRing as PointBell} from 'lucide-react'
+import {useFocusMode} from './FocusMode';
+import {useGrowthData} from './growth-sync';
+import {completionDates,statsTasks} from './growth-data';
 import {Priority} from './Planning';
-import {priorityOrder,bufferMinutes} from './planning-rules';
-import { Dashboard, DayDetails } from './Dashboard';
+import {priorityOrder} from './planning-rules';
+import { Activity, ActivityDetailPage } from './Activity';
+import type { StatsDetailKind } from './navigation';
+import { Dashboard } from './Dashboard';
 import type { DeepSeekSession } from './assistant-deepseek';
 import { addDays } from '../../src/domain/dates';
 import { FlowSwap, Meter } from './FlowSwap';
@@ -10,17 +16,20 @@ import { taskTone } from './task-tone';
 import { useEffect } from 'react';
 import { onDay } from './agenda-planning';
 import { ReminderBell, useReminders, scheduleSlot } from './Reminders';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
-  Settings2,
-  Check,
+  Settings,
+  ClipboardList,
+  ClipboardCheck,
   ChevronRight,
   CloudOff,
   UserRound,
   CalendarPlus,
   Sparkles,
   Coffee,
+  Search,
+  Timer,
 } from 'lucide-react';
 import {
   dayDistance,
@@ -31,7 +40,12 @@ import {
   todayTasks,
 } from '../../src/domain/dates';
 import type { Schedule, Task } from '../../src/domain/model';
-import { emptyWorkspace, workspaceLabel, type WorkspaceView } from './cloud-workspace';
+import {
+  canCommitWorkspace,
+  emptyWorkspace,
+  workspaceLabel,
+  type WorkspaceView,
+} from './cloud-workspace';
 import { MobileSheet } from './MobileSheet';
 import { scopedDemoKey } from './demo-storage';
 import { meLinks, workbenchProfileLink } from './navigation';
@@ -46,12 +60,15 @@ export function WorkbenchHeader({
   online,
   standalone,
   avatar,
+  onOpenSearch,
 }: {
   dateLabel: string;
   online: boolean;
   standalone: boolean;
   avatar?: string;
+  onOpenSearch?: () => void;
 }) {
+  const focus = useFocusMode();
   return (
     <header className="top-nav workbench-top-nav">
       <p>{dateLabel}</p>
@@ -67,12 +84,34 @@ export function WorkbenchHeader({
             <ArrowDownToLine aria-hidden="true" />
           </a>
         )}
+        {onOpenSearch && (
+          <button
+            type="button"
+            className="nav-icon-btn wb-header-btn wb-search-btn"
+            aria-label="全局搜索"
+            onClick={onOpenSearch}
+          >
+            <Search aria-hidden="true" />
+          </button>
+        )}
+        {focus && (
+          <button
+            type="button"
+            className="nav-icon-btn wb-header-btn wb-focus-btn"
+            data-active={focus.current ? 'true' : undefined}
+            aria-label={focus.current ? '返回专注' : '自由专注'}
+            onClick={focus.free}
+          >
+            <Timer aria-hidden="true" />
+            <i className="wb-focus-dot" data-active={focus.current ? 'true' : undefined} aria-hidden="true" />
+          </button>
+        )}
         <a
           href={meLinks['me-layout'] + '?from=today'}
-          className="nav-icon-btn"
+          className="nav-icon-btn wb-layout-gear"
           aria-label="编辑首页"
         >
-          <Settings2 aria-hidden="true" />
+          <Settings aria-hidden="true" />
         </a>
         <ReminderBell />
         <a href={workbenchProfileLink} className="workbench-avatar" aria-label="打开个人资料">
@@ -82,6 +121,7 @@ export function WorkbenchHeader({
               <img
                 key={avatar}
                 src={avatar}
+                fetchPriority="high"
                 alt=""
                 onError={(event) => {
                   event.currentTarget.hidden = true;
@@ -110,7 +150,7 @@ function TaskRow({
 }) {
   const done = task.status === 'done';
   return (
-    <li className="workbench-task" data-tone={taskTone(task)} data-done={done || undefined}>
+    <li style={{'--pigment':task.tint??undefined} as React.CSSProperties} className="workbench-task wb-tile" data-arrangement="deadline" data-tone={taskTone(task)==='urgent'||task.urgency==='urgent'?'urgent':task.priority==='low'?'low':taskTone(task)} data-done={done || undefined}>
       {onToggle ? (
         <button
           type="button"
@@ -119,16 +159,17 @@ function TaskRow({
           aria-pressed={done}
           onClick={onToggle}
         >
-          <span>{done && <Check aria-hidden="true" />}</span>
+          <span>{done ? <ClipboardCheck aria-hidden="true"/> : <ClipboardList aria-hidden="true"/>}</span>
         </button>
       ) : (
         <span className="workbench-task-check" role="img" aria-label={done ? '已完成' : '未完成'}>
-          <span>{done && <Check aria-hidden="true" />}</span>
+          <span>{done ? <ClipboardCheck aria-hidden="true"/> : <ClipboardList aria-hidden="true"/>}</span>
         </span>
       )}
       <button type="button" className="workbench-row-button" onClick={onOpen}>
         <strong>{task.title}</strong>
         <span className="workbench-row-note">{context} <Priority task={task}/></span>
+        <ChevronRight className="wb-task-arrow" aria-hidden="true"/>
       </button>
     </li>
   );
@@ -137,6 +178,9 @@ function TaskRow({
 export function Workbench({
   session,
   statistics,
+  statsDetail,
+  statsOrigin,
+  statsDate,
   today,
   active,
   demoUid,
@@ -148,6 +192,9 @@ export function Workbench({
 }: {
   session?: DeepSeekSession | null;
   statistics?: boolean;
+  statsDetail?: StatsDetailKind;
+  statsOrigin?: 'today' | 'growth';
+  statsDate?: string;
   today: string;
   active: boolean;
   demoUid?: string;
@@ -161,9 +208,18 @@ export function Workbench({
   const storageKey = scopedDemoKey(`workbench:mobile-demo-tasks:${today}`, demoUid);
   const [taskChanges, setTaskChanges] = useState(() => readDemoTaskChanges(storageKey));
   const [list, setList] = useState<WorkbenchList | null>(null);
-  const [entry, setEntry] = useState<{ record: AgendaEntry; back?: WorkbenchList }>();
+  const [entry, setEntry] = useState<{
+    record: AgendaEntry;
+    back?: WorkbenchList;
+    onBack?: () => void;
+    backLabel?: string;
+  }>();
   const [notice, setNotice] = useState('');
+  const [visit, setVisit] = useState(0);
+  const wasActive = useRef(active);
   useLayoutEffect(() => {
+    if (active && !wasActive.current) setVisit((v) => v + 1);
+    wasActive.current = active;
     if (!active) {
       plan(false);
       setList(null);
@@ -198,25 +254,28 @@ export function Workbench({
   const [planning, plan] = useState(false);
   useEffect(() => {
     if (!active) return;
-    const update = () => {
-      if (!document.hidden) tick((n) => n + 1);
-    };
-    const timer = setInterval(update, 5000);
-    document.addEventListener('visibilitychange', update);
-    return () => {
-      clearInterval(timer);
+    let timer:number
+    const update=()=>{
+      window.clearTimeout(timer)
+      if(document.hidden)return
+      tick(n=>n+1)
+      timer=window.setTimeout(update,60000-Date.now()%60000+10)
+    }
+    update()
+    document.addEventListener('visibilitychange',update)
+    return ()=>{
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', update);
     };
   }, [active]);
   const now = new Date();
   const currentTime = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const { marks } = useReminders();
+  const { marks,open:openReminders } = useReminders();
   const tomorrowDate = addDays(today, 1);
-  const todaySchedules = data.schedules.filter(
-    (item) => onDay(item, today) && !['skip', 'cancel'].includes(marks[scheduleSlot(item)]),
-  );
+  const available=useMemo(()=>data.schedules.filter(item=>!['skip','cancel'].includes(marks[scheduleSlot(item)])),[data.schedules,marks])
+  const todaySchedules=useMemo(()=>available.filter(item=>!item.reminder&&onDay(item,today)),[available,today,marks])
   const { live, percent } = liveSchedule(demo ? [] : todaySchedules, now);
-  const upcoming =
+  const upcomingSchedule =
     live ??
     (demo
       ? todaySchedules.find(({ id, completed_at }) => id === sample.upcoming.id && !completed_at)
@@ -234,6 +293,10 @@ export function Workbench({
                       : '24:00'))) > currentTime,
           )
           .sort(compareSchedules)[0]);
+  const points=useMemo(()=>available.filter(s=>s.reminder&&!s.completed_at&&s.date===today&&marks[scheduleSlot(s)]!=='ignore').sort((a,b)=>a.start_time!.localeCompare(b.start_time!)),[available,today])
+  const due=points.filter(s=>s.start_time!<=currentTime)
+  const point=due.at(-1)??points[0]
+  const upcoming=!live&&point&&(due.length||!upcomingSchedule?.start_time||point.start_time!<=upcomingSchedule.start_time)?point:upcomingSchedule
   const deadlines = data.tasks
     .filter((item) => item.status !== 'done' && item.due_date)
     .sort((a, b) => a.due_date===b.due_date?priorityOrder(a,b):
@@ -261,11 +324,17 @@ export function Workbench({
     todaySchedules.map((s) => (s.date === today ? s : { ...s, date: today })),
     today,
   ).sort(priorityOrder);
+  const pendingTasks=tasks.filter(task=>task.status!=='done');
   const time = upcoming ? scheduleTime(upcoming) : '';
-  const canWrite = workspace.phase === 'ready' ? workspace.commit : undefined;
-  const showEntry = (record: AgendaEntry, back?: WorkbenchList) => setEntry({ record, back });
+  const canWrite = canCommitWorkspace(workspace) ? workspace.commit : undefined;
+  const showEntry = (
+    record: AgendaEntry,
+    back?: WorkbenchList,
+    onBack?: () => void,
+    backLabel?: string,
+  ) => setEntry({ record, back, onBack, backLabel });
 
-  const free = workspace.data || demo ? nextFreeSlot(todaySchedules, today, now) : null;
+  const free = workspace.data || demo ? nextFreeSlot(available, today, now) : null;
   const booked=new Set(todaySchedules.map(s=>s.task_id));
   const fit=free?data.tasks.filter(t=>t.status!=='done'&&!booked.has(t.id)&&t.estimated_minutes&&Number(t.estimated_minutes)<=free.minutes).sort(priorityOrder)[0]:undefined
   function taskContext(task: Task) {
@@ -308,12 +377,12 @@ export function Workbench({
       <button
         key={item.id}
         type="button"
-        className="workbench-deadline workbench-open"
-        data-tone={days < 0 ? 'urgent' : 'deadline'}
+        style={{'--pigment':item.tint??undefined} as React.CSSProperties} className="workbench-deadline workbench-open wb-tile" data-arrangement="deadline"
+        data-tone={days < 0 || taskTone(item)==='urgent'||item.urgency==='urgent' ? 'urgent' : 'deadline'}
         onClick={onOpen}
       >
         <time dateTime={date} aria-label={formatDate(date)} className="workbench-date-badge">
-          <span>{Number(date.slice(5, 7))} /</span>
+          <span>{Number(date.slice(5, 7))}月</span>
           <b>{date.slice(-2)}</b>
         </time>
         <span className="workbench-row-copy">
@@ -338,17 +407,95 @@ export function Workbench({
     }
   }
 
-  if (statistics) return <DayDetails day={today} events={todaySchedules} tasks={tasks} />;
+  const version=useGrowthData(active?demoUid:undefined,workspace.syncedAt);
+  const stamps=useMemo(()=>demoUid?completionDates(demoUid):{},[version,demoUid]);
+  const detailSheet = active && entry && (
+    <AgendaDetail
+      key={entry.record.item.id}
+      open={entry.record}
+      data={data}
+      allData={workspace.allData}
+      commit={canWrite}
+      demo={demo}
+      onDismiss={() => setEntry(undefined)}
+      onBack={entry.onBack ?? (entry.back ? () => setList(entry.back!) : undefined)}
+      backLabel={
+        entry.backLabel ?? (entry.back === 'deadlines' ? '返回截止列表' : '返回待办')
+      }
+      onEdit={onEdit}
+      onStages={onStages}
+      onPlans={onPlans}
+      onPlan={onPlan}
+      setNotice={setNotice}
+      toggleDemoSchedule={demo ? toggleDemoSchedule : undefined}
+      toggleDemoTask={demo ? toggleTask : undefined}
+    />
+  );
+  const readStatsDay = (day: string) => {
+    const events = data.schedules.filter(
+      (s) => !s.reminder&&onDay(s, day) && !['skip', 'cancel'].includes(marks[scheduleSlot(s)]),
+    );
+    const all = workspace.allData?.tasks ?? data.tasks;
+    return { events, tasks: statsTasks(all, events, day, stamps) };
+  };
+  if (statsDetail)
+    return (
+      <>
+        <ActivityDetailPage
+          kind={statsDetail}
+          day={statsDate ?? today}
+          today={today}
+          uid={demoUid}
+          version={version}
+          records={readStatsDay(statsDate ?? today)}
+          allData={workspace.allData ?? data}
+          onOpenSchedule={(item, back) =>
+            showEntry({ kind: 'schedule', item }, undefined, back, back ? '返回专注时段' : undefined)
+          }
+          onOpenTask={(item, back) =>
+            showEntry({ kind: 'deadline', item }, undefined, back, back ? '返回专注时段' : undefined)
+          }
+        />
+        {detailSheet}
+      </>
+    );
+  if (statistics)
+    return (
+      <>
+        <Activity
+          version={version}
+          uid={demoUid}
+          today={today}
+          initialDate={statsDate}
+          origin={statsOrigin}
+          allData={workspace.allData ?? data}
+          read={readStatsDay}
+        />
+        {detailSheet}
+      </>
+    );
   return (
     <div className="workbench-home">
       <header className="workbench-today">
         <h1>今天</h1>
-        <p className="workbench-demo-label" role="status">
-          {workspaceLabel(workspace)}
-        </p>
+        {workspace.retry ? (
+          <button
+            type="button"
+            className="workbench-demo-label workbench-sync-trigger"
+            data-pending={(workspace.pendingCount ?? 0) > 0 || undefined}
+            role="status"
+            onClick={() => workspace.retry?.()}
+          >
+            {workspaceLabel(workspace)}
+          </button>
+        ) : (
+          <p className="workbench-demo-label" role="status">
+            {workspaceLabel(workspace)}
+          </p>
+        )}
       </header>
 
-      <Dashboard
+      <Dashboard version={version}
         day={today}
         uid={demoUid}
         active={active}
@@ -356,18 +503,19 @@ export function Workbench({
         ready={!!workspace.data || demo}
         now={now}
         events={todaySchedules}
-        tasks={tasks}
+        tasks={statsTasks(workspace.allData?.tasks??data.tasks,todaySchedules,today,stamps)}
+        populated={{tasks: pendingTasks.length > 0, deadlines: deadlines.length > 0, projects: projects.length > 0}}
         upcoming={upcoming}
         live={!!live}
         tomorrow={data.schedules.filter(
           (s) =>
-            onDay(s, tomorrowDate) &&
+            !s.reminder&&onDay(s, tomorrowDate) &&
             !s.completed_at &&
             !['skip', 'cancel'].includes(marks[scheduleSlot(s)]),
         )}
         dueTomorrow={deadlines.filter((t) => t.due_date === tomorrowDate)}
         actions={{
-          brief:onPlan&&<button className="plan-now" onClick={()=>onPlan("请一键规划今天 "+today+" 的剩余时间，先读取今天的日程、任务与截止时间。先紧急再高优先级，参考预计耗时，保留 "+bufferMinutes()+" 分钟缓冲，避开已有安排，关联原任务，生成一份可批量确认的日程预览，不直接保存。")}><Sparkles/>规划今天</button>,
+          brief:onPlan&&<button className="plan-now" onClick={()=>onPlan('帮我把今天剩余时间安排好，生成日程预览')}><Sparkles/>规划今天</button>,
           tasks: tasks.length > 0 && (
             <button type="button" className="workbench-view-all" onClick={() => setList('todos')}>
               查看全部 <ChevronRight aria-hidden="true" />
@@ -387,31 +535,37 @@ export function Workbench({
         blocks={{
           next: (
             <section className="workbench-section">
-              <FlowSwap identity={(upcoming?.id ?? 'empty') + (live ? '-live' : '-next')}>
+              <FlowSwap identity={(upcoming?.id ?? 'empty') + (live ? '-live' : upcoming?.reminder&&due.length?'-due':'-next')}>
                 {upcoming ? (
                   <button
                     type="button"
                     className="workbench-next workbench-open"
-                    key={upcoming.id}
+                    key={upcoming.id} style={{'--pigment':upcoming.tint??undefined} as React.CSSProperties}
+                    data-arrangement="schedule" data-live={!!live||undefined}
+                    data-point={upcoming.reminder?(due.length?'待处理':upcoming.snoozed?'已稍后提醒':'待提醒'):undefined}
                     data-tone={live ? 'event' : 'work'}
                     onClick={() => showEntry({ kind: 'schedule', item: upcoming })}
                   >
+                    {upcoming.reminder&&<span className="wb-coffee"><PointBell size={22}/></span>}
                     <span className="workbench-next-copy">
-                      <span className="workbench-row-note">{time}</span>
+                      <span className="workbench-row-note">{upcoming.reminder&&'提醒事项 · '}{time}</span>
                       <strong>{upcoming.title}</strong>
                       {live && (
                         <span className="wb-live">
-                          <Meter live label="日程已进行" value={percent} />
+                          <Meter key={visit} live label="日程已进行" value={percent} />
                           {percent}%
                         </span>
                       )}
-                      <span className="workbench-row-note">{upcoming.notes}</span>
+                      {upcoming.notes&&<span className="workbench-row-note">{upcoming.notes}</span>}
                     </span>
                     <ChevronRight aria-hidden="true" />
                   </button>
                 ) : (
                   <p className="workbench-empty">今天没有待执行的日程</p>
                 )}
+                <FlowSwap identity={point&&live?point.id:due.length>1?'pending':'none'}>
+                {point&&live?<button style={{'--pigment':point.tint??undefined} as React.CSSProperties} className="point-strip" data-arrangement="schedule" data-point={due.length?'待处理':point?.snoozed?'已稍后提醒':'待提醒'} onClick={()=>due.length>1?openReminders():showEntry({kind:'schedule',item:point})}><PointBell size={16}/><strong>{point.start_time} · {point.title}</strong>{due.length>1&&<small>共 {due.length} 项</small>}<ChevronRight size={15}/></button>:due.length>1?<button className="point-strip" data-arrangement="schedule" data-point={due.length?'待处理':point?.snoozed?'已稍后提醒':'待提醒'} onClick={openReminders}>另有 {due.length-1} 项待处理提醒<ChevronRight size={15}/></button>:null}
+                </FlowSwap>
                 <FlowSwap identity={notice}>
                   {notice && (
                     <p className="workbench-detail-meta" role="status">
@@ -430,7 +584,7 @@ export function Workbench({
                 </span>
                 <span className="workbench-next-copy">
                   <strong>
-                    {free.start} – {free.end}
+                    {free.start} – {free.end==='24:00'?'次日 00:00':free.end}
                   </strong>
                   <span className="workbench-row-note">
                     可安排 {free.minutes >= 60 ? Math.floor(free.minutes / 60) + ' 小时 ' : ''}
@@ -443,9 +597,9 @@ export function Workbench({
           ),
           tasks: (
             <section className="workbench-section">
-              {tasks.length ? (
+              {pendingTasks.length ? (
                 <ul className="workbench-task-list">
-                  {taskRows(tasks.slice(0, 2), (item) => showEntry({ kind: 'deadline', item }))}
+                  {taskRows(pendingTasks.slice(0, 2), (item) => showEntry({ kind: 'deadline', item }))}
                 </ul>
               ) : (
                 <p className="workbench-empty">今天没有待办</p>
@@ -477,7 +631,7 @@ export function Workbench({
                         <span className="workbench-row-note">{percent}%</span>
                         <ChevronRight aria-hidden="true" />
                       </button>
-                      <Meter label={`${project.title}进度`} value={percent} />
+                      <Meter key={visit} label={`${project.title}进度`} value={percent} />
                     </div>
                   );
                 })
@@ -496,7 +650,7 @@ export function Workbench({
             ' · ' +
             free.start +
             ' – ' +
-            free.end +
+            (free.end==='24:00'?'次日 00:00':free.end) +
             (todaySchedules.some((s) => !s.completed_at && s.period === 'anytime')
               ? ' · 未扣除全天事项'
               : '')
@@ -524,7 +678,7 @@ export function Workbench({
                         ' ' +
                         free.start +
                         '–' +
-                        free.end +
+                        (free.end==='24:00'?'次日 00:00':free.end) +
                         ' 的空闲时间。请避开已有安排，给出可确认的日程草稿。',
                     ),
                   )
@@ -557,25 +711,7 @@ export function Workbench({
           }}
         </MobileSheet>
       )}
-      {active && entry && (
-        <AgendaDetail
-          key={entry.record.item.id}
-          open={entry.record}
-          data={data}
-          allData={workspace.allData}
-          commit={canWrite}
-          demo={demo}
-          onDismiss={() => setEntry(undefined)}
-          onBack={entry.back ? () => setList(entry.back!) : undefined}
-          backLabel={entry.back === 'deadlines' ? '返回截止列表' : '返回待办'}
-          onEdit={onEdit}
-          onStages={onStages}
-          onPlans={onPlans}
-          setNotice={setNotice}
-          toggleDemoSchedule={demo ? toggleDemoSchedule : undefined}
-          toggleDemoTask={demo ? toggleTask : undefined}
-        />
-      )}
+      {detailSheet}
     </div>
   );
 }

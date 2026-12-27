@@ -17,7 +17,7 @@ type TaskSchedulesChange = {
 };
 
 export type WorkspaceChange =
-  | { [K in Table]: { table: K; record: Tables[K]; expected?: string } }[Table]
+  | { [K in Table]: { table: K; record: Tables[K]; checkedScheduleVersions?:string; expected?: string } }[Table]
   | { table: Table; id: string; expected: string }
   | TaskSchedulesChange;
 
@@ -101,6 +101,7 @@ export function applyWorkspaceChanges(data: Data, changes: WorkspaceChange[]): D
     if (
       change.table === 'schedules' &&
       change.record.task_id &&
+      !(existing && 'task_id' in existing && existing.task_id === change.record.task_id) &&
       !activeData(next).tasks.some(({ id }) => id === change.record.task_id)
     )
       throw new Error('所选任务已删除或归档。');

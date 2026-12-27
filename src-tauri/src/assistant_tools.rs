@@ -19,6 +19,9 @@ pub fn definitions() -> Vec<Value> {
         "notes":{"type":"string","maxLength":20000,"description":"可选备注，未提供就省略；清空用空文本，不填null。"},
         "status":{"type":"string","enum":["todo","doing","done"]},
         "priority":{"type":"string","enum":["low","medium","high"]},
+        "urgency":nullable("仅任务：'urgent' 表示紧急优先，null 表示取消紧急。"),
+        "estimated_minutes":nullable("仅任务：预计耗时整数分钟字符串，如 '45'（1-10080）。"),
+        "tint":nullable("任务或日程自定义颜色 #RRGGBB 或 null。"),
         "due_date":nullable("仅任务截止，本地YYYY-MM-DD；用户未指定时省略，不能用执行日期充当截止日期。"),
         "due_time":nullable("仅任务具体截止时刻HH:mm，需有截止日期；未指定留空。"),
         "project_id":nullable("任务或阶段关联项目的真实UUID，或同组新建项目ref；独立任务为null。"),
@@ -26,10 +29,18 @@ pub fn definitions() -> Vec<Value> {
         "task_id":nullable("日程关联任务的真实UUID或同组ref，可选。"),
         "date":{"type":"string","description":"日程或事件的必填执行日期，本地YYYY-MM-DD；不能推测未明确的日期。"},
         "start_date":{"type":"string","description":"阶段必填开始日期YYYY-MM-DD。"},
-        "end_date":{"type":"string","description":"阶段必填结束日期YYYY-MM-DD，不早于开始日期。"},
+        "end_date":nullable("阶段必填结束日期YYYY-MM-DD；或精确跨天日程的可选结束日期（须晚于date，如22:33至次日00:33）。"),
         "period":{"type":"string","enum":["anytime","morning","afternoon","evening","exact"],"description":"日程时段；上午/下午/晚上用对应模糊时段，不能凭空分配小时。"},
-        "start_time":nullable("仅exact日程必填开始时刻HH:mm；模糊时段留空。"),
-        "end_time":nullable("仅exact日程可选结束时刻HH:mm，必须晚于开始；未指定留空。"),
+        "start_time":nullable("仅exact日程或提醒必填开始时刻HH:mm；模糊时段留空。"),
+        "end_time":nullable("仅exact普通日程可选结束时刻HH:mm；同日必须晚于开始，跨日配合end_date可小于开始；提醒事项必须为null。"),
+        "reminder":nullable("仅独立提醒事项：'once' 单次，或 '5'/'10'/'15'/'30'/'60' 持续提醒间隔分钟；普通日程为null。独立提醒不占用计划时长。"),
+        "repeat_stop":nullable("仅持续提醒结束规则：'1'/'3'/'5'/'done' 或截止时刻 HH:mm。"),
+        "snoozed":nullable("仅提醒：'yes' 表示稍后提醒，否则 null。"),
+        "series_id":nullable("重复日程系列UUID，可选。"),
+        "place":{"type":"string","maxLength":150,"description":"仅普通日程地点名称，可选，清空用空文本。"},
+        "address":{"type":"string","maxLength":400,"description":"仅普通日程详细地址，可选，清空用空文本。"},
+        "leave_minutes":nullable("仅普通日程提前出发分钟整数字符串（1-1440），如 '15'。"),
+        "alerts":nullable("仅普通日程提醒时间点逗号分隔（如 '15,5'、'0'、'-1'）；null表示使用默认规则。"),
         "completed_at":nullable("日程执行完成时间戳；新建默认未执行，留空。任务完成与日程执行独立。"),
         "kind":{"type":"string","enum":["event","rest"],"description":"仅事件：普通重要事件或休息日。"}
     }});
@@ -47,6 +58,10 @@ pub fn definitions() -> Vec<Value> {
         tool("replace_operation","仅用户明确说原方案不要了/作废之前方案并重新做时使用。以原组为底稿按patches/remove_keys/add_actions调整；未提及的手动内容保留。原子生成新操作并将旧操作标为已替换，旧组再也不能确认。新方案无效时旧组保持有效。只想重新看表单请用present_operation，不要先cancel再prepare。",json!({"id":string,"revision":{"type":"integer"},"title":string,"patches":{"type":"array","items":{"type":"object","properties":{"key":string,"fields":patch_fields,"shift_due_days":{"type":"integer"}},"required":["key"],"additionalProperties":false}},"remove_keys":strings,"add_actions":{"type":"array","items":action}}),vec!["id","revision"]),
         tool("set_operation_state","暂停、继续或取消本对话中的待确认操作，绝不保存业务记录。用户说先别动/暂停用paused；继续准备用pending；明确不要这组才cancelled。不可执行applied。",json!({"id":string,"revision":{"type":"integer"},"state":{"type":"string","enum":["paused","pending","cancelled"]}}),vec!["id","revision","state"]),
         tool("remember_intent","记录用户已经明确的当前目标和约束，跨轮/重启保留。只记简短意图，不把推测当事实。已有实体指代由查询结果自动记录，不必反复问。",json!({"summary":{"type":"string","maxLength":1600}}),vec!["summary"]),
+        tool("query_focus_and_stats","查询真实的专注记录（自动排除暂停时长，区分跨度与有效专注）、日/周/月/年统计、任务延期次数和项目实际专注投入。绝不编造专注分钟。",json!({"date_from":string,"date_to":string,"schedule_id":string}),vec!["date_from","date_to"]),
+        tool("query_memories","检索用户的长期记忆（已自动排除过期记忆），返回匹配和引用的记忆列表用于个性化回答。",json!({"search":string}),vec![]),
+        tool("save_memory","保存或更新一条非敏感的长期记忆（如习惯、偏好、长期目标、称呼），会检查重复和锁定保护。",json!({"category":{"type":"string","enum":["个人信息","学习习惯","工作偏好","作息规律","项目背景","特殊要求"]},"content":{"type":"string","minLength":2,"maxLength":1000},"expires_at":nullable("可选过期日期YYYY-MM-DD")}),vec!["category","content"]),
+        tool("log_or_adjust_focus","补录一条手动专注记录，或调整已有专注记录的标题/起止时间（保留原有暂停分段，不自动将暂停算作有效专注，除非restore_pauses=true）。需用户明确要求。",json!({"action":{"type":"string","enum":["create","adjust"]},"id":string,"title":string,"date":string,"start_time":string,"end_time":string,"end_date":string,"schedule_id":nullable("可选关联日程UUID"),"task_id":nullable("可选关联任务UUID"),"restore_pauses":{"type":"boolean"}}),vec!["action"]),
         tool("keep_operations","明确选择本轮不准备新操作、不改变已有操作。普通聊天、解释、只建议、要求保持不变，或必填信息存在实质歧义需澄清且无需查询时使用；即使没有待处理表单也可以使用。不读取业务数据，只读取本对话预览状态。不允许用它代替已经明确且信息足够的创建、修改、取消、暂停、继续、重新展示或替换请求，那些必须调用对应工具。",json!({}),vec![]),
     ]
 }
@@ -62,6 +77,10 @@ pub fn label(name: &str) -> &str {
         "replace_operation" => "替换原方案",
         "set_operation_state" => "更新操作状态",
         "remember_intent" => "记住本次要求",
+        "query_focus_and_stats" => "查询专注与统计",
+        "query_memories" => "检索长期记忆",
+        "save_memory" => "保存长期记忆",
+        "log_or_adjust_focus" => "记录或调整专注",
         "keep_operations" => "核对操作意图",
         _ => "未知工具",
     }
@@ -318,11 +337,20 @@ pub async fn execute(
         "keep_operations" => Ok(
             json!({"operations":ops::list(conn,conversation).await?.iter().filter(|op|["pending","paused"].contains(&text(op,"state"))).map(|op|json!({"id":op["id"],"title":op["title"],"state":op["state"],"revision":op["revision"]})).collect::<Vec<_>>(),"business_changes":false}),
         ),
-        "query_records" | "get_workload" if !read_local => {
+        "query_records" | "get_workload" | "query_focus_and_stats" if !read_local => {
             Err("当前未开启读取工作台，不能查询本地业务数据；可继续普通聊天或创建独立事项".into())
         }
         "query_records" => query(conn, conversation, args, today, now_time).await,
         "get_workload" => workload(conn, &args, today, now_time).await,
+        "query_focus_and_stats" => query_focus_stats(conn, &args, today).await,
+        "query_memories" => query_long_term_memories(conn, &args, today).await,
+        "save_memory" => save_long_term_memory(conn, &args).await,
+        "log_or_adjust_focus" => {
+            if !read_local {
+                return Err("补录或调整专注记录需要开启读取工作台权限".into());
+            }
+            log_or_adjust_focus(conn, &args).await
+        }
         "calculate_dates" => {
             let items = args["items"].as_array().ok_or("日期计算参数无效")?;
             if items.len() > 50 {
@@ -478,6 +506,253 @@ fn authorize(actions: &[Value], read_local: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+async fn query_focus_stats(
+    conn: &mut SqliteConnection,
+    args: &Value,
+    today: &str,
+) -> Result<Value> {
+    let from = ops::date(text(args, "date_from"))?;
+    let to = ops::date(text(args, "date_to"))?;
+    if to < from || (to - from).num_days() > 366 {
+        return Err("统计查询范围最多支持 366 天".into());
+    }
+    let from_str = from.format("%Y-%m-%d").to_string();
+    let to_str = to.format("%Y-%m-%d").to_string();
+    let sched_filter = args["schedule_id"].as_str().filter(|s| !s.is_empty());
+
+    let focus_rows = crate::v2_store::load_focus_rows(conn).await?;
+    let growth = crate::v2_store::load_growth_bundle(conn).await?;
+    let mut matched_sessions = Vec::new();
+    let mut total_effective_minutes = 0i64;
+    let mut total_paused_minutes = 0i64;
+    for r in focus_rows {
+        if let Some(sid) = sched_filter {
+            if r["scheduleId"].as_str() != Some(sid) {
+                continue;
+            }
+        }
+        let mins: i64 = r["minutes"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|m| {
+                        m["day"]
+                            .as_str()
+                            .is_some_and(|d| d >= from_str.as_str() && d <= to_str.as_str())
+                    })
+                    .filter_map(|m| m["minutes"].as_i64())
+                    .sum()
+            })
+            .unwrap_or(0);
+        if mins <= 0 {
+            continue;
+        }
+        let span_min = ((r["ended"].as_i64().unwrap_or(0) - r["started"].as_i64().unwrap_or(0))
+            / 60000)
+            .max(0);
+        let eff_min = (r["duration"].as_i64().unwrap_or(0) / 60000).max(0);
+        let paused_min = (span_min - eff_min).max(0);
+        total_effective_minutes += mins;
+        total_paused_minutes += paused_min;
+        matched_sessions.push(json!({
+            "id": r["id"],
+            "title": r["title"],
+            "schedule_id": r["scheduleId"],
+            "task_id": r["taskId"],
+            "effective_minutes": eff_min,
+            "range_effective_minutes": mins,
+            "span_minutes": span_min,
+            "paused_minutes": paused_min,
+            "source": r["source"],
+            "minutes_by_day": r["minutes"],
+        }));
+    }
+    let mut delays = 0i64;
+    if let Some(ledger) = growth["ledger"].as_object() {
+        for (d, val) in ledger {
+            if d.as_str() >= from_str.as_str() && d.as_str() <= to_str.as_str() {
+                delays += val["delays"].as_i64().unwrap_or(0);
+            }
+        }
+    }
+    let buffer_minutes: i64 =
+        sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key='ai-buffer-minutes'")
+            .fetch_optional(&mut *conn)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(10);
+    Ok(json!({
+        "date_from": from_str,
+        "date_to": to_str,
+        "today": today,
+        "session_count": matched_sessions.len(),
+        "total_effective_minutes": total_effective_minutes,
+        "total_paused_minutes": total_paused_minutes,
+        "task_deferrals": delays,
+        "buffer_minutes": buffer_minutes,
+        "sessions": matched_sessions.into_iter().take(50).collect::<Vec<_>>(),
+        "note": "effective_minutes 已严格排除暂停时长，请勿与 span_minutes 混淆。"
+    }))
+}
+
+async fn query_long_term_memories(
+    conn: &mut SqliteConnection,
+    args: &Value,
+    today: &str,
+) -> Result<Value> {
+    let search = args["search"].as_str().unwrap_or("").trim().to_lowercase();
+    let all = crate::v2_store::load_memories(conn).await?;
+    let active: Vec<Value> = all
+        .into_iter()
+        .filter(|m| {
+            m["expiresAt"]
+                .as_str()
+                .is_none_or(|exp| exp.is_empty() || exp >= today)
+        })
+        .filter(|m| {
+            search.is_empty()
+                || m["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&search)
+                || m["category"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&search)
+        })
+        .take(24)
+        .collect();
+    Ok(json!({
+        "count": active.len(),
+        "referenced_memories": active,
+    }))
+}
+
+async fn save_long_term_memory(conn: &mut SqliteConnection, args: &Value) -> Result<Value> {
+    let category = text(args, "category");
+    let content = text(args, "content").trim();
+    if content.chars().count() < 2 || content.chars().count() > 1000 {
+        return Err("记忆内容需为 2 至 1000 字".into());
+    }
+    let existing = crate::v2_store::load_memories(conn).await?;
+    let norm_new = content.to_lowercase().replace(' ', "");
+    if let Some(dup) = existing.iter().find(|m| {
+        m["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_lowercase()
+            .replace(' ', "")
+            == norm_new
+    }) {
+        return Ok(json!({"saved": false, "duplicate": true, "memory": dup}));
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = ops::stamp();
+    let expires = args["expires_at"].as_str().filter(|s| !s.is_empty());
+    sqlx::query(
+        "INSERT INTO assistant_memories(id,category,content,locked,expires_at,created_at,updated_at) VALUES (?,?,?,0,?,?,?)",
+    )
+    .bind(&id)
+    .bind(if category.is_empty() { "个人信息" } else { category })
+    .bind(content)
+    .bind(expires)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *conn)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(json!({
+        "saved": true,
+        "memory": {
+            "id": id,
+            "category": category,
+            "content": content,
+            "locked": false,
+            "expiresAt": expires,
+            "createdAt": now,
+            "updatedAt": now,
+        }
+    }))
+}
+
+async fn log_or_adjust_focus(conn: &mut SqliteConnection, args: &Value) -> Result<Value> {
+    let action = text(args, "action");
+    let parse_dt = |d: &str, hm: &str| -> Result<i64> {
+        let nd = ops::date(d)?;
+        let nt = chrono::NaiveTime::parse_from_str(hm, "%H:%M")
+            .map_err(|_| "时间格式无效，需 HH:mm".to_string())?;
+        let naive = nd.and_time(nt);
+        use chrono::TimeZone;
+        let local = chrono::Local
+            .from_local_datetime(&naive)
+            .single()
+            .or_else(|| chrono::Local.from_local_datetime(&naive).earliest())
+            .ok_or("无法解析本地日期时间")?;
+        Ok(local.timestamp_millis())
+    };
+    if action == "create" {
+        let d = text(args, "date");
+        let end_d = args["end_date"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(d);
+        let started = parse_dt(d, text(args, "start_time"))?;
+        let ended = parse_dt(end_d, text(args, "end_time"))?;
+        if ended <= started + 59_999 {
+            return Err("补录专注结束时间需至少晚于开始时间 1 分钟".into());
+        }
+        let duration = ended - started;
+        let mins = duration / 60_000;
+        let id = uuid::Uuid::new_v4().to_string();
+        let entry = json!({
+            "id": id,
+            "scheduleId": args["schedule_id"].as_str().unwrap_or(""),
+            "taskId": args["task_id"].as_str(),
+            "projectId": null,
+            "title": args["title"].as_str().filter(|s| !s.trim().is_empty()).unwrap_or("补录专注"),
+            "source": "manual",
+            "started": started,
+            "ended": ended,
+            "duration": duration,
+            "pausedMs": 0,
+            "segments": [[started, ended]],
+            "minutes": [{"day": d, "minutes": mins}],
+        });
+        crate::v2_store::upsert_focus_row(conn, &entry).await?;
+        return Ok(json!({"saved": true, "entry": entry}));
+    }
+    if action == "adjust" {
+        let id = text(args, "id");
+        let rows = crate::v2_store::load_focus_rows(conn).await?;
+        let mut entry = rows
+            .into_iter()
+            .find(|r| r["id"].as_str() == Some(id))
+            .ok_or("未找到该条专注记录")?;
+        if let Some(title) = args["title"].as_str().filter(|s| !s.trim().is_empty()) {
+            entry["title"] = json!(title.trim());
+        }
+        let restore_pauses = args["restore_pauses"].as_bool().unwrap_or(false);
+        if restore_pauses {
+            let s = entry["started"].as_i64().unwrap_or(0);
+            let e = entry["ended"].as_i64().unwrap_or(0);
+            let dur = (e - s).max(60_000);
+            entry["duration"] = json!(dur);
+            entry["pausedMs"] = json!(0);
+            entry["segments"] = json!([[s, e]]);
+            if let Some(day) = entry["minutes"][0]["day"].as_str() {
+                entry["minutes"] = json!([{"day": day, "minutes": dur / 60_000}]);
+            }
+        }
+        crate::v2_store::upsert_focus_row(conn, &entry).await?;
+        return Ok(json!({"saved": true, "entry": entry}));
+    }
+    Err("action 仅支持 create 或 adjust".into())
 }
 
 #[cfg(test)]

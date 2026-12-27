@@ -77,6 +77,7 @@ export function observeViewport() {
     const iosStandalone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
     root.toggleAttribute('data-ios-standalone', iosStandalone);
     const sample = readViewport();
+    if (root.hasAttribute('data-memory-viewport')) return;
     const appFrame = ensureAssistant(sample);
 
     const editing = isEditableElement(document.activeElement);
@@ -133,6 +134,7 @@ export function observeViewport() {
   };
   const onViewportChange = () => {
     // Counter native focus pan as soon as WebKit reports it. Height still updates once per frame.
+    if (root.hasAttribute('data-memory-viewport')) return;
     const sample = readViewport();
     if (ensureAssistant(sample))
       assistant?.keyboard.syncPan(sample, composerFocused(), isStandalone());

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import App from './App';
 import { Provider, errorMessage, useStore } from './state';
+import { V2Provider } from './v2-state';
 import { Welcome } from './components/Welcome';
 import { Titlebar } from './components/Titlebar';
 import { accountEntranceMs, appleEase, quickFadeMs, useMotionMode } from './components/motion';
@@ -210,7 +211,9 @@ export function AccountGate() {
           inert={covered}
         >
           <Provider key={profile.uid}>
-            <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
+            <V2Provider>
+              <App profile={profile} onProfileChange={setProfile} onLogout={logout} />
+            </V2Provider>
             <WorkspaceReady
               ready={() =>
                 setWorkspaceEntrance((current) => current ?? (mode === 'system' ? 'settled' : mode))

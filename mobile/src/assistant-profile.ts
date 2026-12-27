@@ -14,6 +14,7 @@ const meta = z.object({
   source: z.enum(['手动', '自动', '旧版']),
   created: z.string().optional(),
   used: z.string().optional(),
+  expires:z.iso.date().optional(),
   locked: z.boolean(),
 });
 export type MemoryMeta = z.infer<typeof meta>;
@@ -27,8 +28,18 @@ export function describe(p: Profile, text: string): MemoryMeta {
     }
   );
 }
-export function addFact(p: Profile, text: string): Profile {
-  if (p.items.includes(text)) return p;
+export function memoryKey(t:string){return t.normalize('NFKC').toLowerCase().replace(/[\s，。！？,!?；;]+/g,'').replace(/^请记住/,'')}
+export function memoryConflict(items:string[],text:string){
+ const subject=(s:string)=>memoryKey(s).match(/^(?:我的|我每天的|我)?(起床时间|睡觉时间|工作时间|称呼|默认语言|学习时间|姓名|学校|专业|生日|名字|偏好语言)(?:是|为|改为|改成|:)/)?.[1]
+ const k=subject(text)
+ return items.find(t=>memoryKey(t)!==memoryKey(text)&&((k&&subject(t)===k)||(/喜欢|习惯|需要|允许/.test(t)&&memoryKey(t).replace(/不(?=喜欢|习惯|需要|允许)/,'')===memoryKey(text).replace(/不(?=喜欢|习惯|需要|允许)/,''))))
+}
+export function addFact(
+  p: Profile,
+  text: string,
+  explicitCategory?: MemoryMeta['category'],
+): Profile {
+  if (p.items.some(t=>memoryKey(t)===memoryKey(text))) return p;
   // Only replace explicit, single-valued preferences with the same subject.
   const subject =
     /^(?:请记住[，,：:]?\s*)?((?:我的|我每天的)(?:起床时间|睡觉时间|工作时间|称呼|默认语言|学习时间))(?:是|为|改为|改成)/;
@@ -42,7 +53,13 @@ export function addFact(p: Profile, text: string): Profile {
       items: p.items.map((t) => (t === prev ? text : t)),
       meta: [
         ...(p.meta?.filter((m) => m.text !== prev) ?? []),
-        { ...meta, source: '自动', text, used: undefined },
+        {
+          ...meta,
+          source: '自动',
+          category: explicitCategory ?? meta.category,
+          text,
+          used: undefined,
+        },
       ],
     };
   }
@@ -56,23 +73,25 @@ export function addFact(p: Profile, text: string): Profile {
         source: '自动',
         created: new Date().toISOString(),
         locked: false,
-        category: /学习|阅读|复习/.test(text)
-          ? '学习习惯'
-          : /起床|睡|作息/.test(text)
-            ? '作息规律'
-            : /项目/.test(text)
-              ? '项目背景'
-              : /工作|会议/.test(text)
-                ? '工作偏好'
-                : /要求|默认|请记住/.test(text)
-                  ? '特殊要求'
-                  : '个人信息',
+        category:
+          explicitCategory ??
+          (/学习|阅读|复习/.test(text)
+            ? '学习习惯'
+            : /起床|睡|作息/.test(text)
+              ? '作息规律'
+              : /项目/.test(text)
+                ? '项目背景'
+                : /工作|会议/.test(text)
+                  ? '工作偏好'
+                  : /要求|默认|请记住/.test(text)
+                    ? '特殊要求'
+                    : '个人信息'),
       },
       ...(p.meta ?? []),
     ],
   };
 }
-const profile = z.object({
+export const profile = z.object({
   auto: z.boolean(),
   meta: z.array(meta).max(24).optional().catch(undefined),
   items: z.array(fact).max(24),
@@ -85,6 +104,15 @@ export function readProfile(key: string): Profile {
     return { auto: true, items: [] };
   }
 }
+export function isSafeMemoryProposal(text: string) {
+  return (
+    fact.safeParse(text).success &&
+    !/(密码|密钥|验证码|身份证|银行卡|病历|诊断|sk-|https?:\/\/|token|secret|@|\b\d{11}\b)/i.test(
+      text,
+    )
+  );
+}
+
 export function canRemember(text: string, prompt: string) {
   return (
     fact.safeParse(text).success &&
@@ -96,4 +124,24 @@ export function canRemember(text: string, prompt: string) {
       text,
     )
   );
+}
+
+// Memory is bounded by the profile schema (24 entries, 140 characters each).
+// Rank lexical hits first without discarding names or paraphrased questions.
+export function relevantProfile(items: string[], prompt: string) {
+  const query = prompt.normalize('NFKC').toLowerCase();
+  const grams = new Set(query.match(/[a-z0-9]+/g) ?? []);
+  for (let i = 0; i + 1 < query.length; i++) {
+    const pair = query.slice(i, i + 2);
+    if (/^[\p{Script=Han}]{2}$/u.test(pair)) grams.add(pair);
+  }
+  return items
+    .map((text) => {
+      const normalized = text.normalize('NFKC').toLowerCase();
+      const score = Array.from(grams).filter((term) => normalized.includes(term)).length;
+      return { text, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 24)
+    .map((row) => row.text);
 }

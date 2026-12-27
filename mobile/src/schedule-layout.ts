@@ -15,7 +15,7 @@ export type TimedItem =
   | { kind: 'schedule'; item: Schedule; start: number; end: number }
   | { kind: 'deadline'; item: Task; start: number; end: number };
 
-export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string,hour=pixelsPerHour) {
+export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string,hour=pixelsPerHour,compact=false) {
   const clockPixels=(t:number)=>t*hour/60;
   const entries: TimedItem[] = [];
   for (const item of schedules) {
@@ -51,7 +51,7 @@ export function layoutDay(schedules: Schedule[], tasks: Task[], day?:string,hour
     let lane = bounds.findIndex((bottom) => bottom <= top);
     if (lane === -1) lane = bounds.length;
     const bottom = top + Math.max(
-      entry.kind === 'schedule' ? scheduleCardHeight : hitHeight,
+      compact ? 19 : entry.kind === 'schedule' ? scheduleCardHeight : hitHeight,
       clockPixels(entry.end - entry.start),
     );
     bounds[lane] = bottom;

@@ -1,7 +1,7 @@
 {
   "name": "local-workbench",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run",
+    "test": "vitest run tests/",
     "test:cloud-rls": "node --test supabase/tests/workbench-rls.check.mjs supabase/tests/account-deletion.check.mjs",
     "test:desktop": "node scripts/ui-round3.mjs && node scripts/ui-round2-edge.mjs",
     "test:release": "node scripts/release-smoke.mjs",

@@ -9,7 +9,8 @@ import {
   type Table,
   type Tables,
 } from '../../src/domain/model';
-import { activeData, normalizeTitle } from '../../src/domain/records';
+import {calendarWorkspace} from './calendar-workspace';
+import { normalizeTitle } from '../../src/domain/records';
 import { applyWorkspaceChanges, type WorkspaceChange } from './workspace-edit';
 import type { WorkspaceSnapshot } from './cloud-workspace';
 
@@ -62,15 +63,16 @@ type Item = z.infer<typeof operationItem>;
 export const businessFields: Record<Table, readonly string[]> = {
   projects: ['title', 'notes'],
   stages: ['title', 'project_id', 'start_date', 'end_date'],
-  tasks: ['title', 'notes', 'status', 'priority','urgency','estimated_minutes', 'due_date', 'due_time', 'project_id', 'stage_id'],
+  tasks: ['title', 'notes', 'tint', 'status', 'priority','urgency','estimated_minutes', 'due_date', 'due_time', 'project_id', 'stage_id'],
   schedules: [
     'title',
     'notes',
-    'task_id','place','address','leave_minutes','alerts',
+    'tint','task_id','place','address','leave_minutes','alerts','reminder','repeat_stop',
     'date',
     'period',
     'start_time',
     'end_time',
+    'end_date',
     'completed_at',
   ],
   events: ['title', 'notes', 'date', 'kind'],
@@ -218,6 +220,7 @@ export function prepareOperation(
     };
     for (const [field, value] of Object.entries(fields)) {
       if (!businessFields[table].includes(field)) throw new Error(`该记录不支持字段 ${field}。`);
+      if(table==='schedules'&&field==='end_date'&&!value){delete next.end_date;continue}
       const related = value && relationFields.includes(field);
       if (related && !snapshot && !aliases.has(value))
         throw new Error('关联已有记录前需要查询工作台。');
@@ -229,19 +232,29 @@ export function prepareOperation(
       if (!next.due_date) throw new Error('该任务没有可顺延的截止日期。');
       next.due_date = addDays(next.due_date, shift_due_days);
     }
+    if (table === 'schedules' && action === 'create' && next.start_time && !fields.period)
+      next.period = 'exact';
     if (table === 'schedules' && action === 'create' && !next.title && next.task_id)
       next.title =
         created.get(next.task_id)?.title ?? data.tasks.find(({ id }) => id === next.task_id)?.title;
     if(table==='tasks'&&next.priority!=='high'&&next.urgency==='urgent'){
       if(fields.urgency==='urgent')next.priority='high';else next.urgency=null
     }
+    if(table==='schedules'&&next.reminder){
+      next.period='exact'
+      if(!next.alerts)next.alerts='0'
+      if(next.reminder==='once')next.repeat_stop=null
+      if(next.repeat_stop?.includes(':')&&next.start_time&&next.repeat_stop<=next.start_time)throw Error('停止时间应晚于提醒时间')
+      if(next.end_time||next.end_date)throw Error('提醒事项只设置时间点，不要设置结束时间。')
+    }
+    if(table==='schedules'&&(next.period!=='exact'||next.end_date===next.date))delete next.end_date;
     const after = schemas[table].parse(next);
     if (action === 'create') created.set(target, after);
     add(table, target, key, action, before, after);
   }
   if (items.length > 250) throw new Error('本组改动影响超过 250 条记录，请分批处理。');
   const result: Data = applyWorkspaceChanges(data, operationChanges(items));
-  const active = activeData(result);
+  const active = calendarWorkspace(result);
   guardAssistantTimes(operationChanges(items), active,data);
   for (const { table, action, id } of items) {
     if (action === 'restore' && !active[table].some((row) => row.id === id))

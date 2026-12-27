@@ -326,11 +326,107 @@ pub(crate) fn is_empty_document(document: &Value) -> bool {
         })
 }
 
+const LEGACY_V1_TABLES: &[(&str, &[&str])] = &[
+    (
+        "projects",
+        &[
+            "id",
+            "title",
+            "notes",
+            "archived_at",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "stages",
+        &[
+            "id",
+            "project_id",
+            "title",
+            "start_date",
+            "end_date",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "tasks",
+        &[
+            "id",
+            "project_id",
+            "stage_id",
+            "title",
+            "notes",
+            "priority",
+            "status",
+            "due_date",
+            "due_time",
+            "completed_at",
+            "archived_at",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "schedules",
+        &[
+            "id",
+            "title",
+            "notes",
+            "date",
+            "period",
+            "start_time",
+            "end_time",
+            "task_id",
+            "completed_at",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "events",
+        &[
+            "id",
+            "title",
+            "date",
+            "kind",
+            "notes",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+];
+
+fn legacy_v1_hash(document: &Value) -> Result<String> {
+    let mut projected = json!({});
+    for (table, fields) in LEGACY_V1_TABLES {
+        let rows = document[*table]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        projected[*table] = Value::Array(
+            rows.iter()
+                .map(|row| {
+                    let mut record = json!({});
+                    for field in *fields {
+                        record[*field] = row[*field].clone();
+                    }
+                    record
+                })
+                .collect(),
+        );
+    }
+    document_hash(&projected)
+}
+
 fn may_pull(state: &SyncState, document: &Value, hash: &str) -> bool {
-    state
-        .saved
-        .as_ref()
-        .map_or_else(|| is_empty_document(document), |saved| saved.hash == hash)
+    state.saved.as_ref().map_or_else(
+        || is_empty_document(document),
+        |saved| {
+            saved.hash == hash || legacy_v1_hash(document).is_ok_and(|legacy| saved.hash == legacy)
+        },
+    )
 }
 
 #[tauri::command]
@@ -381,12 +477,182 @@ struct LocalWorkspace {
     pull_cursor: Option<PullCursor>,
 }
 
+fn part_id(id: &str, count: usize, index: usize) -> String {
+    format!("{}8{}{:03x}{:03x}", &id[..14], &id[15..30], count, index)
+}
+
+fn add_days_ymd(date: &str, days: i64) -> Option<String> {
+    let d = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let next = d.checked_add_signed(chrono::Duration::days(days))?;
+    Some(next.format("%Y-%m-%d").to_string())
+}
+
+pub(crate) fn split_spans(rows: &[Value]) -> Result<Vec<Value>> {
+    let mut ids: std::collections::HashSet<String> = rows
+        .iter()
+        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect();
+    let mut out = Vec::with_capacity(rows.len());
+    for s in rows {
+        let Some(end_date) = s
+            .get("end_date")
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+        else {
+            let mut clean = s.clone();
+            if let Some(obj) = clean.as_object_mut() {
+                obj.remove("end_date");
+            }
+            out.push(clean);
+            continue;
+        };
+        let id = s["id"].as_str().unwrap_or("");
+        if id.len() < 36 || id.as_bytes()[14] == b'8' {
+            return Err("此分段已单独修改，请新建跨天日程".into());
+        }
+        let date = s["date"].as_str().unwrap_or("");
+        let d0 = chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .map_err(|_| "跨天日程开始日期无效")?;
+        let d1 = chrono::NaiveDate::parse_from_str(end_date, "%Y-%m-%d")
+            .map_err(|_| "跨天日程结束日期无效")?;
+        let count = (d1 - d0).num_days();
+        if count < 1 || count > 366 {
+            return Err("单条跨天日程最长支持 366 天".into());
+        }
+        let count = count as usize;
+        let end_time = s["end_time"].as_str();
+        for index in 0..=count {
+            let mut row = s.clone();
+            if let Some(obj) = row.as_object_mut() {
+                obj.remove("end_date");
+            }
+            let pid = if index == 0 {
+                id.to_owned()
+            } else {
+                let p = part_id(id, count, index);
+                if !ids.insert(p.clone()) {
+                    return Err("跨天日程已发生变更，请重新核对".into());
+                }
+                p
+            };
+            row["id"] = json!(pid);
+            row["date"] = json!(add_days_ymd(date, index as i64).ok_or("跨天日期计算失败")?);
+            row["start_time"] = if index == 0 {
+                s["start_time"].clone()
+            } else {
+                json!("00:00")
+            };
+            row["end_time"] = if index == count && end_time != Some("00:00") {
+                s["end_time"].clone()
+            } else {
+                Value::Null
+            };
+            out.push(row);
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn join_spans(rows: &[Value]) -> Vec<Value> {
+    let mut by_id = std::collections::HashMap::<&str, &Value>::new();
+    let mut starts = std::collections::HashMap::<String, usize>::new();
+    for s in rows {
+        if let Some(id) = s["id"].as_str() {
+            by_id.insert(id, s);
+            if id.len() == 36 && id.as_bytes()[14] == b'8' && id.ends_with("001") {
+                if let Ok(count) = usize::from_str_radix(&id[30..33], 16) {
+                    starts.insert(id[..30].to_owned(), count);
+                }
+            }
+        }
+    }
+    if starts.is_empty() {
+        return rows.to_vec();
+    }
+    let mut used = std::collections::HashSet::<String>::new();
+    let mut joined = std::collections::HashMap::<String, Value>::new();
+    for s in rows {
+        let id = s["id"].as_str().unwrap_or("");
+        if s["period"].as_str() != Some("exact")
+            || !s["end_time"].is_null()
+            || id.len() != 36
+            || id.as_bytes()[14] == b'8'
+        {
+            continue;
+        }
+        let prefix = part_id(id, 0, 0);
+        let Some(&count) = starts.get(&prefix[..30]) else {
+            continue;
+        };
+        if count == 0 || count > 366 {
+            continue;
+        }
+        let date = s["date"].as_str().unwrap_or("");
+        let mut parts = Vec::with_capacity(count);
+        for i in 1..=count {
+            let pid = part_id(id, count, i);
+            let Some(&p) = by_id.get(pid.as_str()) else {
+                break;
+            };
+            let expected_date = add_days_ymd(date, i as i64).unwrap_or_default();
+            if used.contains(&pid)
+                || p["date"].as_str() != Some(expected_date.as_str())
+                || p["start_time"].as_str() != Some("00:00")
+                || p["period"].as_str() != Some("exact")
+                || (i < count && !p["end_time"].is_null())
+                || p["title"] != s["title"]
+                || p["notes"] != s["notes"]
+                || p["created_at"] != s["created_at"]
+                || p["updated_at"] != s["updated_at"]
+                || p["task_id"] != s["task_id"]
+                || p["completed_at"] != s["completed_at"]
+            {
+                break;
+            }
+            parts.push(p);
+        }
+        if parts.len() != count {
+            continue;
+        }
+        let last = parts[count - 1];
+        for p in &parts {
+            if let Some(pid) = p["id"].as_str() {
+                used.insert(pid.to_owned());
+            }
+        }
+        let mut merged = s.clone();
+        merged["end_date"] = last["date"].clone();
+        merged["end_time"] = if last["end_time"].is_null() {
+            json!("00:00")
+        } else {
+            last["end_time"].clone()
+        };
+        joined.insert(id.to_owned(), merged);
+    }
+    rows.iter()
+        .filter(|s| !s["id"].as_str().is_some_and(|id| used.contains(id)))
+        .map(|s| {
+            s["id"]
+                .as_str()
+                .and_then(|id| joined.get(id))
+                .cloned()
+                .unwrap_or_else(|| s.clone())
+        })
+        .collect()
+}
+
 async fn local_document(dir: &Path) -> Result<Option<LocalWorkspace>> {
     let mut conn = crate::workspace::open(&dir.join("workbench.db"), false, true).await?;
     let mut tx = conn.begin().await.map_err(|_| "无法读取工作台数据")?;
-    let document = crate::assistant_operations::load(&mut tx).await?;
+    let mut document = crate::assistant_operations::load(&mut tx).await?;
     if crate::sample_backup(&mut tx).await?.is_some() || crate::has_sample_records(&document) {
         return Ok(None);
+    }
+    // Split cross-day schedules into cloud-compatible per-day rows with UUIDv8 continuation IDs.
+    if let Some(schedules) = document["schedules"].as_array() {
+        let mut split = split_spans(schedules)?;
+        split.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        document["schedules"] = Value::Array(split);
     }
     let cursor: Option<String> = sqlx::query_scalar("SELECT value FROM settings WHERE key=?")
         .bind(PULL_CURSOR)
@@ -457,7 +723,14 @@ async fn pull(
                 .map(|row| {
                     let mut record = json!({});
                     for field in *fields {
-                        record[*field] = row[*field].clone();
+                        if *table == "schedules" && *field == "end_date" && row[*field].is_null() {
+                            continue;
+                        }
+                        if *table == "schedules" && matches!(*field, "place" | "address") {
+                            record[*field] = json!(row[*field].as_str().unwrap_or(""));
+                        } else {
+                            record[*field] = row[*field].clone();
+                        }
                     }
                     record
                 })
@@ -467,10 +740,17 @@ async fn pull(
     if crate::has_sample_records(&normalized) {
         return Err("检测到旧版上传的示例快照，自动同步已暂停".into());
     }
+    let mut joined_for_db = normalized.clone();
+    if let Some(schedules) = normalized["schedules"].as_array() {
+        joined_for_db["schedules"] = Value::Array(join_spans(schedules));
+    }
+    joined_for_db["format"] = json!("local-workbench");
+    joined_for_db["version"] = json!(1);
     for (table, _) in crate::TABLES {
-        for row in crate::assistant_operations::rows(&normalized, table) {
-            crate::assistant_operations::validate_workspace(table, row, &normalized)
-                .map_err(|_| invalid)?;
+        for row in crate::assistant_operations::rows(&joined_for_db, table) {
+            crate::assistant_operations::validate_workspace(table, row, &joined_for_db).map_err(
+                |reason| format!("云端快照校验未通过（{table}）：{reason}；本地数据已保留"),
+            )?;
         }
     }
     let hash = document_hash(&normalized)?;
@@ -483,10 +763,16 @@ async fn pull(
     if crate::sample_backup(&mut tx).await?.is_some() || crate::has_sample_records(&local) {
         return Ok(state.status("sample"));
     }
-    let local_hash = document_hash(&local)?;
+    let mut local_for_hash = local.clone();
+    if let Some(schedules) = local_for_hash["schedules"].as_array() {
+        let mut split = split_spans(schedules).map_err(|_| invalid)?;
+        split.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+        local_for_hash["schedules"] = Value::Array(split);
+    }
+    let local_hash = document_hash(&local_for_hash)?;
     let changed = local_hash != hash;
     if changed {
-        if !may_pull(state, &local, &local_hash) {
+        if !may_pull(state, &local_for_hash, &local_hash) {
             return Err(CONFLICT.into());
         }
         if !is_empty_document(&local) {
@@ -496,7 +782,7 @@ async fn pull(
             crate::save_restore_backup(&account.dir, &local)
                 .map_err(|_| "无法备份本地工作台，已暂停读取云端数据")?;
         }
-        crate::replace_rows(&mut tx, &incoming)
+        crate::replace_rows(&mut tx, &joined_for_db)
             .await
             .map_err(|_| invalid)?;
     }
@@ -518,6 +804,7 @@ async fn pull(
     tx.commit().await.map_err(|_| invalid)?;
     state.saved = Some(cursor.saved);
     state.pending = None;
+    state.persist(&account.dir)?;
     let mut status = state.status("ready");
     status.local_changed = changed;
     Ok(status)
@@ -617,7 +904,17 @@ async fn synchronize(
         None if is_empty_document(&document) => return Ok(state.status("ready")),
         _ => {}
     }
-    if state.pending.is_none() && state.saved.as_ref().is_some_and(|value| value.hash == hash) {
+    if state.pending.is_none()
+        && state.saved.as_ref().is_some_and(|value| {
+            value.hash == hash || legacy_v1_hash(&document).is_ok_and(|legacy| value.hash == legacy)
+        })
+    {
+        if let Some(saved) = state.saved.as_mut() {
+            if saved.hash != hash {
+                saved.hash = hash;
+                let _ = state.persist(&account.dir);
+            }
+        }
         return Ok(state.status("ready"));
     }
     if !state
@@ -702,6 +999,107 @@ pub async fn cloud_sync_upload(app: tauri::AppHandle, session: String) -> Result
         .await;
     }
     outcome
+}
+
+#[tauri::command]
+pub async fn cloud_sync_resolve(
+    app: tauri::AppHandle,
+    session: String,
+    choice: String,
+) -> Result<SyncStatus> {
+    if !matches!(choice.as_str(), "local" | "remote") {
+        return Err("请选择保留本地或保留云端".into());
+    }
+    let account = accounts::lease(&app, &session).await?;
+    let service = app.state::<CloudSync>();
+    let _operation = service.1.lock().await;
+    let Some(target) = target(&account)? else {
+        return Ok(unavailable());
+    };
+    let mut state = SyncState::load(&account.dir, &target.scope)?;
+    let cloud = Cloud::load()?;
+    let token = service
+        .ensure_access_token(&app, &account, &cloud, &target.link.cloud_user_id)
+        .await?;
+    let response = cloud_accounts::send(
+        cloud
+            .request(
+                Method::GET,
+                "/rest/v1/workbench_workspace_snapshots",
+                Some(&token),
+            )
+            .query(&[
+                ("owner_id", format!("eq.{}", target.link.cloud_user_id)),
+                ("select", "revision,write_id,synced_at".into()),
+            ]),
+    )
+    .await?;
+    let mut remote: Vec<Receipt> = cloud_accounts::read(response).await?;
+    let Some(receipt) = remote.pop() else {
+        return synchronize(&app, &account, &service).await;
+    };
+    let Some(LocalWorkspace { document, hash, .. }) = local_document(&account.dir).await? else {
+        return Ok(state.status("sample"));
+    };
+    // Always save a safety backup of local state before resolving any conflict.
+    if !is_empty_document(&document) {
+        let mut backup = document.clone();
+        backup["format"] = json!("local-workbench");
+        backup["version"] = json!(1);
+        backup["exported_at"] = json!(chrono::Utc::now().to_rfc3339());
+        let _ = crate::save_restore_backup(&account.dir, &backup);
+    }
+    if choice == "remote" {
+        // Force pull remote by aligning saved hash with local_hash so may_pull accepts it.
+        state.saved = Some(SyncedVersion {
+            revision: 0,
+            write_id: receipt.write_id.clone(),
+            hash,
+            synced_at: receipt.synced_at.clone(),
+        });
+        state.pending = None;
+        let status = pull(&account, &cloud, &token, &target, &mut state, &receipt).await?;
+        state.persist(&account.dir)?;
+        return Ok(status);
+    }
+    // choice == "local": publish local on top of current remote revision.
+    let write_id = Uuid::new_v4().to_string();
+    state.saved = Some(SyncedVersion {
+        revision: receipt.revision,
+        write_id: receipt.write_id,
+        hash: String::new(),
+        synced_at: receipt.synced_at,
+    });
+    state.pending = Some(PendingWrite {
+        write_id: write_id.clone(),
+        hash,
+    });
+    state.persist(&account.dir)?;
+    let response = cloud_accounts::send(
+        cloud
+            .request(
+                Method::POST,
+                "/rest/v1/rpc/workbench_publish_workspace",
+                Some(&token),
+            )
+            .json(&json!({
+                "source_id": target.link.local_user_id,
+                "base_revision": state.revision(),
+                "submission_id": write_id,
+                "document": document,
+            })),
+    )
+    .await?;
+    if !response.status().is_success() {
+        return Err("冲突解决上传失败，请稍后重试".into());
+    }
+    let mut result: Vec<Receipt> = cloud_accounts::read(response).await?;
+    if result.len() != 1 {
+        return Err("云端未返回有效同步版本".into());
+    }
+    state.acknowledge(result.remove(0))?;
+    state.persist(&account.dir)?;
+    Ok(state.status("ready"))
 }
 
 #[tauri::command]
@@ -863,9 +1261,12 @@ mod tests {
                 "start_date":date, "end_date":date, "created_at":timestamp, "updated_at":timestamp}],
             "tasks": [{"id":task, "project_id":project, "stage_id":stage, "title":"Phone task",
                 "notes":"", "status":"todo", "priority":"high", "due_date":date, "due_time":"13:30",
+                "tint":"#2f5d8a", "urgency":"urgent", "estimated_minutes":"45",
                 "created_at":timestamp, "updated_at":timestamp, "archived_at":null}],
             "schedules": [{"id":schedule, "task_id":task, "title":"Phone schedule", "notes":"",
-                "date":date, "period":"exact", "start_time":"11:00", "end_time":"12:00",
+                "date":date, "end_date":null, "period":"exact", "start_time":"11:00", "end_time":"12:00",
+                "reminder":null, "tint":"#2e8b7a", "series_id":null, "repeat_stop":null, "snoozed":null,
+                "place":"图书馆", "address":"二楼自习区", "leave_minutes":"15", "alerts":"15,5",
                 "created_at":timestamp, "updated_at":timestamp, "completed_at":timestamp}],
             "events": [{"id":event, "title":"Day off", "notes":"", "kind":"rest", "date":date,
                 "created_at":timestamp, "updated_at":timestamp}]
@@ -886,9 +1287,106 @@ mod tests {
             }
             if revision == 1 {
                 assert_eq!(local["tasks"][0]["status"], "todo");
+                assert_eq!(local["tasks"][0]["urgency"], "urgent");
+                assert_eq!(local["tasks"][0]["estimated_minutes"], "45");
+                assert_eq!(local["schedules"][0]["place"], "图书馆");
+                assert_eq!(local["schedules"][0]["leave_minutes"], "15");
                 snapshot["tasks"] = json!([]);
                 snapshot["schedules"] = json!([]);
             }
         }
+    }
+
+    #[test]
+    fn split_and_join_spans_round_trip_cross_day_schedules() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let ts = "2026-12-25T10:00:00.000Z";
+        let cross = json!({
+            "id": id,
+            "task_id": null,
+            "title": "计网夜读",
+            "date": "2026-12-25",
+            "end_date": "2026-12-26",
+            "period": "exact",
+            "start_time": "22:33",
+            "end_time": "00:33",
+            "notes": "复习传输层",
+            "created_at": ts,
+            "updated_at": ts,
+            "completed_at": null,
+            "reminder": null,
+            "tint": "#2f5d8a",
+            "series_id": null,
+            "repeat_stop": null,
+            "snoozed": null,
+            "place": "宿舍",
+            "address": "",
+            "leave_minutes": null,
+            "alerts": "15"
+        });
+        let split = split_spans(&[cross]).unwrap();
+        assert_eq!(split.len(), 2);
+        assert!(split[0].get("end_date").is_none());
+        assert_eq!(split[0]["date"], "2026-12-25");
+        assert_eq!(split[0]["start_time"], "22:33");
+        assert!(split[0]["end_time"].is_null());
+        assert_eq!(split[1]["date"], "2026-12-26");
+        assert_eq!(split[1]["start_time"], "00:00");
+        assert_eq!(split[1]["end_time"], "00:33");
+        let joined = join_spans(&split);
+        assert_eq!(joined.len(), 1);
+        assert_eq!(joined[0]["id"], id);
+        assert_eq!(joined[0]["end_date"], "2026-12-26");
+        assert_eq!(joined[0]["end_time"], "00:33");
+        assert_eq!(joined[0]["place"], "宿舍");
+    }
+
+    #[test]
+    fn v1_saved_hash_allows_pull_after_v2_column_upgrade_without_false_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = "2026-12-09T09:20:44.000Z";
+        let v2_doc = json!({
+            "projects": [],
+            "stages": [],
+            "tasks": [{
+                "id": "11111111-1111-4111-8111-111111111111",
+                "project_id": null,
+                "stage_id": null,
+                "title": "旧版任务",
+                "notes": "",
+                "priority": "medium",
+                "status": "todo",
+                "due_date": null,
+                "due_time": null,
+                "completed_at": null,
+                "archived_at": null,
+                "created_at": ts,
+                "updated_at": ts,
+                "tint": null,
+                "urgency": null,
+                "estimated_minutes": null
+            }],
+            "schedules": [],
+            "events": []
+        });
+        let v1_hash = legacy_v1_hash(&v2_doc).unwrap();
+        let v2_hash = document_hash(&v2_doc).unwrap();
+        assert_ne!(v1_hash, v2_hash);
+
+        let mut state = SyncState::load(dir.path(), "scope").unwrap();
+        state.saved = Some(SyncedVersion {
+            revision: 10,
+            write_id: "w1".into(),
+            hash: v1_hash,
+            synced_at: ts.into(),
+        });
+        // Upgrading schema alone must NOT look like a local conflicting edit.
+        assert!(may_pull(&state, &v2_doc, &v2_hash));
+
+        // Real local edits still trigger conflict protection.
+        let mut edited = v2_doc.clone();
+        edited["tasks"][0]["title"] = json!("本地已修改标题");
+        let edited_hash = document_hash(&edited).unwrap();
+        assert!(!may_pull(&state, &edited, &edited_hash));
     }
 }

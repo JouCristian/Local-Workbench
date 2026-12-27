@@ -46,6 +46,9 @@ test('independent task and schedule, last stage and archive', () => {
     ['s'],
   );
   d.projects[0].archived_at = 'now';
+  d.tasks[0].status = 'todo';
+  assert.deepEqual(at('24:00', d).map(x=>x.id), ['s']);
+  d.schedules[0].completed_at = 'now';
   assert.equal(at('24:00', d).length, 0);
 });
 

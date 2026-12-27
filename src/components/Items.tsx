@@ -2,9 +2,25 @@ import { uniqueSchedules } from '../domain/records';
 import { localDate, compareSchedules } from '../domain/dates';
 import { useEffect, useState, type ReactNode } from 'react';
 import { motion } from 'motion/react';
-import { CalendarPlus, Check, Flag, Moon, Archive, ArchiveRestore } from 'lucide-react';
+import {
+  CalendarPlus,
+  Check,
+  Flag,
+  Moon,
+  Archive,
+  ArchiveRestore,
+  Flame,
+  Clock,
+  Play,
+  Sparkles,
+  Trash2,
+  Pencil,
+} from 'lucide-react';
 import { useMotionPreference } from './motion';
 import { useStore } from '../state';
+import { useV2 } from '../v2-state';
+import { ContextMenu, type ContextMenuItem } from './ActionFeedback';
+import { formatMinutesLabel } from '../domain/v2-planning';
 import { deadline, formatDate, formatDateTime, projectStyle } from '../presentation/view';
 import { priorityLabels, type Task, type Schedule, type CalendarEvent } from '../domain/model';
 import { scheduleTime } from '../domain/dates';
@@ -125,9 +141,11 @@ export function TaskRow({
   variant?: 'task' | 'deadline' | 'archived';
   now?: Date;
 }) {
-  const { data, archive, busy } = useStore();
+  const { data, archive, remove, toggle, busy } = useStore();
+  const { launchFocus, openAiWithContext } = useV2();
   const reduced = useMotionPreference();
   const [intent, setIntent] = useState<boolean | null>(null);
+  const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const done = task.status === 'done' || intent === true;
   useEffect(() => {
     if (intent !== null && (task.status === 'done') === intent) setIntent(null);
@@ -143,7 +161,67 @@ export function TaskRow({
   ]
     .filter(Boolean)
     .join(' · ');
+  const menuItems: ContextMenuItem[] = [
+    {
+      id: 'edit',
+      label: '编辑任务',
+      icon: <Pencil size={14} />,
+      onSelect: () => edit({ table: 'tasks', record: task }),
+    },
+    {
+      id: 'schedules',
+      label: `关联日程 (${plans.length})`,
+      icon: <CalendarPlus size={14} />,
+      onSelect: () =>
+        edit({
+          table: 'schedules',
+          mode: 'task-schedules',
+          defaults: { task_id: task.id, title: task.title },
+        }),
+    },
+    {
+      id: 'focus',
+      label: '开始专注',
+      icon: <Play size={14} />,
+      onSelect: () =>
+        launchFocus({ taskId: task.id, projectId: task.project_id, title: task.title }),
+    },
+    {
+      id: 'toggle',
+      label: done ? '重新打开' : '标记完成',
+      icon: <Check size={14} />,
+      onSelect: () => void toggle(task),
+    },
+    {
+      id: 'ai',
+      label: '向 AI 询问此任务',
+      icon: <Sparkles size={14} />,
+      divider: true,
+      onSelect: () =>
+        openAiWithContext({
+          kind: 'task',
+          id: task.id,
+          title: task.title,
+          summary: `任务「${task.title}」，状态 ${done ? '已完成' : task.status}，优先级 ${task.urgency === 'urgent' ? '紧急' : priorityLabels[task.priority]}${task.due_date ? `，截止 ${task.due_date}` : ''}`,
+        }),
+    },
+    {
+      id: 'archive',
+      label: variant === 'archived' ? '恢复任务' : '归档任务',
+      icon: variant === 'archived' ? <ArchiveRestore size={14} /> : <Archive size={14} />,
+      onSelect: () => void archive('tasks', task.id, variant !== 'archived'),
+    },
+    {
+      id: 'delete',
+      label: '永久删除',
+      icon: <Trash2 size={14} />,
+      danger: true,
+      divider: true,
+      onSelect: () => void remove('tasks', task.id),
+    },
+  ];
   return (
+    <>
     <motion.div
       initial={false}
       animate={{ opacity: selection ? 1 : done ? 0.65 : 1 }}
@@ -153,7 +231,23 @@ export function TaskRow({
       data-selected={selection?.selectedIds.has(task.id) || undefined}
       data-task-id={task.id}
       data-project={task.project_id ?? undefined}
-      style={projectStyle(data.projects, task.project_id)}
+      draggable={!selection && variant !== 'archived'}
+      onDragStart={(e) => {
+        const dt = (e as unknown as { dataTransfer?: DataTransfer }).dataTransfer;
+        if (dt) {
+          dt.setData('text/workbench-task-id', task.id);
+          dt.effectAllowed = 'copy';
+        }
+      }}
+      onContextMenu={(e) => {
+        if (selection) return;
+        e.preventDefault();
+        setMenuPos({ x: e.clientX, y: e.clientY });
+      }}
+      style={{
+        ...projectStyle(data.projects, task.project_id),
+        ...(task.tint ? { borderLeft: `3px solid ${task.tint}` } : {}),
+      }}
     >
       {selection ? (
         <button
@@ -189,12 +283,24 @@ export function TaskRow({
       </button>
       {variant === 'task' && (
         <>
+          {task.tint && <span className="tint-dot" style={{ background: task.tint }} />}
           {context && project && <span className="task-project-label">{project.title}</span>}
           {!done && task.status === 'doing' && <span className="status-label">进行中</span>}
           {done && <span className="status-label completed-label">已完成</span>}
-          {task.priority !== 'medium' && (
-            <span className={`priority-label priority-${task.priority}`}>
-              {priorityLabels[task.priority]}优先级
+          {task.urgency === 'urgent' ? (
+            <span className="urgent-pill">
+              <Flame size={11} /> 紧急
+            </span>
+          ) : (
+            task.priority !== 'medium' && (
+              <span className={`priority-label priority-${task.priority}`}>
+                {priorityLabels[task.priority]}优先级
+              </span>
+            )
+          )}
+          {task.estimated_minutes && (
+            <span className="estimate-pill">
+              <Clock size={11} /> {formatMinutesLabel(Number(task.estimated_minutes))}
             </span>
           )}
         </>
@@ -245,6 +351,8 @@ export function TaskRow({
         </button>
       )}
     </motion.div>
+    <ContextMenu position={menuPos} items={menuItems} close={() => setMenuPos(null)} />
+    </>
   );
 }
 export function ScheduleRow({

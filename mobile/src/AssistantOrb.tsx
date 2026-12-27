@@ -105,7 +105,7 @@ export function AssistantOrb({
           : switched
             ? travelMs
             : typing
-              ? batchDuration || (remaining ? Math.max(100, remaining) : 220)
+              ? Math.max(batchDuration || 0, remaining ? Math.max(180, remaining) : 480)
               : remaining;
       const easing = typing
         ? 'cubic-bezier(0.32, 0.14, 0.28, 1)'
@@ -118,7 +118,7 @@ export function AssistantOrb({
         flight.current = null;
         element.style.transform = transform;
         element.style.visibility = 'visible';
-        if (from) {
+        if (from && from !== transform) {
           flight.current = element.animate([{ transform: from }, { transform }], {
             duration,
             easing,

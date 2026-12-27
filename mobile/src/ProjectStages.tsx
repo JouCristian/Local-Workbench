@@ -3,14 +3,15 @@ import { ChevronRight, Plus } from 'lucide-react';
 import { formatDate } from '../../src/domain/dates';
 import { statusLabels, type Task } from '../../src/domain/model';
 import { AgendaDetail } from './AgendaDetail';
-import type { WorkspaceView } from './cloud-workspace';
+import { canCommitWorkspace, type WorkspaceView } from './cloud-workspace';
 import type { EditorTarget } from './ScheduleEditor';
 
-export function ProjectStages({ projectId, workspace, active, onEdit, onPlans }: {
+export function ProjectStages({ projectId, workspace, active, onEdit, onPlan,onPlans }: {
   projectId?: string;
   workspace: WorkspaceView;
   active: boolean;
   onEdit: (target: EditorTarget) => void;
+  onPlan?:(prompt:string)=>void;
   onPlans: (id: string) => void;
 }) {
   const [selected, setSelected] = useState<Task>();
@@ -21,7 +22,7 @@ export function ProjectStages({ projectId, workspace, active, onEdit, onPlans }:
     {workspace.phase === 'loading' ? '正在加载项目…' : '当前项目不可用。'}
   </p>;
 
-  const canWrite = workspace.commit && workspace.phase === 'ready';
+  const canWrite = canCommitWorkspace(workspace);
   const stages = data.stages.filter((stage) => stage.project_id === project.id)
     .sort((a, b) => a.start_date.localeCompare(b.start_date) || a.created_at.localeCompare(b.created_at));
   const tasksByStage = new Map<string | null, Task[]>();
@@ -44,6 +45,7 @@ export function ProjectStages({ projectId, workspace, active, onEdit, onPlans }:
 
   return <div className="project-stages-page">
     <h2>{project.title}</h2>
+    {onPlan&&<button className="workbench-view-all" onClick={()=>onPlan('请分析当前项目的阶段和待办，先给出建议。项目数据：'+JSON.stringify({id:project.id,title:project.title,stages:stages.map(s=>s.title)}))}>AI 分析项目 <ChevronRight size={15}/></button>}
     {stages.map((stage) => {
       const tasks = tasksByStage.get(stage.id) ?? [];
       return <section className="project-stage" key={stage.id}>
@@ -74,6 +76,6 @@ export function ProjectStages({ projectId, workspace, active, onEdit, onPlans }:
     {active && selected && <AgendaDetail key={selected.id} open={{ kind: 'deadline', item: selected }} data={data}
       allData={workspace.allData} commit={canWrite ? workspace.commit : undefined} demo={false}
       onDismiss={() => setSelected(undefined)} onEdit={onEdit}
-      onPlans={onPlans} setNotice={setNotice} />}
+      onPlan={onPlan} onPlans={onPlans} setNotice={setNotice} />}
   </div>;
 }

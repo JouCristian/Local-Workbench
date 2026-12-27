@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="gm-gold" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBF0C9" />
+      <stop offset="28%" stop-color="#D4AF6A" />
+      <stop offset="55%" stop-color="#FFF5D6" />
+      <stop offset="80%" stop-color="#B58B42" />
+      <stop offset="100%" stop-color="#E8CA89" />
+    </linearGradient>
+    <linearGradient id="gm-bg" x1="64" y1="11" x2="64" y2="117" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="65%" stop-color="#F5F5F7" />
+      <stop offset="100%" stop-color="#E5E6EC" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#gm-gold)" />
+  <rect x="8.5" y="8.5" width="111" height="111" rx="26" fill="#C9B282" fill-opacity="0.45" />
+  <rect x="10.5" y="10.5" width="107" height="107" rx="24" fill="url(#gm-bg)" />
+  
+  <path d="M28 41 C28 34.7 33.4 31.1 38.5 34.9 L44 39 L64 54 L84 39 L89.5 34.9 C94.6 31.1 100 34.7 100 41 L100 87 C100 90.3 97.3 93 94 93 L84 93 L84 56 L64 71 L44 56 L44 93 L34 93 C30.7 93 28 90.3 28 87 Z" stroke="url(#gm-gold)" stroke-width="4.5" stroke-linejoin="round" />
+  
+  <path d="M28 56 L28 87 C28 90.3 30.7 93 34 93 L44 93 L44 56 Z" fill="#4285F4" />
+  
+  <path d="M84 56 L84 93 L94 93 C97.3 93 100 90.3 100 87 L100 56 Z" fill="#34A853" />
+  
+  <path d="M44 56 L44 39 L64 54 L84 39 L84 56 L64 71 Z" fill="#EA4335" />
+  
+  <path d="M28 41 C28 34.7 33.4 31.1 38.5 34.9 L44 39 L44 56 L28 56 Z" fill="#C5221F" />
+  
+  <path d="M100 41 C100 34.7 94.6 31.1 89.5 34.9 L84 39 L84 56 L100 56 Z" fill="#FBBC04" />
+</svg>

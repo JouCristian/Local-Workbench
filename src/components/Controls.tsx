@@ -363,6 +363,7 @@ export function DatePicker({
   value,
   onChange,
   name,
+  placeholder = '月日，如 11月13日',
   required = false,
   clearable = !required,
 }: {
@@ -370,6 +371,7 @@ export function DatePicker({
   value: string;
   onChange: (value: string) => void;
   name?: string;
+  placeholder?: string;
   required?: boolean;
   clearable?: boolean;
 }) {
@@ -429,7 +431,7 @@ export function DatePicker({
           aria-required={required}
           name={name}
           value={draft}
-          placeholder="月日，如 11月13日"
+          placeholder={placeholder}
           inputMode="numeric"
           maxLength={16}
           autoComplete="off"

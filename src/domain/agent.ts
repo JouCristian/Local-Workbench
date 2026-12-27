@@ -140,6 +140,7 @@ export const fieldNames: Record<string, string> = {
   leave_minutes: '提前出发（分钟）',
   place: '地点',
   address: '详细地址',
+  repeat_stop:'停止条件',reminder:'提醒事项',snoozed:'已延后',
   alerts: '提醒规则',
   due_date: '截止日期',
   due_time: '截止时间',

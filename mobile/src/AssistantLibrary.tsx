@@ -1,8 +1,14 @@
+import {localDate} from '../../src/domain/dates'
 import { useMemoryViewport, useMemoryFocus } from './use-memory-viewport';
 import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
-import { Trash2, Search, Pencil, X, Brain } from 'lucide-react';
-import { type Profile, readProfile, describe, categories, type MemoryMeta } from './assistant-profile';
-import { deepSeekHistoryKey, type AssistantThread } from './assistant-conversations';
+import { Trash2, Search, Pencil, X, Brain, Download, Upload } from 'lucide-react';
+import { type Profile, memoryKey,memoryConflict,readProfile, describe, categories, type MemoryMeta } from './assistant-profile';
+import {
+  buildAssistantBackup,
+  deepSeekHistoryKey,
+  mergeAssistantBackup,
+  type AssistantThread,
+} from './assistant-conversations';
 import { scopedDemoKey } from './demo-storage';
 import { MobileSheet } from './MobileSheet';
 import { IosSwitch } from './IosSwitch';
@@ -45,7 +51,7 @@ export function AssistantLibrary({
                       {
                         thread: thread.id,
                         id: message.id,
-                        title: thread.messages[0].text || '附件对话',
+                        title: thread.title || thread.messages[0].text || '附件对话',
                         before: text.slice(Math.max(0, i - 22), i),
                         match: text.slice(i, i + term.length),
                         after: text.slice(i + term.length, i + term.length + 48),
@@ -190,11 +196,14 @@ export function MemoryPage({
   useMemoryViewport('memory');
   const list = useRef<HTMLDivElement>(null);
   const [retiring, retire] = useState<string | null>(null);
-  const key = scopedDemoKey(deepSeekHistoryKey, accountId) + ':preferences';
+  const storageKey = scopedDemoKey(deepSeekHistoryKey, accountId);
+  const key = storageKey + ':preferences';
   const [profile, set] = useState(() => readProfile(key));
   const [editing, edit] = useState<string | null>(null);
   const [deleting, remove] = useState<string | null>(null);
   const [error, report] = useState('');
+  const [backupStatus, setBackupStatus] = useState('');
+  const importInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const sync = (e: StorageEvent) => {
       if (e.key === key) set(readProfile(key));
@@ -242,7 +251,7 @@ export function MemoryPage({
   }, [retiring, key]);
   function persist(next: Profile, depart?: string) {
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      localStorage.setItem(key, JSON.stringify(next));window.dispatchEvent(new CustomEvent('wb-ai-change',{detail:'memory'}))
       if (depart) retire(depart);
       else set(next);
       report('');
@@ -263,11 +272,12 @@ export function MemoryPage({
         />
       </div>
       <p>
-        仅保存在本机当前账户。发送消息时会向 DeepSeek 提供已有记忆。关闭自动记忆后不再自动新增。
+        {accountId?'记忆和历史对话随账户自动同步。':'演示数据仅保存在本机。'}发送消息时会向 DeepSeek 提供相关记忆。关闭自动记忆后不再自动新增。
       </p>
       <div className="ai-memory-count">
         已保存的记忆 <span>{profile.items.length} / 24</span>
       </div>
+      <div className="ai-memory-list">
       {profile.items.length === 0 && (
         <div className="ai-memory-empty">
           <Brain />
@@ -288,6 +298,70 @@ export function MemoryPage({
         </div>
       ))}
       {error && <p role="alert">{error}</p>}
+      </div>
+      <div className="ai-memory-backup">
+        <div className="ai-memory-count">
+          持久性备份 <span>记忆与历史对话</span>
+        </div>
+        <div className="ai-memory-backup-actions">
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                const json = buildAssistantBackup(storageKey, key);
+                const blob = new Blob([json], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `workbench-ai-backup-${new Date().toISOString().slice(0, 10)}.json`;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setBackupStatus('已导出本机长期记忆与对话备份（不含 API 密钥）');
+                report('');
+              } catch {
+                report('导出备份失败，请重试');
+              }
+            }}
+          >
+            <Download size={16} aria-hidden="true" />
+            导出备份
+          </button>
+          <button type="button" onClick={() => importInput.current?.click()}>
+            <Upload size={16} aria-hidden="true" />
+            导入恢复
+          </button>
+          <input
+            ref={importInput}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={async (e) => {
+              const file = e.currentTarget.files?.[0];
+              e.currentTarget.value = '';
+              if (!file) return;
+              try {
+                const text = await file.text();
+                const res = mergeAssistantBackup(storageKey, key, text);
+                set(res.profile);
+                setBackupStatus(
+                  `已合并恢复：新增 ${res.memoriesAdded} 条记忆、${res.threadsAdded} 段对话`,
+                );
+                report('');
+              } catch (err) {
+                report(
+                  err instanceof Error && err.message.includes('存储')
+                    ? err.message
+                    : '备份文件格式无效，请选择本应用导出的 JSON 备份。',
+                );
+              }
+            }}
+          />
+        </div>
+        <p>
+          {backupStatus ||
+            '包含当前账户的长期记忆与 AI 对话历史（不含 API 密钥），换设备或清理浏览器缓存前可随时导出留存。'}
+        </p>
+      </div>
       {(adding || editing !== null) && (
         <MobileSheet
           kind="memory-editor"
@@ -303,15 +377,17 @@ export function MemoryPage({
           {(dismiss) => (
             <MemoryEditor
               initial={editing ?? ''}
-              meta={editing?describe(profile,editing):undefined} save={(value,category,locked) => {
+              meta={editing?describe(profile,editing):undefined} save={(value,category,locked,expires) => {
                 const current = readProfile(key);
                 if (editing && !current.items.includes(editing)) return '该记忆已更新，请重新打开';
-                if (current.items.includes(value) && value !== editing) return '已经有这条记忆了';
+                if (current.items.some(t=>t!==editing&&memoryKey(t)===memoryKey(value))) return '已经有这条记忆了';
+                const clash=memoryConflict(current.items.filter(t=>t!==editing),value)
+                if(clash)return '与「'+clash+'」可能冲突，请先修改原记忆'
                 if (!editing && current.items.length >= 24) return '最多 24 条，请先整理已有记忆';
                 if (
                   !persist({
                     ...current,
-                    meta:[...current.meta?.filter(m=>m.text!==editing)??[],{...(editing?describe(current,editing):{source:'手动' as const,created:new Date().toISOString()}),category,locked,text:value}],
+                    meta:[...current.meta?.filter(m=>m.text!==editing)??[],{...(editing?describe(current,editing):{source:'手动' as const,created:new Date().toISOString()}),category,locked,expires:expires||undefined,text:value}],
                     items: editing
                       ? current.items.map((t) => (t === editing ? value : t))
                       : [value, ...current.items],
@@ -346,9 +422,10 @@ export function MemoryPage({
 
 function memoryCaption(m:MemoryMeta){
 const time=(t?:string)=>t?new Date(t).toLocaleString('zh-CN',{dateStyle:'short',timeStyle:'short'}):'暂无记录'
-return m.category+' · '+m.source+(m.locked?' · 已锁定':'')+' · 创建 '+time(m.created)+' · 最近使用 '+time(m.used)
+return (m.expires?(m.expires<localDate()?'已过期':'有效至 '+m.expires)+' · ':'')+m.category+' · '+m.source+(m.locked?' · 已锁定':'')+' · 创建 '+time(m.created)+' · 最近使用 '+time(m.used)
 }
-function MemoryEditor({ initial, save,meta }: { initial: string;meta?:MemoryMeta; save: (value: string,category:MemoryMeta['category'],locked:boolean) => string }) {
+function MemoryEditor({ initial, save,meta }: { initial: string;meta?:MemoryMeta; save: (value: string,category:MemoryMeta['category'],locked:boolean,expires:string) => string }) {
+const [expires,setExpires]=useState(meta?.expires??'')
 const [category,choose]=useState<MemoryMeta['category']>(meta?.category??'个人信息'),[locked,lock]=useState(meta?.locked??false)
   const input = useMemoryFocus();
   const [text, type] = useState(initial);
@@ -358,10 +435,12 @@ const [category,choose]=useState<MemoryMeta['category']>(meta?.category??'个人
       className="ai-memory-editor"
       onSubmit={(e) => {
         e.preventDefault();
-        report(save(text.trim(),category,locked));
+        report(save(text.trim(),category,locked,expires));
       }}
     >
       <div className="ai-library-toggle">分类<select value={category} onChange={e=>choose(e.target.value as MemoryMeta['category'])}>{categories.map(c=><option key={c}>{c}</option>)}</select></div>
+      <div className="ai-library-toggle">有效期<IosSwitch label="设置有效期" checked={!!expires} onChange={v=>setExpires(v?localDate():'')}/></div>
+      {expires&&<label className="ai-library-toggle">有效至<input type="date" value={expires} min={localDate()} onChange={e=>setExpires(e.target.value)}/></label>}
       <div className="ai-library-toggle">禁止 AI 修改<IosSwitch label="禁止 AI 修改" checked={locked} onChange={lock}/></div>
       <textarea
         ref={input}

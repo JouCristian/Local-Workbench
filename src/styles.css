@@ -3,6 +3,7 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
   font-size: calc(clamp(12px, 0.2vw + 11px, 14px) * var(--user-font-scale, 1));
+  font-weight: var(--fw-body, 400);
   color: var(--text);
   background: var(--canvas);
   font-synthesis: none;
@@ -83,17 +84,17 @@ p {
 }
 h1 {
   font-size: 24px;
-  font-weight: 600;
+  font-weight: var(--fw-heading, 600);
   line-height: 1.35;
   letter-spacing: -0.5px;
 }
 h2 {
   font-size: 1.13rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading, 600);
 }
 h3 {
   font-size: 1rem;
-  font-weight: 600;
+  font-weight: var(--fw-heading, 600);
 }
 svg {
   flex-shrink: 0;
@@ -138,7 +139,7 @@ button.primary {
   white-space: pre-wrap;
 }
 .item-title {
-  font-weight: 500;
+  font-weight: var(--fw-medium, 500);
   overflow-wrap: anywhere;
 }
 .item-main {
@@ -392,14 +393,20 @@ button.primary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 28px;
+  padding: 0 20px;
   gap: 10px;
   flex-shrink: 0;
+  min-width: 0;
 }
 .topbar > div {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: 10px;
+  min-width: 0;
+}
+.topbar-actions {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .breadcrumb {
   font-size: 0.87rem;
@@ -484,20 +491,27 @@ kbd,
 }
 .error-banner,
 .form-error {
-  background: var(--primary-tint);
-  color: var(--today);
-  padding: 12px;
-  border-radius: 6px;
+  background: color-mix(in srgb, var(--overdue) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--overdue) 34%, var(--border));
+  color: var(--overdue);
+  padding: 11px 14px;
+  border-radius: 8px;
   overflow-wrap: anywhere;
+  font-size: 0.88rem;
 }
 .error-banner {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 .error-banner span {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.error-banner button {
+  flex-shrink: 0;
 }
 .toast {
   position: fixed;

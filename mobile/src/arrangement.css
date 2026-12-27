@@ -1,0 +1,251 @@
+/* Shared semantic pigments. Resolve the user's accent above any local meter overrides. */
+:root {
+  --planner-blue: color-mix(in srgb, #2099fa 86%, var(--accent));
+  --planner-paper: var(--bg-surface);
+  --planner-contrast: white;
+  --planner-adjust: 0%;
+}
+:root[data-theme='light'] {
+  --planner-paper: white;
+  --planner-contrast: black;
+  --planner-adjust: 7%;
+}
+[data-arrangement='schedule'] {
+  --pigment: var(--planner-blue);
+  --wash: 29%;
+  --edge: 19%;
+}
+[data-arrangement][data-live] {
+  --pigment: #10b793;
+  --wash: 34%;
+  --edge: 40%;
+}
+[data-arrangement='deadline'] {
+  --pigment: #9865f6;
+  --wash: 26%;
+  --edge: 33%;
+}
+[data-arrangement='deadline'][data-tone='deadline'] {
+  --pigment: #e87335;
+  --wash: 29%;
+}
+[data-arrangement='deadline'][data-tone='urgent'] {
+  --pigment: #ef484c;
+  --wash: 33%;
+  --edge: 51%;
+}
+[data-arrangement='deadline'][data-tone='low'] {
+  --pigment: #8895ad;
+  --wash: 20%;
+}
+[data-arrangement][data-point] {
+  --pigment: #f6a516;
+  --wash: 24%;
+  --edge: 44%;
+}
+[data-arrangement][data-point='已稍后提醒'] {
+  --pigment: #d48e37;
+  --wash: 20%;
+}
+[data-arrangement][data-point='待处理'] {
+  --pigment: #ff752e;
+  --wash: 32%;
+  --edge: 56%;
+}
+[data-arrangement][data-tone='rest'],
+[data-arrangement][data-muted] {
+  --pigment: #8390a6;
+  --wash: 17%;
+  --edge: 14%;
+}
+:root
+  :is([data-arrangement='schedule'], [data-arrangement='deadline']):is(
+    [data-tone],
+    .point-strip
+  ):is(button, li) {
+  --ink: color-mix(in srgb, var(--pigment) 55%, var(--planner-contrast));
+  --agenda-tone: var(--ink);
+  --tile-ink: var(--agenda-tone);
+  --agenda-fill: color-mix(
+    in srgb,
+    var(--pigment) calc(var(--wash) - var(--planner-adjust)),
+    var(--planner-paper)
+  );
+  background: var(--agenda-fill);
+}
+:root
+  :is(.agenda-entry, .agenda-untimed):is(
+    [data-arrangement='schedule'],
+    [data-arrangement='deadline']
+  ) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pigment) var(--edge), transparent);
+}
+:root [data-arrangement][data-point].agenda-entry {
+  border-radius: 15px;
+}
+:root [data-arrangement].agenda-entry .agenda-entry-duration,
+:root .workbench-next[data-arrangement]::before {
+  background: var(--pigment);
+}
+:root [data-arrangement='deadline'] strong > svg {
+  display: inline-block;
+  vertical-align: -3px;
+  margin-right: 5px;
+  color: var(--agenda-tone);
+}
+:root [data-arrangement].workbench-next .workbench-row-note:first-child,
+:root [data-arrangement].point-strip {
+  color: var(--agenda-tone);
+  font-weight: 600;
+}
+:root [data-arrangement].workbench-next .wb-coffee {
+  color: var(--agenda-tone);
+  background: color-mix(in srgb, var(--pigment) 28%, var(--agenda-fill));
+}
+.workbench-next[data-arrangement] .wb-coffee svg {
+  color: inherit;
+  stroke-width: 2.25;
+}
+:root [data-arrangement][data-point].workbench-next {
+  background: var(--agenda-fill) linear-gradient(
+    108deg,
+    color-mix(in srgb, var(--pigment) 11%, transparent),
+    transparent 80%
+  );
+}
+:root [data-arrangement]:is(.agenda-entry, .agenda-untimed):active {
+  background: color-mix(in srgb, var(--pigment) 13%, var(--agenda-fill));
+}
+
+/* Light calendar markers have their own palette. Only override it on cards. */
+:root[data-theme='light']
+  :is(button, li)[data-arrangement][data-tone]:not([data-arrangement='event']) {
+  --agenda-tone: var(--ink);
+}
+
+:root :is(.workbench-next,.point-strip,.wb-tile,.workbench-open) {
+  transition: background-color .4s var(--ease-ios-standard);
+}
+:root body .workbench-next[data-arrangement][data-point]:active,
+:root body :is(.workbench-next,.point-strip,.wb-tile,.workbench-open):active,
+:root body .workbench-task:has(> :active) {
+  transform:none;
+  background-color:var(--bg-surface-elevated);
+}
+
+.tint-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tint-choice button {
+  border-radius: 20px;
+  padding: 6px 14px;
+  color: var(--text-secondary);
+}
+.tint-choice [aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tint-choice input[type='color'] {
+  width: 38px;
+  min-width: 0;
+  height: 38px;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+}
+.tint-choice input::-webkit-color-swatch {
+  border-radius: 50%;
+  border: 1px solid var(--fill-press);
+}
+.agenda-entry[data-lifted] {
+  z-index: 30;
+  overflow: visible;
+  scale: 1.015;
+  animation: none !important;
+  filter: drop-shadow(0 6px 12px var(--fill-press));
+  transition: none;
+}
+.drag-clock {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  left: 0;
+  white-space: nowrap;
+  background: var(--text-primary);
+  color: var(--mobile-background);
+  padding: 6px 12px;
+  border-radius: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.focus-settings small {
+  color: var(--text-secondary);
+  display: block;
+  padding: 6px 0;
+  line-height: 1.5;
+}
+.focus-settings .fe-native {
+  max-width: 65%;
+}
+.focus-settings .fe-native select {
+  max-width: 100%;
+}
+.schedule-editor-fields .series-limit {
+  grid-template-columns: minmax(110px, 0.85fr) minmax(0, 1.2fr);
+}
+.series-limit input[type='number'] {
+  min-width: 0;
+  width: 100%;
+  height: 44px;
+  border-radius: 14px;
+  padding: 0 12px;
+  background: var(--fill-press);
+  border: 0;
+  color: var(--text-primary);
+}
+.schedule-editor-fields .tint-choice {
+  justify-content: flex-end;
+  gap: 14px;
+}
+.schedule-editor-fields .tint-choice input[type='color'] {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  padding: 0;
+  overflow: hidden;
+  appearance: none;
+}
+.tint-choice input::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+
+.schedule-editor-form .tint-choice button {
+  appearance: none;
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 0.88rem;
+}
+.schedule-editor-form .tint-choice button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.tint-swatch {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 36px;
+  border: 3px solid var(--bg-surface);
+  border-radius: 50%;
+  background: conic-gradient(#ff655f, #f4ba40, #4ac88b, #4094ff, #c486ef, #ff655f);
+  box-shadow: 0 0 0 1px var(--fill-press);
+}
+.schedule-editor-form .tint-swatch input[type='color'] {
+  position: absolute;
+  inset: -7px;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}

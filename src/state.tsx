@@ -1,5 +1,6 @@
 import type { TaskBatchAction } from './data/repository';
 import {
+  contrastOnHex,
   defaultLayout,
   type Accent,
   type ColorScheme,
@@ -117,8 +118,22 @@ export function Provider({ children }: { children: ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
   useLayoutEffect(() => {
-    document.documentElement.dataset.accent = accent;
-  }, [accent]);
+    const root = document.documentElement;
+    if (accent.startsWith('#')) {
+      root.dataset.accent = 'custom';
+      root.style.setProperty('--primary', accent);
+      root.style.setProperty(
+        '--primary-tint',
+        `color-mix(in srgb, ${accent} ${colorScheme === 'dark' ? '22%' : '14%'}, var(--surface))`,
+      );
+      root.style.setProperty('--on-primary', contrastOnHex(accent));
+    } else {
+      root.dataset.accent = accent;
+      root.style.removeProperty('--primary');
+      root.style.removeProperty('--primary-tint');
+      root.style.removeProperty('--on-primary');
+    }
+  }, [accent, colorScheme]);
   useLayoutEffect(() => {
     document.documentElement.style.setProperty(
       '--user-font-scale',

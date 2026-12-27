@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="xhs-gold" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBF0C9" />
+      <stop offset="28%" stop-color="#D4AF6A" />
+      <stop offset="55%" stop-color="#FFF5D6" />
+      <stop offset="80%" stop-color="#B58B42" />
+      <stop offset="100%" stop-color="#E8CA89" />
+    </linearGradient>
+    <linearGradient id="xhs-bg" x1="64" y1="8" x2="64" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF3B56" />
+      <stop offset="55%" stop-color="#FF2442" />
+      <stop offset="100%" stop-color="#D91632" />
+    </linearGradient>
+    <linearGradient id="xhs-gloss" x1="64" y1="8" x2="64" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#xhs-gold)" />
+  <rect x="7" y="7" width="114" height="114" rx="25" fill="url(#xhs-bg)" />
+  <rect x="8" y="8" width="112" height="46" rx="24" fill="url(#xhs-gloss)" />
+
+  <text
+    x="64"
+    y="78"
+    text-anchor="middle"
+    fill="#FFFFFF"
+    font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif"
+    font-size="35"
+    font-weight="800"
+    letter-spacing="-1"
+  >小红书</text>
+</svg>

@@ -75,7 +75,14 @@ function AgendaItem({
       style={
         {
           ...projectStyle(data.projects, entry.task?.project_id ?? null),
-          '--event-color': project ? 'var(--project-color)' : 'var(--primary)',
+          '--event-color':
+            entry.schedule?.tint ??
+            entry.task?.tint ??
+            (entry.schedule?.reminder
+              ? 'var(--today)'
+              : project
+                ? 'var(--project-color)'
+                : 'var(--primary)'),
         } as React.CSSProperties
       }
       data-agenda-key={entry.key}

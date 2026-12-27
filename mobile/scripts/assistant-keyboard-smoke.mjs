@@ -344,6 +344,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     near((await frame()).bottomGap, 0, 'an existing reply can grow while pinned');
     await area.evaluate((reading) => {
       const older = reading.querySelectorAll('article')[12];
+      reading.dispatchEvent(new WheelEvent('wheel',{deltaY:-240}));
       reading.scrollTop +=
         older.getBoundingClientRect().top - reading.getBoundingClientRect().top + 9;
     });
@@ -401,6 +402,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
     }
 
     await area.evaluate((reading) => {
+      reading.dispatchEvent(new WheelEvent('wheel',{deltaY:300}));
       reading.scrollTop = reading.scrollHeight;
     });
     await field.tap();
@@ -766,6 +768,7 @@ export async function checkAssistantKeyboard(browser, origin, options, standalon
 
     await area.evaluate((reading) => {
       const message = reading.querySelector('[data-message-id="message-12"]');
+      reading.dispatchEvent(new WheelEvent('wheel',{deltaY:-240}));
       reading.scrollTop +=
         message.getBoundingClientRect().top - reading.getBoundingClientRect().top + 9;
     });

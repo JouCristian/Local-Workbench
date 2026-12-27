@@ -109,7 +109,7 @@ Deno.serve(async (req) => {
         continue;
       const now = wall(new Date(), d.zone),
         hour = new Date(now).getUTCHours();
-      if (hour < 8 || hour >= 23) continue;
+      const quiet=hour<8||hour>=23;
       const [{ data: s, error: e }, { data: marks, error: m }] = await Promise.all([
         db.rpc('workbench_reminder_projection', { account: d.owner_id }),
         db.from('workbench_reminder_marks').select('slot,state').eq('owner_id', d.owner_id),
@@ -125,6 +125,8 @@ Deno.serve(async (req) => {
           (r) => r.trigger >= wall(new Date(d.since_at), d.zone) && now - r.trigger < 86400000,
         )
         .filter((r) => !d.sent.includes(r.sendKey??(r.slot + ':' + r.late)))
+        .filter(r=>r.point?now-r.trigger<300000&&(r.reason!=='再次提醒'||!quiet):!quiet)
+        .sort((a,b)=>Number(!!b.point)-Number(!!a.point))
         .slice(0, 4);
       const digest = hour === 8 ? '早间计划' : hour === 21 ? '晚间回顾' : '';
       const includeDigest = digest && !d.sent.includes(day + digest);
@@ -136,18 +138,18 @@ Deno.serve(async (req) => {
       );
       const schedules = s.schedules.filter(
         (x) =>
-          (x.date === day ||
+          !x.reminder&& (x.date === day ||
             (x.date < day &&
               x.end_date &&
               (x.end_date > day || (x.end_date === day && x.end_time !== '00:00')))) &&
-          (!x.task_id || tasks.some((t) => t.id === x.task_id)) &&
+
           !marks.some((m) => m.slot === scheduleSlot(x) && m.state !== 'ignore'),
       );
       const summary =
         hour === 8
           ? '今日 ' +
-            schedules.length +
-            ' 项日程，' +
+            schedules.filter(x=>!x.completed_at).length +
+            ' 项待执行日程，' +
             tasks.filter((t) => t.due_date === day && t.status !== 'done').length +
             ' 项任务截止'
           : '今日已执行 ' +
@@ -166,17 +168,27 @@ Deno.serve(async (req) => {
 
       const delivered: string[] = [];
       for (const row of candidates.length ? candidates : [null]) {
+        // Recheck the projection after any preceding push requests. Defer a changed batch to the next job.
+        const [fresh,states]=await Promise.all([
+          db.rpc('workbench_reminder_projection',{account:d.owner_id}),
+          db.from('workbench_reminder_marks').select('slot,state').eq('owner_id',d.owner_id)
+        ])
+        if(fresh.error||states.error||!fresh.data)break
+        fresh.data.schedules=joinSpans(fresh.data.schedules)
+        if(JSON.stringify(fresh.data)!==JSON.stringify(s)||JSON.stringify(states.data)!==JSON.stringify(marks))break
+        const clock=wall(new Date(),d.zone)
+        if(row&&!reminders(fresh.data,clock,fresh.data.defaults??undefined).some(x=>x.slot===row.slot&&x.trigger===row.trigger&&x.late===row.late))continue
         const kind = row?.kind;
         const item =
           row &&
           (kind === 'schedule' ? s.schedules : kind === 'deadline' ? s.tasks : s.projects).find(
             (x) => x.id === row.id,
           );
-        const status =
+        const status = row?.point?(row.late?row.reason:'提醒事项 · '+row.reason):
           kind === 'schedule'
             ? row?.late
               ? '日程已结束'
-              : (row?.reason??'日程即将开始')
+              : (row?.reason?.startsWith('提前')&&clock-row.trigger>=60000?'日程即将开始':row?.reason??'日程即将开始')
             : (kind === 'project' ? '项目' : '任务') + (row?.late ? '已逾期' : '即将截止');
         const period: Record<string, string> = {
           morning: '上午',
@@ -209,10 +221,11 @@ Deno.serve(async (req) => {
               count: late,
               owner: d.owner_id,
               kind,
-              id: row?.id,
+              point:row?.point,version:row?.point?item?.updated_at:undefined,
+              id: row?.id,slot:row?.slot,itemTitle:item?.title,trigger:row?.trigger,
             });
         const request = push.generateRequestDetails({ endpoint: d.endpoint, keys: d.keys }, text, {
-          TTL: 900,
+          TTL: 120,
           vapidDetails: { subject: 'mailto:484182908@qq.com', ...c.vapid },
         });
         const response = await fetch(url, {

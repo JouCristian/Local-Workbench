@@ -8,6 +8,7 @@ export const taskIdentity = (task: Task) =>
   JSON.stringify([normalizeTitle(task.title), task.project_id, task.stage_id]);
 export function scheduleIdentity(schedule: Schedule) {
   return JSON.stringify([
+    ...(schedule.reminder?['reminder',normalizeTitle(schedule.title)]:[]),
     schedule.task_id ?? `title:${normalizeTitle(schedule.title)}`,
     schedule.date,
     schedule.period,

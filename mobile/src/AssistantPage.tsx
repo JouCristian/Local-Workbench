@@ -1,9 +1,23 @@
+import {AssistantFocus} from './AssistantFocus'
+import {localDate as memoryToday} from '../../src/domain/dates'
+import { scheduleSlot, useReminders } from './Reminders';
+import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { OneStrokeCheck } from './AuthFlow';
 import { calendarMotionReduced } from './use-calendar-pager';
-import { Brain, Search, Copy, RotateCcw, Pencil } from 'lucide-react';
+import { Brain, Search, Copy, RotateCcw, Pencil, Lightbulb, Send } from 'lucide-react';
 import { AssistantLibrary } from './AssistantLibrary';
-import { FileChip } from './AttachmentView';
-import { canRemember, readProfile, describe, addFact, type Profile } from './assistant-profile';
+import { FileChip, StoredImageChip } from './AttachmentView';
+import { deleteAssistantThreadMedia, saveAssistantImage } from './assistant-media';
+import { AssistantMemoryCard, AssistantMemoryDetails } from './AssistantMemoryProposal';
+import { GradientText, TextType } from './AssistantTextEffects';
+import {
+  canRemember,
+  readProfile,
+  describe,
+  addFact,memoryKey,memoryConflict,
+  relevantProfile,
+  type Profile,
+} from './assistant-profile';
 import './assistant-upgrade.css';
 import {
   lazy,
@@ -20,7 +34,6 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowUp,
   ChevronDown,
   Clock3,
   FileText,
@@ -37,7 +50,7 @@ import { FogSwap } from './FogSwap';
 import { captureSendOrigin, morphSentMessage, type SendOrigin } from './assistant-send-motion';
 import { scopedDemoKey } from './demo-storage';
 import { focusAssistantComposer } from './assistant-keyboard';
-import { assistantFollowLatestEvent, useAssistantScroll } from './assistant-scroll';
+import { assistantReadEvent,assistantFollowLatestEvent, useAssistantScroll } from './assistant-scroll';
 import { AssistantOrb } from './AssistantOrb';
 import { AssistantConversation } from './AssistantConversation';
 import { AssistantHistory } from './AssistantHistory';
@@ -75,12 +88,15 @@ import {
 import {
   beginAssistantReply,
   deepSeekContext,
-  deepSeekHistoryKey,
+  deepSeekHistoryKey,buildAssistantBackup,
   finishAssistantReply,
   readAssistantStore,
+  writeAssistantStore,
   type AssistantMessage,
   type AssistantReply,
   type AssistantStore,
+  type AttachmentMeta,
+  type MemoryProposal,
 } from './assistant-conversations';
 import './assistant.css';
 
@@ -107,6 +123,7 @@ function flashSearchHit(bubble: HTMLElement, match: string) {
   }
   const behavior = reduced ? 'instant' : 'smooth';
   const area = bubble.closest('.assistant-reading');
+  area?.dispatchEvent(new Event(assistantReadEvent));
   if (found && area) {
     const rect = range.getBoundingClientRect();
     area.scrollBy({
@@ -142,13 +159,29 @@ const timestamps = new Intl.DateTimeFormat('zh-CN', {
   hourCycle: 'h23',
 });
 
-type AssistantProgress = { phase: 'waiting' | 'output'; text: string; label?: string };
+const composerPlaceholders = [
+  '安排明天下午的深度工作…',
+  '把「周报」拆成可执行步骤…',
+  '拍张课表或日程截图，我来录入…',
+  '今天计划打乱了，帮我顺延一下…',
+  '复盘这周的专注时长和完成率…',
+  '记下灵感，整理成待办清单…',
+] as const;
+
+type AssistantProgress = {
+  phase: 'waiting' | 'output';
+  text: string;
+  thinking?: boolean;
+  label?: string;
+};
 type AssistantRun = {
+  sentAt?: string;
   regenerating?: boolean;
   id: string;
   timer?: number;
   reply?: AssistantReply;
   text: string;
+  thinkingActive: boolean;
   controller?: AbortController;
   result?: Awaited<ReturnType<typeof runAssistantAgent>>;
 };
@@ -164,9 +197,11 @@ const ChatMessage = memo(function ChatMessage({
   progress,
   cards,
   openCard,
+  openMemoryProposal,
   morphing,
   holdReply,
-  onContinue, onRetry,
+  onContinue,
+  onRetry,
   actions,
   rawFiles,
 }: {
@@ -175,9 +210,11 @@ const ChatMessage = memo(function ChatMessage({
   progress?: AssistantProgress;
   cards?: MobileOperation[];
   openCard: (id: string) => void;
+  openMemoryProposal?: (proposalId: string) => void;
   morphing?: boolean;
   holdReply?: boolean;
-  onContinue?:()=>void; onRetry?: () => void;
+  onContinue?: () => void;
+  onRetry?: () => void;
   actions: import('react').ReactNode;
   rawFiles?: MobileAttachment[];
 }) {
@@ -194,24 +231,33 @@ const ChatMessage = memo(function ChatMessage({
         {message.text && <p>{message.text}</p>}
         {message.attachments?.length ? (
           <ul className="assistant-attachment-names">
-            {message.attachments.map((name, index) => (
-              <li key={index}>
-                {rawFiles?.[index] ? (
-                  <FileChip item={rawFiles[index]} />
-                ) : (
-                  <>
-                    <Paperclip aria-hidden="true" />
-                    <span>{name}</span>
-                  </>
-                )}
-              </li>
-            ))}
+            {message.attachments.map((name, index) => {
+              const live = rawFiles?.[index];
+              const meta = message.attachmentMeta?.[index];
+              const isImage = live ? live.kind === 'image' : meta?.kind === 'image';
+              return (
+                <li key={index} data-image-only={isImage || undefined}>
+                  {live ? (
+                    <FileChip item={live} hideImageName />
+                  ) : meta?.kind === 'image' && meta.mediaKey ? (
+                    <StoredImageChip mediaKey={meta.mediaKey} name={name} />
+                  ) : (
+                    <>
+                      <Paperclip aria-hidden="true" />
+                      <span>{name}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : null}
         {actions}
       </article>
     );
   }
+  const visibleText = progress?.text ?? message.text;
+  const proposals = message.memoryProposals ?? [];
   return (
     <article
       className="assistant-message assistant-reply"
@@ -225,14 +271,21 @@ const ChatMessage = memo(function ChatMessage({
         <Sparkles aria-hidden="true" />
         <div className="assistant-reply-bubble">
           {holdReply || progress?.phase === 'waiting' ? (
-            <p className="assistant-reply-status ai-thinking" key={progress?.label}>
-              {progress?.label ?? '正在等待 DeepSeek…'}
-            </p>
-          ) : (progress?.text ?? message.text) ? (
-            <Suspense
-              fallback={<p className="assistant-reply-plain">{progress?.text ?? message.text}</p>}
-            >
-              <AssistantMarkdown streaming={!!progress} text={progress?.text ?? message.text} />
+            progress?.thinking ? (
+              <p className="assistant-reply-status ai-deep-thinking" role="status">
+                <Lightbulb size={14} aria-hidden="true" />
+                <span>正在深度思考…</span>
+              </p>
+            ) : (
+              <p className="assistant-reply-status ai-thinking">
+                <FogSwap inline compact view={progress?.label ?? 'wait'}>
+                  {progress?.label ?? '正在等待 DeepSeek…'}
+                </FogSwap>
+              </p>
+            )
+          ) : visibleText ? (
+            <Suspense fallback={<p className="assistant-reply-plain">{visibleText}</p>}>
+              <AssistantMarkdown sentAt={message.at} streaming={!!progress} text={visibleText} />
             </Suspense>
           ) : null}
           {!holdReply && !progress && message.incomplete && (
@@ -246,7 +299,11 @@ const ChatMessage = memo(function ChatMessage({
                 : incompleteLabels[message.incomplete]}
             </p>
           )}
-          {onContinue&&<button className="assistant-retry" onClick={onContinue}>继续生成</button>}
+          {onContinue && (
+            <button className="assistant-retry" onClick={onContinue}>
+              继续生成
+            </button>
+          )}
           {!holdReply && !progress && onRetry && (
             <button type="button" className="assistant-retry" onClick={onRetry}>
               重试回复
@@ -260,6 +317,16 @@ const ChatMessage = memo(function ChatMessage({
                 key={operation.id}
                 operation={operation}
                 onOpen={() => openCard(operation.id)}
+              />
+            ))}
+
+          {!holdReply &&
+            !progress &&
+            proposals.map((proposal) => (
+              <AssistantMemoryCard
+                key={proposal.id}
+                proposal={proposal}
+                onOpen={() => openMemoryProposal?.(proposal.id)}
               />
             ))}
         </div>
@@ -310,7 +377,20 @@ export function AssistantPage({
     activeId: selection.current,
   }));
   const latest = useRef(store);
+  const {marks}=useReminders();
   const profileKey = storageKey + ':preferences';
+  const thinkingKey = storageKey + ':thinking';
+  const [thinkingEnabled, setThinkingEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(thinkingKey) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [openedMemory, setOpenedMemory] = useState<{ messageId: string; proposalId: string } | null>(
+    null,
+  );
+  const [composerEngaged, setComposerEngaged] = useState(false);
 
   const [library, openLibrary] = useState<'search' | null>(null);
   const [jump, seek] = useState<{ thread: string; id: string; match: string } | null>(null);
@@ -319,7 +399,7 @@ export function AssistantPage({
 
   function saveProfile(next: Profile) {
     try {
-      localStorage.setItem(profileKey, JSON.stringify(next));
+      localStorage.setItem(profileKey, JSON.stringify(next));window.dispatchEvent(new CustomEvent('wb-ai-change',{detail:'memory'}))
 
       return true;
     } catch {
@@ -364,12 +444,31 @@ export function AssistantPage({
   const composing = useRef(false);
   const inMemoryOnly = useRef(false);
   const session = store.threads.find(({ id }) => id === store.activeId);
+  const [replaceDraft,askReplace]=useState<(()=>void)|null>(null);
+  // Preserve the privacy choice of conversations created before the mode was retired.
+  const temporary=!!session?.temporary
   const draftKey = session?.id ?? 'welcome';
   const [planning, setPlanning] = useState(cache.plan);
   const draft = planning || drafts[draftKey] || '';
   const attachments = planning ? [] : (attachmentDrafts[draftKey] ?? []);
+  const showInspiration = !session && !composerEngaged && !draft;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(thinkingKey, thinkingEnabled ? '1' : '0');
+    } catch {
+      // Ignore storage failures.
+    }
+  }, [thinkingEnabled, thinkingKey]);
   const activeRun = session && runs.current.get(session.id);
   const operation = session?.operations?.find(({ id }) => id === openedOperation);
+  const activeMemoryProposal = useMemo(() => {
+    if (!session || !openedMemory) return null;
+    const msg = session.messages.find((m) => m.id === openedMemory.messageId);
+    if (!msg || msg.role !== 'assistant' || !msg.memoryProposals) return null;
+    const proposal = msg.memoryProposals.find((p) => p.id === openedMemory.proposalId);
+    return proposal ? { messageId: msg.id, proposal } : null;
+  }, [openedMemory, session]);
   const cardsByMessage = useMemo(() => {
     const placements = new Map<string, string>();
     for (const message of session?.messages ?? []) {
@@ -398,7 +497,7 @@ export function AssistantPage({
     }
   }, [active, planning, cache]);
   const phase = activeRun && progress[activeRun.id]?.phase;
-  const readingArea = useAssistantScroll(active, session?.id);
+  const readingArea = useAssistantScroll(active, session?.id,phase==="output");
   useEffect(() => {
     if (!jump || !active || jump.thread !== session?.id) return;
     let tries = 0;
@@ -498,7 +597,7 @@ export function AssistantPage({
   useEffect(() => {
     function sync(event: StorageEvent) {
       if (event.key !== storageKey || inMemoryOnly.current) return;
-      const incoming = readAssistantStore(storageKey);
+      const incoming = readAssistantStore(storageKey)??(event.newValue===null?{activeId:null,threads:[]}:undefined);
       if (incoming) {
         if (!incoming.threads.some(({ id }) => id === selection.current)) selection.current = null;
         incoming.activeId = selection.current;
@@ -531,11 +630,10 @@ export function AssistantPage({
           onApplied?.();
           return;
         }
-        try {
-          localStorage.setItem(storageKey, JSON.stringify(next));
+        if (writeAssistantStore(storageKey, next)) {
           inMemoryOnly.current = false;
           if (!disposed.current) setNotice('');
-        } catch {
+        } else {
           inMemoryOnly.current = true;
           if (!disposed.current)
             setNotice(
@@ -573,6 +671,8 @@ export function AssistantPage({
   function select(id: string | null) {
     composer.current?.blur();
     setOpenedOperation(null);
+    setOpenedMemory(null);
+    if (id === null) setComposerEngaged(false);
     setSentMorph(null);
     setAnimatedReply(null);
     setHistoryOpen(false);
@@ -663,17 +763,43 @@ export function AssistantPage({
     prompt = '',
   ) {
     const controller = new AbortController();
+    const citations=new Set<string>()
     run.controller = controller;
     const current = () => runs.current.get(threadId) === run;
-    const onDelta = (delta: string) => {
-      if (!current()) return;
-      run.text += delta;
+    const scheduleProgress = () => {
       if (run.timer !== undefined) return;
       run.timer = window.setTimeout(() => {
         run.timer = undefined;
         if (current())
-          setProgress((value) => ({ ...value, [run.id]: { phase: 'output', text: run.text } }));
+          setProgress((value) => ({
+            ...value,
+            [run.id]: {
+              phase: run.text ? 'output' : 'waiting',
+              text: run.text,
+              thinking: !run.text && run.thinkingActive,
+              label: value[run.id]?.label,
+            },
+          }));
       }, 45);
+    };
+    const onDelta = (delta: string) => {
+      if (!current()) return;
+      run.text += delta;
+      run.thinkingActive = false;
+      scheduleProgress();
+    };
+    const onReasoningDelta = () => {
+      if (!current() || run.thinkingActive) return;
+      run.thinkingActive = true;
+      setProgress((value) => ({
+        ...value,
+        [run.id]: {
+          phase: 'waiting',
+          text: '',
+          thinking: true,
+          label: '正在深度思考…',
+        },
+      }));
     };
     async function respond() {
       function stage(label: string) {
@@ -693,11 +819,29 @@ export function AssistantPage({
           ]
         : context;
       if (files.length) stage('正在等待 DeepSeek 分析附件…');
-      const saved = readProfile(profileKey);
-      if(saved.items.length)saveProfile({...saved,meta:saved.items.map(t=>({...describe(saved,t),used:new Date().toISOString()}))});
+      const saved:Profile=temporary?{auto:false,items:[]}:readProfile(profileKey)
+      const relevant=relevantProfile(saved.items.filter(t=>(describe(saved,t).expires??'9999-12-31')>=memoryToday()),prompt);
       let remembered = false;
+      const excludedEntries = (workspace.data?.schedules ?? []).flatMap((s) => {
+        const m = marks[scheduleSlot(s)];
+        return m === 'skip' || m === 'cancel' ? [[s.id, m] as const] : [];
+      });
       return runAssistantAgent({
-        profile: saved.items,
+        profile: relevant,
+        onCite:(facts)=>{
+          if(temporary)return
+          facts.forEach(t=>citations.add(t))
+          if(!current())return
+          const latest=readProfile(profileKey)
+          saveProfile({...latest,meta:latest.items.map(t=>facts.includes(t)?{...describe(latest,t),used:new Date().toISOString()}:describe(latest,t))})
+        },
+        sentAt:run.sentAt,
+        uid: accountId ?? '',
+        reminderMarks: marks,
+        excluded: excludedEntries.map(([id]) => id),
+        excludedMarks: Object.fromEntries(excludedEntries),
+        allowMemoryProposals: saved.auto && !files.length,
+        thinking: thinkingEnabled,
         remember:
           saved.auto && !files.length
             ? (text) => {
@@ -705,7 +849,7 @@ export function AssistantPage({
                 const prefs = readProfile(profileKey);
                 if (!prefs.auto)
                   return false;
-                const next=addFact(prefs,text);if(next===prefs)return false;remembered = saveProfile(next);
+                if(memoryConflict(prefs.items,text))return false;const next=addFact(prefs,text);if(next===prefs)return false;remembered = saveProfile(next);
                 if (remembered) setNotice('已加入长期记忆，可在右上角管理');
                 return remembered;
               }
@@ -717,12 +861,22 @@ export function AssistantPage({
         operations,
         signal: controller.signal,
         onDelta,
+        onReasoningDelta: thinkingEnabled ? onReasoningDelta : undefined,
         onTool: (label) => {
           if (!current()) return;
           clearTimeout(run.timer);
           run.timer = undefined;
           run.text = '';
-          setProgress((value) => ({ ...value, [run.id]: { phase: 'waiting', text: '', label } }));
+          run.thinkingActive = false;
+          setProgress((value) => ({
+            ...value,
+            [run.id]: {
+              phase: 'waiting',
+              text: '',
+              thinking: false,
+              label,
+            },
+          }));
         },
       });
     }
@@ -735,6 +889,9 @@ export function AssistantPage({
           at: new Date().toISOString(),
           role: 'assistant',
           text: result.text,
+          ...(result.focusDrafts?.length?{focusDrafts:result.focusDrafts}:{}),
+          ...(citations.size?{citations:[...citations]}:{}),
+          ...(result.memoryProposals?.length ? { memoryProposals: result.memoryProposals } : {}),
           workspaceContext: canReadWorkspace || undefined,
         };
         complete(threadId, run);
@@ -843,7 +1000,7 @@ export function AssistantPage({
       );
     }
     const before = { ...session, messages: session.messages.slice(0, position - 1) };
-    const run: AssistantRun = { id: reply.id, text: '', reply, regenerating: index !== undefined };
+    const run: AssistantRun = {sentAt:prompt.at, id: reply.id, text: '', thinkingActive: false, reply, regenerating: index !== undefined };
     runs.current.set(session.id, run);
     setNotice('');
     setProgress((state) => ({
@@ -894,6 +1051,7 @@ export function AssistantPage({
         true,
         () => {
           retryFiles.current.delete(id);
+          void deleteAssistantThreadMedia(id);
           store.threads
             .find((t) => t.id === id)
             ?.messages.forEach((m) => filesByMessage.current.delete(m.id));
@@ -934,7 +1092,19 @@ export function AssistantPage({
     }
     const threadId = session?.id ?? crypto.randomUUID();
     if (runs.current.has(threadId)) return;
-    const run: AssistantRun = { id: crypto.randomUUID(), text: '' };
+    const run: AssistantRun = {
+      sentAt: new Date().toISOString(),
+      id: crypto.randomUUID(),
+      text: '',
+      thinkingActive: false,
+    };
+    const attachmentMeta: AttachmentMeta[] | undefined = files.length
+      ? files.map(({ file, kind }) => ({
+          name: file.name,
+          kind,
+          ...(kind === 'image' ? { mediaKey: crypto.randomUUID() } : {}),
+        }))
+      : undefined;
     const origin =
       fromComposer && (value || files.length) ? captureSendOrigin(composer.current) : null;
     runs.current.set(threadId, run);
@@ -957,6 +1127,7 @@ export function AssistantPage({
           run.id,
           value,
           files.length ? files.map(({ file }) => file.name) : undefined,
+          attachmentMeta,
         );
         run.reply = started.reply;
         userId = started.userId;
@@ -973,7 +1144,7 @@ export function AssistantPage({
         }
 
         setDrafts((current) =>
-          current[draftKey] === draft ? { ...current, [draftKey]: '' } : current,
+          fromComposer && current[draftKey] === draft ? { ...current, [draftKey]: '' } : current,
         );
         if (files.length) {
           if (userId) {
@@ -981,9 +1152,18 @@ export function AssistantPage({
             map.set(userId, files);
             while (map.size > 8) map.delete(map.keys().next().value!);
           }
+          if (attachmentMeta) {
+            files.forEach((item, index) => {
+              const key = attachmentMeta[index]?.mediaKey;
+              if (item.kind === 'image' && key) {
+                void saveAssistantImage(key, threadId, item.file.name, item.file);
+              }
+            });
+          }
           retryFiles.current.set(threadId, { reply: run.id, items: files });
           setAttachmentDrafts((current) => ({ ...current, [draftKey]: [] }));
         } else retryFiles.current.delete(threadId);
+        readingArea.current?.dispatchEvent(new Event(assistantFollowLatestEvent));
         sharedMessage.current = origin ? userId : undefined;
         setSentMorph(origin && userId ? { id: userId, reply: run.id, origin } : null);
         setProgress((current) => ({
@@ -1022,6 +1202,9 @@ export function AssistantPage({
     const files = source ? (filesByMessage.current.get(source.id) ?? []) : [];
     const usable = source?.role === 'user' && (!source.attachments?.length || files.length > 0);
     return (
+      <>
+      {!user&&!activeRun&&index===session.messages.length-1&&session.memory?.options?.length&&<div className="ai-clarify">{session.memory.options.map(option=><button key={option} disabled={!!activeRun} onClick={()=>send(option)}>{option.match(/选择 (\d\d:\d\d)/)?.[1]??option}</button>)}</div>}
+      {message.role==='assistant'&&message.citations?.length?<details className="memory-citations"><summary>引用了 {message.citations.length} 条记忆</summary>{message.citations.map(t=><p key={t}>{t}</p>)}</details>:null}
       <div className="ai-msg-tools">
         {message.text && (
           <button
@@ -1044,11 +1227,13 @@ export function AssistantPage({
             aria-label="编辑重发"
             disabled={!!activeRun}
             onClick={() => {
-              if ((draft || attachments.length) && !window.confirm('替换当前输入的草稿？')) return;
+              const replace=()=>{
               setDrafts((v) => ({ ...v, [draftKey]: message.text }));
               setAttachmentDrafts((v) => ({ ...v, [draftKey]: files }));
               if (!usable) setNotice('请重新添加原附件后再发送');
               if (composer.current) focusAssistantComposer(composer.current);
+              };
+              if(draft||attachments.length) askReplace(()=>replace);else replace();
             }}
           >
             <Pencil />
@@ -1069,7 +1254,7 @@ export function AssistantPage({
           </button>
         )}
         {!user && <time dateTime={message.at}>{timestamps.format(new Date(message.at))}</time>}
-      </div>
+      </div></>
     );
   }
   const toolsByMessage = useMemo(
@@ -1203,6 +1388,65 @@ export function AssistantPage({
     await persistOperation(threadId, op, prepareOperation(snapshot, op.title, actions, op));
   }
 
+  function respondMemoryProposal(
+    threadId: string,
+    messageId: string,
+    proposalId: string,
+    accept: boolean,
+  ): Promise<void> {
+    if(accept){
+      const proposed=activeMemoryProposal?.proposal.text
+      const currentFacts=readProfile(profileKey).items
+      if(proposed&&currentFacts.some(t=>memoryKey(t)===memoryKey(proposed)))return Promise.reject(Error('已存在相同记忆，无需重复添加'))
+      if(currentFacts.length>=24)return Promise.reject(Error('记忆已满，请先整理长期记忆'))
+      const clash=proposed&&memoryConflict(currentFacts,proposed)
+      if(clash){setNotice('与已有记忆「'+clash+'」可能冲突，请在长期记忆中修改');return Promise.reject(Error('与「'+clash+'」可能冲突，请到长期记忆中核对后修改'))}
+    }
+    let acceptedText = '';
+    let acceptedCategory: MemoryProposal['category'] | undefined;
+    return new Promise((resolve, reject) => {
+      update(
+        (current) => ({
+          ...current,
+          threads: current.threads.map((thread) =>
+            thread.id !== threadId
+              ? thread
+              : {
+                  ...thread,
+                  messages: thread.messages.map((msg) => {
+                    if (msg.id !== messageId || msg.role !== 'assistant' || !msg.memoryProposals)
+                      return msg;
+                    return {
+                      ...msg,
+                      memoryProposals: msg.memoryProposals.map((item) => {
+                        if (item.id !== proposalId) return item;
+                        if (accept) {
+                          acceptedText = item.text;
+                          acceptedCategory = item.category;
+                        }
+                        return { ...item, status: accept ? 'accepted' : 'dismissed' };
+                      }),
+                    };
+                  }),
+                },
+          ),
+        }),
+        true,
+        () => {
+          if (accept && acceptedText) {
+            const prefs = readProfile(profileKey);
+            const next = addFact(prefs, acceptedText, acceptedCategory);
+            if (next !== prefs && saveProfile(next)) {
+              setNotice('已加入长期记忆，可在右上角管理');
+            }
+          }
+          resolve();
+        },
+        () => reject(new Error('无法保存记忆状态，请重试。')),
+      );
+    });
+  }
+
   const toolbar = (
     <>
       <div className="assistant-toolbar-title">
@@ -1228,6 +1472,16 @@ export function AssistantPage({
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          className="assistant-thinking-toggle"
+          aria-pressed={thinkingEnabled}
+          aria-label={thinkingEnabled ? '关闭深度思考' : '开启深度思考'}
+          onClick={() => setThinkingEnabled((prev) => !prev)}
+        >
+          <Lightbulb aria-hidden="true" />
+          <span>深度思考</span>
+        </button>
       </div>
       <div className="assistant-toolbar-actions">
         <button
@@ -1330,7 +1584,7 @@ export function AssistantPage({
                       key={message.id}
                       message={message}
                       rawFiles={filesByMessage.current.get(message.id)}
-                      actions={toolsByMessage?.[index]}
+                      actions={message.role==='assistant'&&message.focusDrafts?.length?<>{toolsByMessage?.[index]}{message.focusDrafts.map(d=><AssistantFocus key={d.id} draft={d} uid={accountId} data={workspace.allData??workspace.data??undefined}/>)}</>:toolsByMessage?.[index]}
                       animate={
                         animatedReply !== null &&
                         sharedMessage.current !== message.id &&
@@ -1356,6 +1610,14 @@ export function AssistantPage({
                       }
                       cards={cardsByMessage.get(message.id)}
                       openCard={openCard}
+                      openMemoryProposal={
+                        message.role === 'assistant' && message.memoryProposals?.length
+                          ? (proposalId) => {
+                              composer.current?.blur();
+                              setOpenedMemory({ messageId: message.id, proposalId });
+                            }
+                          : undefined
+                      }
                     />
                   ))}
                 </div>
@@ -1364,11 +1626,13 @@ export function AssistantPage({
                   <div className="assistant-welcome-copy">
                     <div className="assistant-orb-welcome" aria-hidden="true" />
                     <div className="assistant-welcome-labels">
-                      <h2>今天想安排什么？</h2>
-                      <p>拆解项目、梳理待办，或安排接下来的日程。</p>
+                      <h2>
+                        <GradientText>今天，想安排些什么？</GradientText>
+                      </h2>
+                      <p>拆解复杂项目 · 规划全天日程 · 整理待办事务</p>
                     </div>
                   </div>
-                  <AssistantSuggestions onChoose={send} />
+                  <AssistantSuggestions onChoose={send} canReadWorkspace={canReadWorkspace} />
                 </div>
               )}
             </AssistantConversation>
@@ -1394,10 +1658,11 @@ export function AssistantPage({
         {attachments.length > 0 && (
           <ul className="assistant-attachment-drafts" aria-label="待发送附件">
             {attachments.map((item) => (
-              <li key={item.id}>
-                <FileChip item={item} />
+              <li key={item.id} data-image-only={item.kind === 'image' || undefined}>
+                <FileChip item={item} hideImageName />
                 <button
                   type="button"
+                  className="assistant-draft-remove"
                   aria-label={`移除 ${item.file.name}`}
                   onClick={() =>
                     setAttachmentDrafts((state) => ({
@@ -1412,9 +1677,14 @@ export function AssistantPage({
             ))}
           </ul>
         )}
-        {notice && (
+        {(notice||inMemoryOnly.current) && (
           <p className="assistant-notice" role="status">
-            {notice}
+            {notice||'本次对话尚未保存。'}
+            {inMemoryOnly.current&&<button type="button" style={{color:'inherit',textDecoration:'underline'}} onClick={()=>{
+              const a=document.createElement('a')
+              const url=URL.createObjectURL(new Blob([buildAssistantBackup(storageKey,profileKey,latest.current)],{type:'application/json'}))
+              a.href=url;a.download='workbench-ai-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),30000)
+            }}>导出完整备份</button>}
           </p>
         )}
         {!deepSeek && !restoringKey && (
@@ -1485,6 +1755,16 @@ export function AssistantPage({
             <Plus aria-hidden="true" />
           </button>
           <div className="assistant-input" data-draft={draft}>
+            {!session && (
+              <span
+                className="assistant-placeholder"
+                data-hidden={!showInspiration || undefined}
+                data-typed={Boolean(draft) || undefined}
+                aria-hidden="true"
+              >
+                <TextType texts={composerPlaceholders} active={active && showInspiration} />
+              </span>
+            )}
             <textarea
               aria-label="输入消息"
               autoComplete="off"
@@ -1492,8 +1772,9 @@ export function AssistantPage({
               ref={composer}
               rows={1}
               maxLength={12_000}
-              placeholder={session ? '继续提问…' : '发送消息给 DeepSeek…'}
+              placeholder=""
               value={draft}
+              onFocus={() => setComposerEngaged(true)}
               onChange={(event) => {
                 const text = event.target.value;
                 if (planning) {
@@ -1528,12 +1809,17 @@ export function AssistantPage({
             type="submit"
             aria-label={activeRun ? '停止生成' : '发送消息'}
             data-stopping={Boolean(activeRun) || undefined}
+            data-ready={Boolean(!activeRun && (draft.trim() || attachments.length)) || undefined}
             disabled={restoringKey || (!activeRun && !draft.trim() && !attachments.length)}
             onPointerDown={(event) => {
               if (document.activeElement === composer.current) event.preventDefault();
             }}
           >
-            {activeRun ? <Square aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
+            {activeRun ? (
+              <Square aria-hidden="true" />
+            ) : (
+              <Send className="assistant-send-plane" strokeWidth={1.75} aria-hidden="true" />
+            )}
           </button>
         </form>
       </div>
@@ -1541,12 +1827,13 @@ export function AssistantPage({
       {active && attachmentMenu && (
         <MobileSheet
           title="添加附件"
+          kind="assistant-attach"
           subtitle={null}
           onDismiss={() => setAttachmentMenu(false)}
           swipeToClose
         >
           {(close) => (
-            <div className="assistant-scope-options">
+            <div className="assistant-attach-sheet">
               <input
                 ref={imagePicker}
                 type="file"
@@ -1563,14 +1850,33 @@ export function AssistantPage({
                 hidden
                 onChange={(event) => addFiles(event.currentTarget, 'file', close)}
               />
-              <button type="button" onClick={() => imagePicker.current?.click()}>
-                <ImagePlus aria-hidden="true" />
-                <strong>添加图片</strong>
-              </button>
-              <button type="button" onClick={() => filePicker.current?.click()}>
-                <FileText aria-hidden="true" />
-                <strong>添加文件</strong>
-              </button>
+              <div className="assistant-attach-grid">
+                <button
+                  type="button"
+                  className="assistant-attach-tile"
+                  onClick={() => imagePicker.current?.click()}
+                >
+                  <span className="assistant-attach-tile-icon" aria-hidden="true">
+                    <ImagePlus size={22} strokeWidth={1.9} />
+                  </span>
+                  <strong>添加图片</strong>
+                  <small>从相册选取或拍照</small>
+                </button>
+                <button
+                  type="button"
+                  className="assistant-attach-tile"
+                  onClick={() => filePicker.current?.click()}
+                >
+                  <span className="assistant-attach-tile-icon" aria-hidden="true">
+                    <FileText size={22} strokeWidth={1.9} />
+                  </span>
+                  <strong>添加文件</strong>
+                  <small>PDF · Word · 文本等</small>
+                </button>
+              </div>
+              <p className="assistant-attach-hint">
+                单次最多附加 {attachmentLimit} 个附件，支持图片与常用文档
+              </p>
             </div>
           )}
         </MobileSheet>
@@ -1595,6 +1901,30 @@ export function AssistantPage({
         />
       )}
 
+      {active && session && activeMemoryProposal && (
+        <AssistantMemoryDetails
+          key={activeMemoryProposal.proposal.id}
+          proposal={activeMemoryProposal.proposal}
+          onClose={() => setOpenedMemory(null)}
+          onAccept={() =>
+            respondMemoryProposal(
+              session.id,
+              activeMemoryProposal.messageId,
+              activeMemoryProposal.proposal.id,
+              true,
+            )
+          }
+          onReject={() =>
+            respondMemoryProposal(
+              session.id,
+              activeMemoryProposal.messageId,
+              activeMemoryProposal.proposal.id,
+              false,
+            )
+          }
+        />
+      )}
+
       {active && library && (
         <AssistantLibrary
           header={header}
@@ -1606,6 +1936,7 @@ export function AssistantPage({
           close={() => openLibrary(null)}
         />
       )}
+      {active && replaceDraft && <AssistantDeleteDialog headingText="替换当前输入的草稿？" title="编辑重发" description="当前文字和附件将被原消息替换。" confirmText="替换" onSettled={ok=>{askReplace(null);if(ok)replaceDraft()}}/>}
       {active && historyOpen && (
         <MobileSheet
           title="历史对话"
@@ -1620,6 +1951,9 @@ export function AssistantPage({
               activeId={session?.id}
               formatTime={(value) => timestamps.format(new Date(value))}
               onSelect={(id) => close(() => select(id))}
+              onRename={(id,title)=>new Promise<void>((resolve,reject)=>update(current=>({
+                ...current,threads:current.threads.map(t=>t.id===id?{...t,title}:t)
+              }),true,resolve,()=>reject(Error('保存失败，请检查本机存储空间'))))}
               onPin={setPinned}
               onDelete={removeThread}
               notice={notice}

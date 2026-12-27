@@ -1,5 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react';
-import { focusAssistantComposer } from './assistant-keyboard';
+import { focusAssistantComposer, holdKeyboardCaret } from './assistant-keyboard';
 
 export function useAiSettingsKeyboard(input: RefObject<HTMLInputElement | null>, active: boolean) {
   useLayoutEffect(() => {
@@ -65,7 +65,10 @@ export function useAiSettingsKeyboard(input: RefObject<HTMLInputElement | null>,
       const moved = screen.scrollTop - lastScroll;
       if (Math.abs(moved) > 1 && keyboard) manualScroll = Math.max(0, manualScroll + moved);
       setLength('--ai-settings-frame-height', layoutHeight);
-      setLength('--ai-settings-cut', keyboard ? Math.max(0, layoutHeight - viewport.height) : 0);
+      const nextCut = keyboard ? Math.max(0, layoutHeight - viewport.height) : 0;
+      const prevCut = frame.style.getPropertyValue('--ai-settings-cut');
+      setLength('--ai-settings-cut', nextCut);
+      if (keyboard && prevCut !== `${nextCut}px`) holdKeyboardCaret(240);
 
       if (keyboard) {
         const fieldBottom = field.getBoundingClientRect().bottom + screen.scrollTop;
@@ -82,6 +85,7 @@ export function useAiSettingsKeyboard(input: RefObject<HTMLInputElement | null>,
       if (!raf) raf = requestAnimationFrame(update);
     }
     function onFocus() {
+      holdKeyboardCaret(460);
       if (!keyboard && screen) manualScroll = lastScroll = screen.scrollTop;
       schedule();
     }

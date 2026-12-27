@@ -21,4 +21,11 @@ Thumbs.db
 # Machine-local handoff notes; keep available locally, never publish them.
 docs/DEVELOPMENT-HANDOFF.md
 docs/DEEPSEEK-BOOTSTRAP-PROMPT.md
+docs/ANTIGRAVITY-AGENT-HANDOFF.md
+docs/ANTIGRAVITY-START.md
 docs/FILES.txt
+.agents/
+WallPaper/
+ContactMeIcon/
+supabase/.temp/
+release-artifacts/

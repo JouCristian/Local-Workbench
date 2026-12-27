@@ -1,17 +1,20 @@
 <p align="center">
   <img src="src-tauri/icons/icon.png" width="88" alt="Local Workbench icon" />
 </p>
-<h1 align="center">Local Workbench</h1>
-<p align="center"><strong>任务、时间与 AI，在你的本地工作台相遇。</strong><br />A local-first task & time workspace for Windows.</p>
+<h1 align="center">Local Workbench V2</h1>
+<p align="center"><strong>任务、日程、专注、成长统计与 AI，在你的跨端本地工作台相遇。</strong><br />A local-first Windows desktop & mobile PWA task, schedule, focus, and AI workbench.</p>
 <p align="center">
   <a href="https://github.com/JouCristian/Local-Workbench/releases/latest"><img alt="Version" src="https://img.shields.io/github/v/release/JouCristian/Local-Workbench?color=2F5D8A&label=release" /></a>
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2F5D8A" />
+  <img alt="Mobile PWA" src="https://img.shields.io/badge/Mobile-PWA%20(iOS%20%2F%20Android)-246C64" />
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-246C64" />
   <img alt="SQLite local storage" src="https://img.shields.io/badge/data-local%20SQLite-416B3C" />
   <a href="LICENSE"><img alt="Original code MIT" src="https://img.shields.io/badge/original%20code-MIT-526171" /></a>
 </p>
 <p align="center">
-  <a href="https://github.com/JouCristian/Local-Workbench/releases/latest">下载 Windows 版本</a> ·
+  <a href="https://github.com/JouCristian/Local-Workbench/releases/latest">下载 Windows V2.0</a> ·
+  <a href="https://workbench.zoujunyispace.cn">移动端 PWA</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
   <a href="docs/USER-GUIDE.md">使用指南</a> ·
   <a href="docs/assistant-runtime.md">Agent 架构</a> ·
   <a href="https://github.com/JouCristian/Local-Workbench/issues">反馈问题</a>
@@ -19,13 +22,13 @@
 
 ---
 
-**Local Workbench** 是一个轻量、本地优先的 Windows 个人任务与时间工作台。打开它，即可查看今天的安排、临近截止、项目阶段和未来日程；需要帮助时，可以通过自备 API Key 的 AI 助手查询、规划并准备操作。
+**Local Workbench V2** 是一个轻量、本地优先（Local-First）的个人任务、日程、专注与成长统计工作台，提供 **Windows 原生桌面端（Tauri 2 + React + Rust + SQLite）** 与 **移动端 PWA（iOS / Android）** 双端协同体验。
 
-**无需注册或登录本应用。** 任务管理可离线使用；AI 对话和语音识别需要联网、用户自己的 DeepSeek API Key 及相应服务额度，不提供共享密钥或免费推理额度。
+业务数据优先落在本地 SQLite，断网可正常记录与浏览；绑定云端账户后支持与移动端自动双向同步工作台数据、专注记录、成长统计、提醒状态、回收站及 AI 记忆与对话历史。AI 对话与语音输入使用用户自备的 DeepSeek API Key，不提供共享密钥。
 
-> **v0.1.0 是首个正式公开、冻结的无需应用登录版本。** 对应源码、tag 和 Release 安装包构成这一版本的固定基线。
+> 历史基线 `v0.1.0`（无账号纯本地冻结版）保留在对应 Tag 与 Release 中；从 **v2.0.0** 起，Windows 桌面端全面对齐移动端 V2 能力并延续原生桌面设计语言，同时支持旧版 SQLite 数据库自动备份与无损升级。
 
-## 看见今天，也看见接下来
+## 看见今天，也看见长期投入
 
 ![总览：时间地平线、今日安排、截止倒计时和项目进展](docs/images/overview.png)
 
@@ -38,91 +41,79 @@ _截图由实际应用组件使用虚构通用数据渲染，不连接个人数�
   </tr>
 </table>
 
-## 能用它做什么
+## V2.0 核心能力
 
-| 能力            | 日常使用                                                                             |
-| --------------- | ------------------------------------------------------------------------------------ |
-| **总览**        | 14 天时间地平线、24 小时今日安排、截止倒计时、项目阶段进展；可调整区域比例并记住布局 |
-| **任务与项目**  | 独立任务、项目和阶段分组；优先级、可选 DDL、状态筛选、批量操作、归档与恢复           |
-| **日程与日历**  | 单条或关联任务的多次执行；上午/下午/晚上、精确时刻、月历/年历、重要事件与休息日      |
-| **AI 工作伙伴** | Markdown 流式对话、实时查询本地业务、准备新增/修改/删除/批量操作，支持多轮调整和暂停 |
-| **语音输入**    | 点击录音、停止识别、可编辑回填、手动发送；录音胶囊与相邻按钮同步过渡                 |
-| **本地数据**    | SQLite 持久化、版本迁移、JSON 导入导出、恢复前备份；无应用账号或云同步依赖           |
-| **外观与交互**  | 浅色/深色/跟随系统、7 种强调色、字体大小、侧栏收放、自绘日期控件、减少动态效果支持   |
-
-任务截止和执行安排分别管理。一项任务可以安排多次，完成某次日程不会自动完成整个任务；归档也不会改变完成状态。
+| 模块            | 能力一览                                                                                                   |
+| --------------- | ---------------------------------------------------------------------------------------------------------- |
+| **首页总览**    | 今日进度三层圆环（直达每日统计）、每日简报与 AI 个性化建议、接下来（日程+提醒统一排序）、下一段空闲时段与任务推荐、14 天时间地平线、可拖拽分栏与模块排序 |
+| **任务与项目**  | 独立任务与项目阶段分组；紧急优先、预计耗时、自定义标记色、截止日期/时刻、延期统计、归档保留历史投入、关联日程卡片（新建/关联已有/解除关联） |
+| **多视图日程**  | 一日 / 三日 / 七日 / 清单 / 月历 / 年历视图；跨日安排、地点与提前出发、多时间点提醒、重复规则及修改范围、快捷改期前置冲突检查、拖拽移动/跨日/框选/缩放与右键菜单 |
+| **提醒中心**    | 独立提醒事项（不占计划时长）、自然语言快建、单次/持续提醒、结束规则、稍后提醒、Windows 系统桌面通知与系统托盘后台运行 |
+| **专注与悬浮窗**| 正向 / 倒计时 / 日程剩余 / 番茄钟四模式、3-2-1 过渡、56 张内置壁纸与自定义本地图、时间戳+暂停分段精确计时、**Tauri 独立桌面悬浮专注时钟**（置顶/拖动/收缩/位置记忆） |
+| **数据统计**    | 每日统计详情 + 周 / 月 / 年综合统计、自定义连续 7 天、计划 vs 实际双柱图、项目专注投入、分类分布、年度活动热力图与持久化 AI 周/月/年报 |
+| **全局搜索**    | `Ctrl + K` 快速检索任务、日程、提醒、项目、专注记录、备注与地点，支持键盘导航与最近搜索 |
+| **AI 工作助手** | Rust 原生 Agent 工具循环、实时查询 SQLite 与专注/统计数据、长期记忆管理与自动召回、精准局部改期与多轮纠偏、上下文精准实体链接、Voice Pill 语音输入 |
+| **外观与跨端同步**| 浅色/深色/跟随系统、12 种预设强调色 + 自定义强调色、全局字体粗细、减少动画；本地 SQLite 持久化 + Supabase 跨端同步（冲突保留/自动备份/30 天回收站） |
 
 ## AI 帮你准备，由你确认
 
 ![工作台助手：对话、Markdown 和待确认操作预览](docs/images/assistant.png)
 
-可以试着说：
+你可以直接在对话中说，或在任务 / 日程 / 提醒 / 专注 / 统计页面一键携带上下文唤起 AI：
 
-- “明天下午和晚上，各安排一次集中学习。”
-- “查询本周截止的未完成任务，先别修改。”
-- “把刚才的安排改到后天，备注保留。”
-- “结合现有安排，建议哪一天适合休息，先给我方案。”
+- “把校园跑的开始时间往后推迟十五分钟。”（只顺延开始时间，不擅改结束时间与无关日程）
+- “查一下今天录屏一共有效专注了多久，并帮我补录昨晚 21:00–21:45 的复盘专注。”
+- “提醒我明天下午 3 点交实验报告，每 15 分钟持续提醒，最多 3 次。”
+- “帮我把今天下一段空闲时间安排给最紧急的任务。”
 
-助手运行在原生进程内，使用 Function Calling 自行组合查询和操作预览。**业务事实来自 SQLite，业务写入必须点击表单确认。** 模型不能直接执行 SQL 或跳过确认保存。
+助手运行在原生 Rust 进程内，通过工具调用读取真实本地与同步数据；**所有业务写入均以可编辑操作预览呈现，必须由用户点击确认后才在事务内写入数据库**。
 
-- 表单可跨轮修改、暂停、继续、取消；手动字段按增量保留。
-- 最新表单放在当前相关回复下，旧入口变为只读引用，不重复创建任务。
-- 替换旧方案采用原子操作；校验失败保留原方案。
-- 语义可以补拟标题，但不凭空生成日期、关联对象或模糊时段的小时。
-- 语音只回填输入框，不自动发送；识别服务有独立的按音频时长计费。
+- 支持上下文精准实体链接：点击 AI 回复中的任务、日程、项目或专注记录名称，直接打开对应详情卡片（专注记录语境下直达专注记录详情，不再误开同名任务）。
+- 长期记忆支持分类、锁定、有效期、冲突提醒与双端同步，已过期记忆自动排除。
 
-[了解 Agent 架构与边界](docs/assistant-runtime.md) · [62 个多轮验收场景](docs/assistant-agent-testing.md) · [语音使用说明](docs/VOICE-INPUT.md)
+[了解 Agent 架构与边界](docs/assistant-runtime.md) · [多轮验收场景](docs/assistant-agent-testing.md) · [语音使用说明](docs/VOICE-INPUT.md)
 
 ## 下载与开始使用
 
+### Windows 桌面端
 1. 打开 [Releases](https://github.com/JouCristian/Local-Workbench/releases/latest)。
-2. 下载 Windows x64 安装包，运行安装。
-3. 选择版本。已发布的 v0.1.0 是无需登录的冻结版。当前开发分支启用了本机账户，首次使用需创建账户并登录。
-4. 如需 AI，在「工作台助手 → API 与隐私设置」中填入自己的 DeepSeek API Key。
+2. 下载 `Local Workbench_2.0.0_x64-setup.exe`（NSIS 安装包）或 `Local-Workbench-2.0.0-windows-x64.zip` 便携压缩包，并核对 `SHA256SUMS.txt`。
+3. 运行安装并启动应用，登录云端账户开启跨端同步（旧版数据库升级前会自动在 `backups/` 下创建备份，无损迁移）。
+4. 如需使用 AI 助手与语音输入，在「工作台助手 → API 与隐私设置」中填入自己的 DeepSeek API Key。
 
-**系统要求**：Windows 10/11 x64。安装包携带 WebView2 离线安装器，已有 Runtime 时按安装器提示处理。发行包未做代码签名，Windows 可能显示未知发布者提示；请核对仓库来源和 Release 中的 SHA-256 校验文件。
+**系统要求**：Windows 10/11 x64。NSIS 安装包已内嵌 WebView2 离线安装引导；发行包未做商业代码签名，Windows SmartScreen 可能提示未知发布者，请核对仓库来源与 Release 中的 SHA-256 校验值。
 
-也提供应用 EXE 的 ZIP 包，适用于已安装 WebView2 的系统。它仍将数据写入系统应用目录，**不是数据随身携带模式**；解压到其它文件夹不会隔离数据库。
+### 移动端 PWA
+- 直接访问 [https://workbench.zoujunyispace.cn](https://workbench.zoujunyispace.cn)，在 Safari / Chrome 中选择「添加到主屏幕」即可离线使用并与 Windows 端实时同步。
 
 ### 常用快捷操作
 
 | 操作            | 快捷键                  |
 | --------------- | ----------------------- |
+| 全局搜索        | `Ctrl+K`                |
 | 新建任务        | `Ctrl+N`                |
 | 打开工作台助手  | `Ctrl+J`                |
+| 日程时间轴缩放  | `Ctrl + 滚轮`           |
 | 发送消息 / 换行 | `Enter` / `Shift+Enter` |
-| 取消语音输入    | `Esc`                   |
+| 关闭最上层弹窗 / 取消语音 | `Esc`        |
 
-## 你的数据在哪里
+## 数据安全与本地存储
 
 ```text
-%APPDATA%\org.localworkbench.desktop\workbench.db
-%APPDATA%\org.localworkbench.desktop\backups\
 %APPDATA%\org.localworkbench.desktop\accounts.db
 %APPDATA%\org.localworkbench.desktop\workspaces\<账户 UID>\workbench.db
-%APPDATA%\org.localworkbench.desktop\legacy-backups\
+%APPDATA%\org.localworkbench.desktop\workspaces\<账户 UID>\backups\
+%APPDATA%\org.localworkbench.desktop\workspaces\<账户 UID>\cloud-sync-v1.json
 ```
 
-- 新版按账户 UID 隔离任务、项目、日程、对话、偏好、头像和应用内备份。密码使用 Argon2id；SQLite 数据库、头像和备份文件未加密，拥有本机文件访问权的人仍可直接读取。
-- API Key 与可选的 30 天记住登录状态存入 Windows 凭据管理器。会话校验和数据库访问由 Rust 完成。
-- 核心任务管理不需要联网。开启 AI 读取后按需发送查询结果；不预先上传整库。
-- 关闭「读取工作台」限制后续业务访问，**不抹除当前对话已经分享的消息、附件和预览**。
-- 点击语音录音并结束后，音频发送到 DeepSeek ASR；原始录音不长期落盘。取消不能撤回已上传内容或已产生费用。
-- 账户在本机创建和恢复，无后台云同步或遥测。AI 服务的费用与数据处理适用供应商规则。
+- 按账户 UID 严格隔离任务、项目、阶段、日程、提醒、专注记录、成长统计、AI 对话与长期记忆。
+- DeepSeek API Key 与记住登录状态保存在 Windows 凭据管理器中，普通 JSON 导出/备份**不包含**任何密钥或登录令牌。
+- 旧版数据库在迁移至 `013_v2_data_foundation.sql` 前自动执行 `VACUUM INTO` 备份；导入 JSON 或解决云同步冲突覆盖本地前同样先自动留存恢复点。
+- 支持完整的 V2 本地 JSON 导出/备份，并向下兼容 V1 备份导入。公开通用示例见 [`examples/generic.json`](examples/generic.json)。
 
-### 首次迁移和恢复
+## 本地开发与验证
 
-先关闭旧版工作台。在新版登录页选择「开始迁移」，创建拥有旧工作空间的首个账户，并保存生成的恢复码。迁移会备份原 SQLite 文件，逐表验证记录数量、内容及外键，再登记账户。旧库原件与迁移备份均保留。发现完整性错误或无法兼容的迁移时，应用会暂停并提供错误提示。
-
-恢复码用于离线重设密码。重设成功会更换整批恢复码，只显示新码一次。已登录时可在「个人资料」验证密码后生成新码。
-
-> **JSON 导入完整替换当前账户的业务数据。** 恢复前自动备份到该账户目录。旧版 v1 JSON 可继续导入，业务 JSON 的范围仍是项目、任务、阶段、日程和事件。助手历史、账户、头像、API Key 和外观偏好保留在各自的本机存储。
-
-公开示例位于 [`examples/generic.json`](examples/generic.json)。个人数据请放在被忽略的 `private/` 或使用 `*.local.json` 后缀；仓库与安装包不附带个人计划。
-
-## 本地开发
-
-需要 Node.js 22.12+（建议 Node 24 LTS）、npm、Rust stable MSVC、Visual Studio C++ Build Tools/Windows SDK 和 WebView2。
+需要 Node.js 22.12+（推荐 Node 24 LTS）、npm、Rust stable MSVC、Visual Studio C++ Build Tools / Windows SDK 与 WebView2。
 
 ```powershell
 git clone https://github.com/JouCristian/Local-Workbench.git
@@ -131,51 +122,47 @@ npm ci
 npm run tauri dev
 ```
 
-`npm run dev` 只启动 Vite，普通浏览器没有 Tauri SQLite 能力，不能作为完整桌面应用使用。
-
 ```text
 src/
-  domain/                 业务类型、日期、校验与防重
-  data/                   账户会话、业务仓储和原生 IPC
-  components/assistant/   对话、操作预览和语音状态
-  pages/                  总览、任务、日程、日历、设置
+  domain/                 业务模型、日期、排程规划、专注计时、成长统计与实体链接
+  data/                   账户会话、SQLite 仓储、V2 扩展同步与云端同步状态
+  components/             编辑器、多日时间轴、全局搜索、专注悬浮窗、弹窗与 AI 助手
+  pages/                  总览、任务与项目、日程、提醒中心、专注模式、数据统计、每日统计、设置
 src-tauri/
-  migrations/             12 个版本化迁移
-  src/                    认证、工作空间隔离、原生事务和助手
-scripts/                  桌面、语音、发行验收脚本
-examples/                 公开通用数据
+  migrations/             13 个版本化 SQLite 迁移（001–013）
+  src/                    账户隔离、自动迁移备份、跨端同步、V2 扩展存储、悬浮窗/托盘与原生 AI Agent
+mobile/                   独立 React + TypeScript + Vite 移动端 PWA（共享 domain 与 Supabase 契约）
+supabase/                 PostgreSQL 迁移、RLS 策略、Edge Functions 与数据库级测试
+tests/                    Vitest 单元测试（含真实 SQLite 迁移与 V2 业务套件）
 ```
 
-### 验证与构建
+### 常用校验与构建命令
 
 ```powershell
+# Windows 前端与单元测试
 npm test
 npm run build
-cargo test --manifest-path src-tauri/Cargo.toml --lib
-cargo check --manifest-path src-tauri/Cargo.toml --lib
+
+# Rust 格式与单元测试
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+
+# 移动端构建与脚本测试
+npm --prefix mobile ci
+npm --prefix mobile run build
+node --test mobile/scripts/*.test.mjs
+
+# Supabase 数据库与同步契约测试（基于 PGlite，无需外网）
+npm run test:cloud-rls
+node supabase/tests/focus-sync.check.cjs
+node supabase/tests/point-sync.check.cjs
+
+# 构建 Windows NSIS 安装包
 npm run tauri build
 ```
 
-账户端到端验收可先构建带嵌入前端的 Windows 调试 EXE，再运行脚本。它使用临时数据目录和独立 WebView2 配置。真实模型测试默认跳过，按需单独执行并会消耗 API 额度。
-
-```powershell
-npm run build
-cargo build --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol
-npm run test:accounts
-```
-
-旧版无需登录的发行包继续使用 `npm run test:release` 验收。
-
-[Agent 验证说明](docs/assistant-runtime.md) · [语音验证说明](docs/VOICE-INPUT.md)
-
-## 当前边界
-
-v0.1.0 聚焦可日常使用的本地工作流，目前没有系统通知、重复任务规则、撤销历史、跨设备同步、自动更新或离线 AI 模型。语音识别先整段录音再返回文字，单段最多两分钟，没有实时字幕或语音播报。跨午夜日程需拆分；AI 仍可能理解偏差，操作前请核对预览。
-
-后续开发在新版本进行，发布 tag 保留冻结基线。发现问题请提交 [Issue](https://github.com/JouCristian/Local-Workbench/issues)，附上复现步骤、预期、实际及版本；不要上传密钥、真实数据库或未经处理的个人截图。
-
 ## 许可与致谢
 
-本项目原创代码使用 [MIT License](LICENSE)。React Bits 的 Strands、Thought Line、Lattice Loader、Voice Pill 等适用其 **MIT + Commons Clause** 条款，不由本项目 MIT 许可重新授权。完整说明见 [第三方许可](THIRD_PARTY_NOTICES.md) 与 [许可原文](licenses/react-bits-LICENSE.md)。
+本项目原创代码使用 [MIT License](LICENSE)。React Bits 的 Strands、Thought Line、Lattice Loader、Voice Pill 等组件适用其 **MIT + Commons Clause** 条款，不由本项目 MIT 许可重新授权。完整声明见 [第三方许可](THIRD_PARTY_NOTICES.md) 与 [许可原文](licenses/react-bits-LICENSE.md)。
 
-感谢 Tauri、React、SQLite、Motion、Lucide 与 React Bits 提供的基础能力。
+感谢 Tauri、React、SQLite、Supabase、Motion、Lucide 与 React Bits 社区。

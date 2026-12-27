@@ -347,7 +347,22 @@ pub async fn workspace_read(
         .fetch_all(&mut conn)
         .await
         .map_err(|e| e.to_string())?;
-    rows.iter().map(row_json).collect()
+    let mut out = rows.iter().map(row_json).collect::<Result<Vec<_>>>()?;
+    if operation == "schedules" {
+        for row in &mut out {
+            if let Some(obj) = row.as_object_mut() {
+                if obj.get("end_date").is_some_and(Value::is_null) {
+                    obj.remove("end_date");
+                }
+                for key in ["place", "address"] {
+                    if obj.get(key).is_some_and(Value::is_null) {
+                        obj.insert(key.into(), Value::String(String::new()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -424,7 +439,16 @@ pub async fn workspace_save(
         fields.join(","),
         vec!["?"; fields.len()].join(",")
     );
-    let values: Vec<Value> = fields.iter().map(|field| record[*field].clone()).collect();
+    let values: Vec<Value> = fields
+        .iter()
+        .map(|field| {
+            if table == "schedules" && matches!(*field, "place" | "address") {
+                Value::String(record[*field].as_str().unwrap_or("").to_owned())
+            } else {
+                record[*field].clone()
+            }
+        })
+        .collect();
     bind(&sql, &values)?
         .execute(&mut *tx)
         .await
@@ -511,10 +535,39 @@ pub async fn workspace_write_backup(
     let mut conn = account.connect().await?;
     let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
     let mut snapshot = crate::assistant_operations::load(&mut tx).await?;
+    let focus_sessions = crate::v2_store::load_focus_rows(&mut tx).await?;
+    let growth = crate::v2_store::load_growth_bundle(&mut tx).await?;
+    let reminder_marks = crate::v2_store::load_reminder_marks(&mut tx).await?;
+    let assistant_memories = crate::v2_store::load_memories(&mut tx).await?;
+    let mut safe_settings = serde_json::Map::new();
+    for key in crate::v2_store::SAFE_SETTING_KEYS {
+        if let Some(val) = sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key=?")
+            .bind(*key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+        {
+            safe_settings.insert((*key).into(), Value::String(val));
+        }
+    }
     tx.commit().await.map_err(|e| e.to_string())?;
+    if let Some(schedules) = snapshot["schedules"].as_array_mut() {
+        for s in schedules {
+            if let Some(obj) = s.as_object_mut() {
+                if obj.get("end_date").is_some_and(Value::is_null) {
+                    obj.remove("end_date");
+                }
+            }
+        }
+    }
     snapshot["format"] = json!("local-workbench");
-    snapshot["version"] = json!(1);
+    snapshot["version"] = json!(2);
     snapshot["exported_at"] = json!(crate::assistant_operations::stamp());
+    snapshot["focus_sessions"] = Value::Array(focus_sessions);
+    snapshot["growth"] = growth;
+    snapshot["reminder_marks"] = reminder_marks;
+    snapshot["assistant_memories"] = Value::Array(assistant_memories);
+    snapshot["settings"] = Value::Object(safe_settings);
     let path = canonical_backup_path(&path)?;
     let parent = path.parent().ok_or("无效的文件目录")?;
     outside_data(&account.root, parent)?;

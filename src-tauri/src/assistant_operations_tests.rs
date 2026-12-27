@@ -27,6 +27,7 @@ pub async fn migrate(c: &mut SqliteConnection) {
         include_str!("../migrations/010_assistant_agent.sql"),
         include_str!("../migrations/011_agent_runtime.sql"),
         include_str!("../migrations/012_operation_presentations.sql"),
+        include_str!("../migrations/013_v2_data_foundation.sql"),
     ] {
         sqlx::raw_sql(sql).execute(&mut *c).await.unwrap();
     }

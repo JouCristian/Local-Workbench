@@ -1,17 +1,22 @@
 import {ReminderBell} from './Reminders';
-import { useMemo, useState } from 'react';
-import { Archive, ChevronDown, ChevronLeft, ChevronRight, CloudOff } from 'lucide-react';
-import { addDays, calendarDate, formatDate, localDate } from '../../src/domain/dates';
+import { memo, useMemo, useState } from 'react';
+import { Archive, ChevronDown, ChevronLeft, ChevronRight, CloudOff, Search } from 'lucide-react';
+import { addDays, calendarDate, localDate } from '../../src/domain/dates';
 import type { Data } from '../../src/domain/model';
 import { emptyWorkspace, type WorkspaceView } from './cloud-workspace';
 import { useCalendarPager } from './use-calendar-pager';
 import { scheduleLink } from './navigation';
 import { demoDate, scheduleDemo } from './schedule-demo';
+import { FogSwap } from './FogSwap';
 import './schedule.css';
 
 export const weekdays = [...'一二三四五六日'];
-export const dateLabel = (date: string) =>
-  `${formatDate(date)} · ${calendarDate(date).toLocaleDateString('zh-CN', { weekday: 'long' })}`;
+const dayFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' });
+const weekdayFormat = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' });
+export const dateLabel = (date: string) => {
+  const value = calendarDate(date);
+  return dayFormat.format(value) + ' · ' + weekdayFormat.format(value);
+};
 const monthLabel = (date: string) =>
   calendarDate(date).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long' });
 export const startOfWeek = (date: string) =>
@@ -24,6 +29,7 @@ export function ScheduleHeader({
   onOpenMonth,
   monthOpen,
   onOpenArchive,
+  onOpenSearch,
 }: {
   date: string;
   today: string;
@@ -31,6 +37,7 @@ export function ScheduleHeader({
   onOpenMonth: () => void;
   monthOpen: boolean;
   onOpenArchive: () => void;
+  onOpenSearch?: () => void;
 }) {
   return (
     <header className="top-nav schedule-top-nav">
@@ -44,8 +51,12 @@ export function ScheduleHeader({
           onClick={onOpenMonth}
           aria-label={`${monthOpen ? '收起' : '展开'}月历，${monthLabel(date)}`}
         >
-          <span className="schedule-heading-month">{Number(date.slice(5, 7))}月</span>
-          <span className="schedule-heading-year">{date.slice(0, 4)}</span>
+          <FogSwap inline compact view={date.slice(0, 7)}>
+            <span className="schedule-heading-ym">
+              <span className="schedule-heading-month">{Number(date.slice(5, 7))}月</span>
+              <span className="schedule-heading-year">{date.slice(0, 4)}</span>
+            </span>
+          </FogSwap>
           <ChevronDown aria-hidden="true" />
         </button>
       </h1>
@@ -56,16 +67,27 @@ export function ScheduleHeader({
             离线
           </span>
         )}
-        <a
+        <button type="button"
           className="quiet-link schedule-today"
-          href={scheduleLink(today)}
+          data-current={today === date || undefined}
           onClick={() => {
             if (monthOpen) onOpenMonth();
             if (today === date) window.dispatchEvent(new Event('workbench:schedule-today'));
+            else location.hash=scheduleLink(today);
           }}
         >
           今天
-        </a>
+        </button>
+        {onOpenSearch && (
+          <button
+            type="button"
+            className="agenda-archive"
+            aria-label="全局搜索"
+            onClick={onOpenSearch}
+          >
+            <Search aria-hidden="true" />
+          </button>
+        )}
         <ReminderBell/>
         <button type="button" className="agenda-archive" aria-label="归档" aria-haspopup="dialog" onClick={onOpenArchive}>
           <Archive aria-hidden="true" />
@@ -161,6 +183,8 @@ export function DateCell({
   );
 }
 
+const MonthCell = memo(DateCell);
+
 function shiftMonth(month: string, direction: number) {
   const next = calendarDate(month);
   next.setMonth(next.getMonth() + direction);
@@ -203,7 +227,11 @@ export function ScheduleMonth({
         >
           <ChevronLeft />
         </button>
-        <h2 aria-live="polite">{monthLabel(month)}</h2>
+        <h2 aria-live="polite" className="schedule-month-title">
+          <FogSwap inline compact view={month.slice(0, 7)}>
+            {monthLabel(month)}
+          </FogSwap>
+        </h2>
         <button
           className="icon-link"
           type="button"
@@ -222,6 +250,7 @@ export function ScheduleMonth({
         <div className="calendar-pager-track schedule-month-track" ref={pager.track}>
           {[-1, 0, 1].map((offset) => {
             const shown = shiftMonth(month, offset);
+            const first = shown && startOfWeek(shown);
             return (
               <div
                 key={shown ?? offset}
@@ -231,10 +260,10 @@ export function ScheduleMonth({
                 aria-hidden={offset !== 0 || undefined}
                 inert={offset !== 0}
               >
-                {shown &&
-                  Array.from({ length: 42 }, (_, index) => addDays(startOfWeek(shown), index)).map(
+                {first && shown &&
+                  Array.from({ length: 42 }, (_, index) => addDays(first, index)).map(
                     (day) => (
-                      <DateCell
+                      <MonthCell
                         key={day}
                         day={day}
                         date={date}

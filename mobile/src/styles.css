@@ -33,6 +33,16 @@
   --ease-ios-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --nav-indicator-motion: 250ms var(--ease-ios-in-out);
 
+  /* Global iPhone-concentric corner-radius scale (R_inner = max(10px, R_outer - padding)) */
+  --radius-device: 44px;
+  --radius-sheet: 38px;
+  --radius-dialog: 30px;
+  --radius-card: 22px;
+  --radius-tile: 18px;
+  --radius-control: 22px;
+  --radius-field: 14px;
+  --radius-pill: 999px;
+
   background: var(--mobile-background);
   color: var(--text-primary);
   color-scheme: dark;
@@ -72,6 +82,16 @@ body,
   overflow: hidden;
   overscroll-behavior: none;
   background: var(--system-background);
+}
+
+/* Fix iOS standalone black-translucent + viewport-fit=cover bottom gap equal to status bar height. */
+@media (display-mode: standalone) {
+  html,
+  body,
+  #root {
+    height: 100vh;
+    min-height: 100%;
+  }
 }
 
 /* iOS may paint the native area outside the home-screen WebView with the page background. */
@@ -125,20 +145,23 @@ img {
 }
 
 :is(.schedule-editor-form, .assistant-operation-items) :is(input, select, textarea),
-.schedule-native-field {
+.schedule-native-field,
+.fog-select {
   caret-color: var(--accent);
   transition: border-color 190ms var(--ease-ios-in-out), box-shadow 190ms var(--ease-ios-in-out);
 }
 
 :is(.schedule-editor-form, .assistant-operation-items) :is(input, select, textarea):focus,
-.schedule-native-field:focus-within {
+.schedule-native-field:focus-within,
+.fog-select:focus-within {
   outline: none;
   border-color: color-mix(in srgb, var(--accent) 76%, var(--border-hairline));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent),
     inset 0 0 9px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.schedule-native-field input:focus { box-shadow: none; }
+.schedule-native-field input:focus,
+.fog-select > .fog-select-native:focus { box-shadow: none; }
 
 .fog-swap { position: relative; display: grid; }
 .fog-swap-previous { position: absolute; inset: 0 0 auto; pointer-events: none; }
@@ -166,6 +189,12 @@ img {
 :root[data-mobile-mode='standalone']:not([data-mobile-keyboard]) .app-frame {
   inset: 0;
   height: auto;
+}
+
+/* Keep the blurred page frame completely stationary while Global Search opens the keyboard */
+.app-frame:has(.global-search-dialog[open]) {
+  inset: 0;
+  height: 100dvh;
 }
 
 :root[data-mobile-mode='standalone'] {
@@ -373,7 +402,8 @@ img {
   flex: 1;
   min-height: 0;
 }
-.screen-stack[data-layered] > .screen-layer {
+.screen-stack[data-layered] > .screen-layer,
+.screen-stack[data-header-layered] > .screen-layer {
   background: var(--mobile-background);
 }
 .screen {
@@ -441,7 +471,7 @@ img {
 /* Grouped Containers & Existing Screen Elements */
 .grouped-card {
   border: 1px solid var(--border-hairline);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   background: var(--bg-surface);
   overflow: hidden;
 }
@@ -651,7 +681,7 @@ img {
   width: 100%;
   min-height: 48px;
   border: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--accent);
   color: var(--on-accent);
   font-size: 0.9375rem;
@@ -735,7 +765,7 @@ img {
 .tab-inner {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: stretch;
 }
 
@@ -743,7 +773,7 @@ img {
 .tab-indicator {
   position: absolute;
   inset: calc(-1 * (var(--tab-top-padding) + 1px)) auto auto 0;
-  width: 25%;
+  width: 20%;
   pointer-events: none;
   transform: translateX(calc(var(--selected-tab) * 100%));
   transition: transform var(--nav-indicator-motion);
@@ -801,6 +831,7 @@ img {
 .tab-icon-fill .tab-icon-silhouette { fill: currentColor; }
 .tab-link[data-tab='schedule'] .tab-icon-fill path:nth-of-type(n+3),
 .tab-icon-fill .tab-icon-interior { stroke: #fff; }
+.tab-link[data-tab='growth'] .tab-icon-fill .tab-icon-interior { stroke-width: 1.9; }
 
 .tab-label {
   font-size: 0.65625rem;
@@ -922,3 +953,33 @@ body :is(input,textarea,[contenteditable]:not([contenteditable="false"]),[conten
   -webkit-touch-callout:default;
 }
 .workbench-top-nav > p {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Keep the statistics week sharp above the scroll edge. */
+.screen-viewport[data-soft-edge]::after,
+.screen-viewport[data-soft-edge="today"]::before,
+.screen-viewport[data-soft-edge] .activity header::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  height: 14px;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+  -webkit-mask-image: linear-gradient(transparent, #000);
+  mask-image: linear-gradient(transparent, #000);
+}
+.screen-viewport[data-soft-edge="today"]::before,
+.screen-viewport[data-soft-edge] .activity header::after {
+  inset: 0 0 auto;
+  -webkit-mask-image: linear-gradient(#000, transparent);
+  mask-image: linear-gradient(#000, transparent);
+}
+.screen-viewport[data-soft-edge] .activity header::after { top: 100%; }
+.screen-viewport[data-soft-edge="today"]:has(.screen:not([data-scrolled]))::before { opacity: 0; }
+
+/* Hide native text caret while keyboard-raised inputs are still animating into position. */
+:root[data-keyboard-caret-settling] :is(input, textarea),
+.app-frame[data-assistant-keyboard-motion] :is(input, textarea) {
+  caret-color: transparent !important;
+}

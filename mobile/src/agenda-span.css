@@ -1,0 +1,102 @@
+/* Keep the right edge independent of the length of the outgoing label. */
+.agenda-page .agenda-summary-meta strong > .fog-swap > .fog-swap-previous {
+  inset:0 0 auto auto;width:max-content;transform-origin:right center;
+}
+.agenda-page .agenda-summary-meta strong .fog-swap-current {transform-origin:right center}
+.agenda-page .agenda-summary-meta strong {display:grid;position:relative;width:max-content;justify-items:end;background:none}
+.agenda-page .agenda-summary-meta strong .fog-swap {font-size:clamp(10px,2.95vw,12px)}
+.agenda-page .agenda-summary-meta strong .fog-swap > span {font-size:inherit}
+header.schedule-top-nav .quiet-link.schedule-today {
+  appearance:none;-webkit-tap-highlight-color:transparent;
+  transition:color 280ms linear,border-color 280ms linear;
+  color:var(--text-primary);border-color:var(--border-strong);
+  background:transparent;transform:none;opacity:1;box-shadow:none;
+}
+header.schedule-top-nav .quiet-link.schedule-today[data-current] {
+  opacity:1;
+  color:color-mix(in srgb,var(--text-primary) 56%,transparent);
+  border-color:color-mix(in srgb,var(--border-strong) 56%,transparent);
+}
+.agenda-fixed .agenda-week{z-index:2;background:var(--mobile-background)}
+.agenda-fold{position:relative;z-index:1}
+.agenda-fold>div{transition:transform 520ms cubic-bezier(.26,.78,.28,1),opacity 330ms linear,filter 320ms ease-out}
+.agenda-fold[inert]{height:0;pointer-events:none}
+.agenda-fold[inert]>div{transform:translate3d(0,-100%,0);opacity:0;filter:blur(3px)}
+.agenda-page{overflow:clip}
+.agenda-fixed{position:relative;z-index:2}
+.agenda-page .agenda-view-tabs{z-index:1;background:var(--mobile-background)}
+.axis-track>:is([data-side],[data-landed]) .agenda-scroll :is(.agenda-entry,.agenda-untimed,.agenda-now span,.agenda-now time){animation:none}
+.agenda-page .agenda-view-tabs {grid-template-columns:repeat(4,minmax(0,1fr))}
+.agenda-page .agenda-view-tabs .agenda-collection-indicator{width:calc((100% - 18px)/4)}
+.agenda-page .agenda-view-tabs button{white-space:nowrap;gap:3px;padding:0}
+.axis-window,.axis-track,.axis-track>div{height:100%;min-height:0;position:relative}
+.axis-window{touch-action:pan-y;overflow:hidden}
+.axis-track>div{overflow:hidden}
+.agenda-page .span-scroll{--agenda-rail:29px;padding:0 7px 12px 3px;scrollbar-width:none}
+.span-dates,.span-columns{display:flex;margin-left:var(--agenda-rail)}
+.span-dates{position:sticky;top:0;z-index:4;background:var(--mobile-background);height:36px}
+.span-dates button,.span-column{flex:1 1 0;min-width:0;position:relative}
+.span-dates::before{content:"";position:absolute;inset:0 100% 0 auto;width:var(--agenda-rail);background:var(--mobile-background)}
+.span-dates button{border:0;background:transparent;border-radius:14px;transition:background-color .26s,color .26s;padding:0;color:var(--text-secondary);font-size:12px;font-variant-numeric:tabular-nums}
+.span-dates button[data-selected]{color:var(--accent);font-weight:720;background:var(--accent-soft);border-radius:14px}
+.span-dates i{position:absolute;bottom:2px;left:calc(50% - 2px);border-radius:50%;width:4px;height:4px;background:var(--accent)}
+.span-scroll .agenda-axis{margin:12px 0 0}
+.span-scroll .agenda-hour{font-size:10px;width:22px}
+.span-columns{height:100%}
+.span-column{border-left:1px solid var(--border-hairline)}
+.span-column .agenda-timed-layer{--agenda-rail:0px}
+.agenda-page .span-column .agenda-entry {
+  padding:2px 3px 2px 6px;gap:2px;min-height:0;border-radius:6px;
+  left:calc(100% * var(--agenda-lane) / var(--agenda-lane-count) + 1px);
+  width:calc(100% / var(--agenda-lane-count) - 2px);
+}
+.span-column .agenda-entry strong{font-size:12px;line-height:15px;flex:none}
+.span-column .agenda-entry span:not(.agenda-entry-duration){font-size:10px}
+.span-column .agenda-entry strong svg{width:11px;height:11px}
+.span-column .agenda-entry small,.span-column .agenda-entry[data-short] span:not(.agenda-entry-duration),
+[data-span="7"] .span-column .agenda-entry span:not(.agenda-entry-duration){display:none}
+.agenda-page[data-span="7"] .span-column .agenda-entry{padding:2px 1px 2px 4px}
+[data-span="7"] .span-column .agenda-entry strong{font-size:10px;white-space:normal;overflow-wrap:anywhere;flex:0 1 auto}
+.span-column .agenda-entry-duration{width:2px}
+.span-now{position:absolute;inset-inline:0;height:1.5px;background:var(--agenda-now);pointer-events:none}
+.span-now:before{content:"";position:absolute;width:6px;height:6px;top:-2px;border-radius:50%;background:inherit}
+@media(prefers-reduced-motion:reduce){.agenda-fold,.agenda-fold>div{transition:none}}
+:root[data-reduced-motion] .agenda-fold,:root[data-reduced-motion] .agenda-fold>div{transition:none}
+
+.schedule-top-nav .schedule-month-link>.fog-swap{min-width:0}
+.agenda-page .agenda-summary-meta strong>.fog-swap{width:max-content;justify-items:end}
+.span-scroll .span-dates{padding-block:2px}
+.agenda-page .span-column .agenda-entry[data-short] strong{white-space:nowrap}
+.agenda-page .span-column .agenda-entry[data-short] strong svg{display:none}
+@media(max-width:359px){.schedule-heading .schedule-month-link svg{display:none}.agenda-page .agenda-summary h2{font-size:1.06rem}}
+
+.agenda-page .agenda-summary-meta strong>i{position:absolute;inset:0;background:var(--bg-surface);border-radius:999px;transform-origin:right center;pointer-events:none}
+.span-now{transform-origin:left center}
+@media(prefers-reduced-motion:no-preference){
+  :root:not([data-reduced-motion],[data-page-transition="off"]) .axis-track>div:not([data-side],[data-landed]) .span-now{animation:agenda-now-reveal 460ms var(--ease-ios-in-out) backwards}
+}
+
+.week-fog-old{position:absolute;inset:0;display:grid;grid-template-columns:repeat(7,1fr);pointer-events:none;animation:week-fog-out .46s both}
+.week-fog-old~.schedule-day :is(strong,.schedule-day-marks){animation:week-fog-in .32s .12s var(--ease-ios-decel) backwards}
+@keyframes week-fog-out{0%{opacity:1}40%,100%{opacity:0;filter:blur(3px)}}
+@keyframes week-fog-in{from{opacity:0;filter:blur(3px)}}
+
+.span-dates small{margin-left:5px;font-size:10px;opacity:.8}
+.agenda-page .span-column .agenda-entry:not([data-short]){justify-content:flex-start;padding-top:4px;gap:1px}
+.agenda-page .span-column .agenda-entry:not([data-short]) strong{display:-webkit-box;-webkit-box-orient:vertical;white-space:normal;overflow-wrap:anywhere;line-height:15px;flex-shrink:0}
+.span-column .agenda-entry .span-time{font-size:10px;line-height:13px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+.span-column .agenda-entry small.span-length{display:block;font-size:10px;margin-top:auto}
+[data-span="7"] .span-column .agenda-entry small.span-length{display:none}
+.agenda-page .span-column .agenda-entry[data-complete]{opacity:.72}
+.agenda-page .span-column .agenda-entry[data-complete] strong{text-decoration:line-through}
+.agenda-page .span-column .agenda-entry[data-point]{border-radius:6px;border-top:2px solid var(--pigment)}
+.agenda-page .span-column .agenda-entry[data-kind=deadline]{border-bottom:2px dashed var(--pigment)}
+.span-overlap{position:absolute;left:2px;right:2px;display:flex;align-items:center;flex-direction:column;gap:4px;min-width:0;overflow:hidden;padding:3px 2px;border-radius:7px;border:1px solid color-mix(in srgb,var(--accent) 38%,transparent);color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,var(--bg-surface));pointer-events:auto;font-size:11px;transition:background-color .3s}
+.span-overlap b{line-height:14px}
+.span-overlap span{color:var(--text-primary);text-overflow:ellipsis;white-space:nowrap;overflow:hidden;width:100%;font-size:10px}
+.span-breakdown{display:grid;gap:9px}
+.span-breakdown button{display:grid;grid-template-columns:1fr auto;gap:4px 12px;text-align:left;border:none;border-radius:16px;padding:13px 15px;color:var(--text-primary);background:var(--fill-press);transition:background-color .3s}
+.span-breakdown strong{grid-column:1/-1;overflow-wrap:anywhere}
+.span-breakdown small{grid-area:1/2}
+.span-breakdown time,.span-breakdown small{color:var(--accent);font-size:13px}
+.span-breakdown button:active,.span-overlap:active{background:var(--accent-soft)}

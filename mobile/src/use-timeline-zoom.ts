@@ -3,6 +3,7 @@ export function useTimelineZoom(
   view: RefObject<HTMLDivElement | null>,
   key: string,
   clear: () => void,
+  multi=false,
 ) {
   const [hour, zoom] = useState(() => {
     try {
@@ -11,15 +12,30 @@ export function useTimelineZoom(
     } catch {}
     return 72;
   });
+  const [available,resize]=useState(0)
+  const [multiZoom,setMultiZoom]=useState<number>()
+  useLayoutEffect(()=>{
+    const node=view.current
+    if(!node)return
+    const measure=()=>{
+      const summary=node.closest('.agenda-page')?.querySelector('.agenda-fold')
+      resize(Math.max(96,Math.round(node.getBoundingClientRect().height+(summary?.getBoundingClientRect().height??0))-60))
+    }
+    measure()
+    const observer=new ResizeObserver(measure)
+    observer.observe(node.closest(".agenda-page")??node)
+    return ()=>observer.disconnect()
+  },[multi,view])
+  const fit=multi?Math.max(available/24,multiZoom??available/16):hour
   const anchor = useRef<{ axis: HTMLElement; panel: HTMLElement; ratio: number; y: number } | null>(
     null,
   );
   useLayoutEffect(() => {
     const a = anchor.current;
     if (!a) return;
-    a.panel.scrollTop += a.axis.getBoundingClientRect().top + a.ratio * hour * 24 - a.y;
+    a.panel.scrollTop += a.axis.getBoundingClientRect().top + a.ratio * fit * 24 - a.y;
     anchor.current = null;
-  }, [hour]);
+  }, [fit]);
   useLayoutEffect(() => {
     const node = view.current;
     if (!node) return;
@@ -46,19 +62,20 @@ export function useTimelineZoom(
     function move(e: TouchEvent) {
       if (!position || e.touches.length !== 2) return;
       e.preventDefault();
-      current = Math.round(Math.min(160, Math.max(48, (scale * distance(e.touches)) / base)));
+      const proposed=(scale*distance(e.touches))/base
+      current=multi?Math.max(available/24,Math.min(160,proposed)):Math.round(Math.min(160,Math.max(48,proposed)))
       const point = { ...position, y: (e.touches[0].clientY + e.touches[1].clientY) / 2 };
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         anchor.current = point;
-        zoom(current);
+        if(multi)setMultiZoom(Math.max(available/24,current));else zoom(current);
       });
     }
     function end() {
       if (!position) return;
       position = undefined;
       try {
-        localStorage.setItem(key, String(current));
+        if(!multi)localStorage.setItem(key, String(current));
       } catch {}
     }
     node.addEventListener('touchstart', start, { passive: false });
@@ -72,6 +89,6 @@ export function useTimelineZoom(
       node.removeEventListener('touchend', end);
       node.removeEventListener('touchcancel', end);
     };
-  }, [view, key]);
-  return hour;
+  }, [view, key,multi,available]);
+  return fit||hour;
 }

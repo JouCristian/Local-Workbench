@@ -3,27 +3,41 @@ import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type React
 import { createPortal } from 'react-dom';
 import { ChevronLeft, X } from 'lucide-react';
 import { FogSwap } from './FogSwap';
-import { prefersReducedMotion } from './preferences';
 
 export function MobileSheet({
   title,
+  headerActions,
   subtitle = '演示数据',
   children,
   kind,
   swipeToClose = false,
   dismissDisabled = false,
-  sizeKey,
   onBack,
   backLabel = '返回待办',
   onDismiss,
 }: {
+  headerActions?: (close: (after?: () => void) => void) => ReactNode;
   title: string;
   subtitle?: string | null;
   children: ReactNode | ((close: (after?: () => void) => void) => ReactNode);
-  kind?: 'form' | 'password' | 'memory-editor' | 'reminders' | 'auth-legal' | 'assistant-history' | 'agenda-detail' | 'agenda-collection' | 'assistant-operation' | 'assistant-operation-editor';
+  kind?:
+    | 'reminder-settings'
+    | 'focus'
+    | 'focus-editor'
+    | 'focus-remind'
+    | 'form'
+    | 'password'
+    | 'memory-editor'
+    | 'reminders'
+    | 'auth-legal'
+    | 'assistant-history'
+    | 'assistant-attach'
+    | 'agenda-detail'
+    | 'agenda-collection'
+    | 'assistant-operation'
+    | 'assistant-operation-editor';
   swipeToClose?: boolean;
   dismissDisabled?: boolean;
-  sizeKey?: string;
   onBack?: () => void;
   backLabel?: string;
   onDismiss: () => void;
@@ -37,11 +51,15 @@ export function MobileSheet({
   const drag = useRef<{ id: number; startY: number; startTime: number; reduced: boolean } | null>(
     null,
   );
+  const pickerBackdrop = useRef(false);
   const [closing, setClosing] = useState(false);
-  const height = useRef(0);
-  const resizing = useRef<Animation | null>(null);
-  useMemoryViewport(kind === 'password' ? 'password' : kind === 'form' || kind === 'assistant-operation-editor' ? 'form' : undefined);
-  const resizeContent = sizeKey !== undefined;
+  useMemoryViewport(
+    kind === 'password'
+      ? 'password'
+      : kind === 'form' || kind === 'assistant-operation-editor'
+        ? 'form'
+        : undefined,
+  );
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -53,40 +71,6 @@ export function MobileSheet({
     }
     heading.focus({ preventScroll: true });
   }, [title]);
-
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!node || !resizeContent) return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (!resizing.current && entry) height.current = entry.borderBoxSize[0]?.blockSize ?? node.offsetHeight;
-    });
-    observer.observe(node, { box: 'border-box' });
-    return () => {
-      observer.disconnect();
-      resizing.current?.cancel();
-      resizing.current = null;
-    };
-  }, [resizeContent]);
-
-  useLayoutEffect(() => {
-    const node = panel.current;
-    if (!node || sizeKey === undefined || closing) return;
-    const previous = resizing.current ? node.getBoundingClientRect().height : height.current;
-    resizing.current?.cancel();
-    resizing.current = null;
-    const target = node.getBoundingClientRect().height;
-    height.current = target;
-    if (previous && Math.abs(previous - target) > 1 && !prefersReducedMotion() &&
-      document.documentElement.dataset.pageTransition !== 'off') {
-      const motion = node.animate([{ height: `${previous}px` }, { height: `${target}px` }], {
-        id: 'sheet-resize', duration: 420, easing: 'cubic-bezier(.22,1,.36,1)',
-      });
-      resizing.current = motion;
-      void motion.finished.then(() => {
-        if (resizing.current === motion) resizing.current = null;
-      }, () => {});
-    }
-  }, [sizeKey, closing]);
 
   function dismiss(after?: () => void, afterAction = false) {
     if ((!afterAction && dismissDisabled) || closing || !panel.current) return;
@@ -100,7 +84,8 @@ export function MobileSheet({
         getComputedStyle(scrim.current).opacity,
       );
     }
-    if(kind==='memory-editor'&&document.activeElement instanceof HTMLTextAreaElement)document.activeElement.blur()
+    if (kind === 'memory-editor' && document.activeElement instanceof HTMLTextAreaElement)
+      document.activeElement.blur();
     setClosing(true);
   }
 
@@ -150,7 +135,8 @@ export function MobileSheet({
     }
   }
 
-  const content = typeof children === 'function' ? children((after) => dismiss(after, true)) : children;
+  const content =
+    typeof children === 'function' ? children((after) => dismiss(after, true)) : children;
   return createPortal(
     <dialog
       ref={dialog}
@@ -159,12 +145,24 @@ export function MobileSheet({
       data-closing={closing || undefined}
       data-swipe={swipeToClose || undefined}
       data-kind={kind}
+      data-compact-agenda={headerActions ? true : undefined}
+      onPointerDownCapture={(event) => {
+        pickerBackdrop.current =
+          !!headerActions &&
+          event.target === event.currentTarget &&
+          document.activeElement instanceof HTMLSelectElement;
+      }}
       onCancel={(event) => {
         event.preventDefault();
+        if (headerActions && document.activeElement instanceof HTMLSelectElement) {
+          document.activeElement.blur();
+          return;
+        }
         dismiss();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) dismiss();
+        if (event.target === event.currentTarget && !pickerBackdrop.current) dismiss();
+        pickerBackdrop.current = false;
       }}
     >
       <div ref={scrim} className="workbench-sheet-scrim" aria-hidden="true" />
@@ -193,7 +191,13 @@ export function MobileSheet({
         )}
         <header className="workbench-sheet-heading">
           <div className="workbench-sheet-title">
-            {subtitle && <p>{sizeKey === undefined ? subtitle : <FogSwap view={subtitle} inline compact>{subtitle}</FogSwap>}</p>}
+            {subtitle && (
+              <p>
+                <FogSwap view={subtitle} inline compact>
+                  {subtitle}
+                </FogSwap>
+              </p>
+            )}
             <h2 id={titleId} ref={titleHeading} tabIndex={-1}>
               {title}
             </h2>
@@ -212,17 +216,21 @@ export function MobileSheet({
                 </span>
               </button>
             )}
-            <button
-              type="button"
-              className="workbench-sheet-action workbench-sheet-close"
-              aria-label={kind === 'auth-legal' ? '关闭文档' : '关闭详情'}
-              disabled={dismissDisabled}
-              onClick={() => dismiss()}
-            >
-              <span>
-                <X aria-hidden="true" />
-              </span>
-            </button>
+            {headerActions ? (
+              headerActions((after) => dismiss(after, true))
+            ) : (
+              <button
+                type="button"
+                className="workbench-sheet-action workbench-sheet-close"
+                aria-label={kind === 'auth-legal' ? '关闭文档' : '关闭详情'}
+                disabled={dismissDisabled}
+                onClick={() => dismiss()}
+              >
+                <span>
+                  <X aria-hidden="true" />
+                </span>
+              </button>
+            )}
           </div>
         </header>
         <div className="workbench-sheet-content">{content}</div>

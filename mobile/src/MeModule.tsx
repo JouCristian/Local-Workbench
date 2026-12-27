@@ -1,7 +1,17 @@
-import {Recycle} from './Recycle';
+import {DocumentSkeleton} from './AuthLegalSheet'
+import {AssistantDeleteDialog as SyncDialog} from './AssistantDeleteDialog'
+import {status,syncAssistant} from './assistant-sync'
+import {FocusEditor as RecoveryEditor} from './FocusEditor'
+import {persist as recoverRecord,type FocusRecord as RecoveryRecord} from './focus-records'
+import {subscribePendingCount} from './offline-queue'
+import {DangerAction} from './DangerAction';
+import {NameSheet} from './NameSheet';
+
 import {PasswordSheet} from './PasswordSheet';
 import { IosSwitch } from './IosSwitch';
 import {
+  lazy,
+  Suspense,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -22,8 +32,6 @@ import {
   CreditCard,
   Database,
   FileCode2,
-  FileInput,
-  FileOutput,
   Github,
   HardDrive,
   Info,
@@ -32,9 +40,9 @@ import {
   Link2,
   Lock,
   Mail,
-  Monitor,
   Pipette,
   RefreshCw,
+  Send,
   Share,
   Smartphone,
   Sparkles,
@@ -44,6 +52,11 @@ import {
 } from 'lucide-react';
 import welcomeMarkDark from '../../src/assets/welcome-mark-dark.svg';
 import welcomeMarkLight from '../../src/assets/welcome-mark.svg';
+import {
+  contactItems,
+  getContactIconUrl,
+  subscribeContactIcons,
+} from './contact-icons';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { prefersReducedMotionNow } from './AuthFlow';
 import { useAiSettingsKeyboard } from './use-ai-settings-keyboard';
@@ -275,17 +288,19 @@ function readReleaseLabel(): string {
 /* 图 1：我的（主页面）                                                        */
 /* -------------------------------------------------------------------------- */
 export function MeHomeHeader({
+  title="我的",
   resolvedTheme,
   online,
 }: {
   resolvedTheme: ResolvedTheme;
+  title?:string;
   online: boolean;
 }) {
   return (
     <header className="top-nav me-home-heading">
       <div className="me-home-title">
         <BrandMark resolvedTheme={resolvedTheme} size={28} className="me-home-logo" />
-        <h1>我的</h1>
+        <h1>{title}</h1>
         <span aria-hidden="true">· Workbench</span>
       </div>
       {!online && (
@@ -298,6 +313,25 @@ export function MeHomeHeader({
   );
 }
 
+function useSyncLabel(workspace:WorkspaceView,uid?:string){
+ const [,tick]=useState(0)
+ useEffect(()=>{
+ const update=()=>tick(n=>n+1)
+ window.addEventListener('wb-sync-state',update)
+ return ()=>window.removeEventListener('wb-sync-state',update)
+ },[])
+ const current=workspaceLabel(workspace)
+ if(!uid||current!=='已同步')return current
+ const states=[status(uid,'history'),status(uid,'memory')]
+ if(states.includes('需要核对'))return '需要核对'
+ if(states.some(v=>v.includes('未完成')))return '同步未完成'
+ if(states.some(v=>v!=='已同步'))return '同步中'
+ return current
+}
+function SyncText({workspace,uid}:{workspace:WorkspaceView;uid?:string}){
+ const label=useSyncLabel(workspace,uid)
+ return <span className={label==='已同步'?'me-synced':undefined}>{label}</span>
+}
 export function MeHomePage({
   preferences,
   standalone,
@@ -312,6 +346,7 @@ export function MeHomePage({
   const { state } = useCloudAccount();
   const profile = state.status === 'ready' ? state.profile : undefined;
   const demo = state.status === 'disabled';
+  const syncLabel=useSyncLabel(workspace,profile?.id)
   return (
     <div className="me-page me-home">
       <a href={meLinks['me-profile']} className="me-profile-card">
@@ -321,11 +356,13 @@ export function MeHomePage({
         />
         <div className="me-profile-meta">
           <div className="me-profile-name-row">
-            <strong>{profile?.account_name ?? (demo ? 'JouJou' : '云端账户')}</strong>
-            <span className="me-pill">{profile ? '已登录' : demo ? '本机体验' : '账户管理'}</span>
+            <strong>{profile?.account_name ?? (demo ? localAccountName() : '云端账户')}</strong>
+            <span className="me-pill" data-tone={profile ? 'signed-in' : undefined}>
+              {profile ? '已登录' : demo ? '本机体验' : '账户管理'}
+            </span>
           </div>
           <p>
-            {profile ? `${profile.email} · ${workspaceLabel(workspace)}` : '演示空间 · 暂未同步'}
+            {profile ? profile.email : '演示空间 · 暂未同步'}
           </p>
         </div>
         <ChevronRight className="me-row-chevron" aria-hidden="true" />
@@ -353,7 +390,7 @@ export function MeHomePage({
         <SettingsRow
           icon={<Database />}
           label="数据与同步"
-          value={workspace.phase === 'demo' ? '未启用' : workspaceLabel(workspace)}
+          value={workspace.phase === 'demo' ? '未启用' : syncLabel === '已同步' || syncLabel === '同步中' ? undefined : syncLabel}
           href={meLinks['me-data']}
           chevron
         />
@@ -383,75 +420,19 @@ export function MeHomePage({
 /* -------------------------------------------------------------------------- */
 /* 图 2：个人资料                                                              */
 /* -------------------------------------------------------------------------- */
+function localAccountName(){
+  try{return localStorage.getItem('wb:local-profile-name') || '本机用户'}catch{return '本机用户'}
+}
 export function ProfilePage({ workspace }: { workspace: WorkspaceView }) {
   const cloud = useCloudAccount();
-  const [noticeSheet, setNoticeSheet] = useState<'avatar' | 'name' | null>(null);
+  const [editingName,editName]=useState(false)
   if (cloud.state.status !== 'disabled')
     return <CloudAccountPage cloud={cloud} workspace={workspace} />;
-
-  return (
-    <div className="me-page me-subpage">
-      <div className="me-profile-hero">
-        <div className="me-profile-avatar-wrap">
-          <DefaultAvatar size="lg" />
-          <button
-            type="button"
-            className="me-avatar-camera"
-            aria-label="头像说明"
-            onClick={() => setNoticeSheet('avatar')}
-          >
-            <Camera aria-hidden="true" />
-          </button>
-        </div>
-        <h2>JouJou</h2>
-        <p>本机体验 · 演示空间</p>
-      </div>
-
-      <SettingsGroup title="基本信息">
-        <SettingsRow
-          icon={<User />}
-          label="头像"
-          trailing={<DefaultAvatar size="sm" />}
-          onClick={() => setNoticeSheet('avatar')}
-          chevron
-        />
-        <SettingsRow
-          icon={<CreditCard />}
-          label="显示名称"
-          value="JouJou"
-          onClick={() => setNoticeSheet('name')}
-          chevron
-        />
-        <SettingsRow icon={<AtSign />} label="账户名称" value="暂未关联" valueTone="muted" />
-      </SettingsGroup>
-
-      <SettingsGroup title="当前状态">
-        <SettingsRow icon={<Layers />} label="账户类型" value="本机体验" />
-        <SettingsRow icon={<Cloud />} label="云端同步" value="未启用" valueTone="muted" />
-      </SettingsGroup>
-
-      <p className="me-page-footnote">
-        当前使用演示身份，资料仅用于预览。
-        <br />
-        尚未连接 Windows 桌面端数据。
-      </p>
-
-      {noticeSheet && (
-        <MobileSheet
-          title={noticeSheet === 'avatar' ? '头像设置' : '显示名称'}
-          subtitle="暂未开放"
-          swipeToClose
-          onDismiss={() => setNoticeSheet(null)}
-        >
-          <p className="me-sheet-text">
-            {noticeSheet === 'avatar'
-              ? '当前移动端处于本机体验演示模式，暂未开放上传或更换头像。后续接入个人工作空间后将支持自定义头像。'
-              : '当前使用默认测试名称「JouJou」用于界面预览，暂不支持修改显示名称。'}
-          </p>
-        </MobileSheet>
-      )}
-    </div>
-  );
+  return <div className="me-page me-subpage"><SettingsGroup title="基本信息">
+    <SettingsRow icon={<AtSign/>} label="本机账户名称" value={localAccountName()} chevron onClick={()=>editName(true)}/>
+    {editingName&&<NameSheet label="本机账户名称" value={localAccountName()} save={async name=>localStorage.setItem('wb:local-profile-name',name)} dismiss={()=>editName(false)}/>}
+    <SettingsRow icon={<Cloud/>} label="云端同步" value="未启用"/>
+  </SettingsGroup><p className="me-page-footnote">本机名称仅保存在当前设备。连接云端账户后可同步资料与头像。</p></div>
 }
 
 type SignedOutFlow = 'login' | 'register' | 'reset';
@@ -479,7 +460,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | 'delete' | 'avatar' | null>(
+  const [activeSheet, setActiveSheet] = useState<'name' | 'password' | 'avatar' | null>(
     null,
   );
   const [avatarDraft, setAvatarDraft] = useState<string>();
@@ -1247,9 +1228,9 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
   return (
     <div className="me-page me-subpage">
       <div className="me-profile-hero">
-        <DefaultAvatar size="lg" key={avatar ?? profile.id} url={avatar} />
+        <button className="profile-photo" aria-label="编辑头像" onClick={()=>{setAvatarDraft(undefined);setError("");setActiveSheet("avatar")}}><DefaultAvatar size="lg" key={avatar ?? profile.id} url={avatar} /></button>
         <h2>{profile.account_name}</h2>
-        <p>云端账户 · {workspaceLabel(workspace)}</p>
+        <p>云端账户 · <SyncText workspace={workspace} uid={profile.id}/></p>
       </div>
       <SettingsGroup title="基本信息">
         <SettingsRow
@@ -1298,17 +1279,7 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
           disabled={busy}
           onClick={() => void run(cloud.logout)}
         />
-        {import.meta.env.VITE_WORKBENCH_ACCOUNT_DELETION === '1' && (
-          <SettingsRow
-            icon={<Trash2 />}
-            label="注销云端账户"
-            chevron
-            onClick={() => {
-              setError('');
-              setActiveSheet('delete');
-            }}
-          />
-        )}
+        <DangerAction action="delete" workspace={workspace}/>
       </SettingsGroup>
       {notice && (
         <p role="status" className="me-page-footnote">
@@ -1330,11 +1301,12 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         >
           <div className="me-cloud-form">
             <div className="me-profile-avatar-wrap me-avatar-editor-preview">
+              <button type="button" className="profile-photo" disabled={avatarLocked} aria-label={pendingAvatar?"保存所选照片":"选择头像照片"} onClick={()=>pendingAvatar?saveAvatar(pendingAvatar,Boolean(avatar)):avatarInput.current?.click()}>
               <DefaultAvatar
                 size="lg"
                 key={avatarDraft ?? avatar ?? profile.id}
                 url={avatarDraft ?? avatar}
-              />
+              /></button>
               <button
                 type="button"
                 className="me-avatar-camera"
@@ -1403,96 +1375,9 @@ function CloudAccountPage({ cloud, workspace }: { cloud: CloudAccount; workspace
         </MobileSheet>
       )}
 
-      {activeSheet === 'name' && (
-        <MobileSheet kind="form"
-          title="修改账户名称"
-          onDismiss={() => {
-            if (!busy) setActiveSheet(null);
-          }}
-        >
-          <form
-            className="me-cloud-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const name = String(new FormData(event.currentTarget).get('name') ?? '');
-              void run(async () => {
-                await cloud.updateAccountName(name);
-                setActiveSheet(null);
-              });
-            }}
-          >
-            <label>
-              账户名称
-              <input
-                name="name"
-                defaultValue={profile.account_name}
-                autoComplete="off"
-                autoCapitalize="none"
-                maxLength={32}
-                required
-              />
-            </label>
-            <p className="me-sheet-text">
-              3–32 位英文字母、数字、连字符或下划线，修改后不会改变云端 UID 或同步数据。
-            </p>
-            {error && (
-              <p role="alert" className="me-sheet-text">
-                {error}
-              </p>
-            )}
-            <button type="submit" className="workbench-detail-button" disabled={busy}>
-              保存账户名称
-            </button>
-          </form>
-        </MobileSheet>
-      )}
+      {activeSheet === 'name' && <NameSheet account value={profile.account_name} save={name=>cloud.updateAccountName(name)} dismiss={()=>setActiveSheet(null)}/>}
 
-      {activeSheet === 'delete' && (
-        <MobileSheet kind="form"
-          title="注销云端账户"
-          onDismiss={() => {
-            if (!busy) setActiveSheet(null);
-          }}
-        >
-          <form
-            className="me-cloud-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              const password = String(new FormData(event.currentTarget).get('password') ?? '');
-              void run(async () => {
-                await cloud.deleteAccount(password);
-                setFlow('login');
-                setRegEmail('');
-                setRegName('');
-                setRegStep('email');
-                setActiveSheet(null);
-              });
-            }}
-          >
-            <p className="me-sheet-text">
-              将永久删除云端账户、资料和同步快照。Windows 上的文件与备份保留。请输入当前密码确认。
-            </p>
-            <label>
-              当前密码
-              <input
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                maxLength={128}
-                required
-              />
-            </label>
-            {error && (
-              <p role="alert" className="me-sheet-text">
-                {error}
-              </p>
-            )}
-            <button type="submit" className="workbench-detail-button" disabled={busy}>
-              确认注销
-            </button>
-          </form>
-        </MobileSheet>
-      )}
+
 
       {activeSheet === 'password' && <PasswordSheet email={profile.email} onDismiss={()=>setActiveSheet(null)}/>}
     </div>
@@ -1594,7 +1479,7 @@ export function AppearancePage({
         <div className="me-card me-accent-card">
           <span className="me-accent-title">界面强调色</span>
           <span className="me-accent-divider" aria-hidden="true" />
-          <div className="me-accent-swatches" role="radiogroup" aria-label="界面强调色">
+          <div className="swatch-window"><div className="me-accent-swatches" role="radiogroup" aria-label="界面强调色">
             {accentOptions.map((option) => {
               const selected = preferences.accent === option.id;
               return (
@@ -1611,10 +1496,18 @@ export function AppearancePage({
                 />
               );
             })}
-          </div>
+            <label className="me-swatch custom-color" data-selected={preferences.accent.startsWith('#')||undefined} style={{'--swatch-color':preferences.accent} as React.CSSProperties}>
+              <input type="color" aria-label="自定义强调色" value={preferences.accent.startsWith('#')?preferences.accent:'#3388ff'} onChange={e=>onChange({accent:e.target.value as typeof preferences.accent})}/>
+            </label>
+          </div></div>
         </div>
       </section>
 
+      <SettingsGroup title="全局字体粗细">
+        <div role="radiogroup" aria-label="全局字体粗细" className="weight-picker" style={{'--weight-index':['light','medium','bold'].indexOf(preferences.weight)} as React.CSSProperties}>
+          {(['light','medium','bold'] as const).map((weight,i)=><button key={weight} type="button" role="radio" aria-checked={preferences.weight===weight} style={{fontWeight:[300,500,700][i]}} onClick={()=>onChange({weight})}>{['细','中','粗'][i]}</button>)}
+        </div>
+      </SettingsGroup>
       <SettingsGroup title="动效" footer="减少动态效果将降低页面切换与交互动画强度。">
         <SettingsRow
           icon={<Layers />}
@@ -1689,6 +1582,10 @@ export function AppearancePage({
   );
 }
 
+const DEEPSEEK_API_KEYS_URL = 'https://platform.deepseek.com/api_keys';
+const loadGuide=()=>import('./ApiGuideMarkdown')
+const ApiGuideMarkdown = lazy(loadGuide);
+
 /* -------------------------------------------------------------------------- */
 /* 图 4：AI 模型与 API                                                         */
 /* -------------------------------------------------------------------------- */
@@ -1713,6 +1610,8 @@ export function AiSettingsPage({
   const feedback = useSaveFeedback();
   const [removing, setRemoving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; success?: boolean } | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
+  useEffect(()=>{if(!active)return;const task=setTimeout(()=>void loadGuide().catch(()=>{}),420);return ()=>clearTimeout(task)},[active])
   const busy = Boolean(feedback.phase) || removing || restoringKey;
   useAiSettingsKeyboard(keyField, active);
 
@@ -1922,6 +1821,35 @@ export function AiSettingsPage({
       <p className="me-section-footer me-ai-footer">
         测试会发送一条固定的短消息。对话直接发送给 DeepSeek，调用费用由 DeepSeek 收取。
       </p>
+      <button
+        type="button"
+        className="me-api-guide-trigger" onPointerDown={()=>void loadGuide().catch(()=>{})}
+        onClick={() => setGuideOpen(true)}
+      >
+        什么是 API 以及如何配置？
+      </button>
+      {guideOpen && (
+        <MobileSheet
+          title="什么是 API 以及如何配置"
+          subtitle={null}
+          kind="auth-legal"
+          swipeToClose
+          onDismiss={() => setGuideOpen(false)}
+        >
+          <div className="me-api-guide-sheet">
+            <Suspense fallback={<DocumentSkeleton/>}>
+              <ApiGuideMarkdown />
+            <a
+              className="me-api-guide-cta"
+              href={DEEPSEEK_API_KEYS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              前往配置您的 API
+            </a></Suspense>
+          </div>
+        </MobileSheet>
+      )}
     </form>
   );
 }
@@ -1929,11 +1857,66 @@ export function AiSettingsPage({
 /* -------------------------------------------------------------------------- */
 /* 图 5：数据与同步                                                            */
 /* -------------------------------------------------------------------------- */
-export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
+function SyncOptions({uid,workspace}:{uid:string;workspace:WorkspaceView}){
+ const [,tick]=useState(0)
+ const [editing,edit]=useState<RecoveryRecord>()
+ const [issue,viewIssue]=useState('')
+ const [confirm,ask]=useState<{title:string;description:string;run:()=>void}>()
+ const refresh=()=>tick(n=>n+1)
+ useEffect(()=>{
+ const stop=subscribePendingCount(uid,refresh)
+ window.addEventListener('wb-sync-state',refresh)
+ window.addEventListener('storage',refresh)
+ return ()=>{stop();window.removeEventListener('wb-sync-state',refresh);window.removeEventListener('storage',refresh)}
+ },[uid])
+ const k='wb:focus-unmatched:'+uid
+ let rows:RecoveryRecord[]=[]
+ let issues:string[]=[]
+ try{
+ issues=Object.keys(localStorage).filter(x=>x.startsWith('wb:conflict:')&&x.endsWith(':'+uid))
+ const parsed=JSON.parse(localStorage.getItem(k)||'[]')
+ if(Array.isArray(parsed))rows=parsed
+ else issues.push(k)
+ }catch{issues.push(k)}
+ function download(){
+ const url=URL.createObjectURL(new Blob([JSON.stringify({records:localStorage.getItem(k),issues:issues.map(key=>localStorage.getItem(key))},null,2)],{type:'application/json'}))
+ const link=document.createElement('a')
+ link.href=url;link.download='workbench-recovery.json';link.click()
+ setTimeout(()=>URL.revokeObjectURL(url),30000)
+ }
+ return <>
+ {confirm&&<SyncDialog title={confirm.title} description={confirm.description} confirmText="确认" onSettled={ok=>{ask(undefined);if(ok)confirm.run()}}/>}
+ {(['history','memory'] as const).map(kind=>{
+ const label=kind==='history'?'历史对话':'长期记忆'
+ const state=status(uid,kind)
+ if(state==='已同步'||state==='等待同步')return null
+ return <SettingsGroup key={kind} title={label}>{state!=='需要核对'?<SettingsRow icon={<Cloud/>} label="同步未完成" value="重试" onClick={()=>void syncAssistant(uid,kind)}/>:<>{(['local','remote'] as const).map(side=><SettingsRow key={side} icon={<Cloud/>} label={side==='local'?'以本机为准':'以云端为准'} onClick={()=>{ask({title:side==='local'?'使用本机'+label+'？':'使用云端'+label+'？',description:'将替换另一端的数据，被替换的副本会保存在本机的同步备份中。',run:()=>void syncAssistant(uid,kind,side)})}}/>)}</>}</SettingsGroup>
+ })}
+ {!!(rows.length+issues.length)&&<SettingsGroup title="同步冲突与备份" footer="冲突不会自动覆盖云端。旧记录请先核对已有总数，调整后保存会新增专注时长。">
+ <SettingsRow icon={<Database/>} label="导出全部待核对数据" value={String(rows.length+issues.length)} onClick={download}/>
+ {rows.map(r=><SettingsRow key={r.id} icon={<Database/>} label={r.title||r.scheduleTitle||'旧版专注'} value={new Date(r.started).toLocaleDateString()} chevron onClick={()=>edit(r)}/>)}
+ {issues.map(key=>{
+ const raw=localStorage.getItem(key)||''
+ let label='待核对记录'
+ try{label=JSON.parse(raw).reason||label}catch{}
+ return <div key={key}><SettingsRow icon={<Database/>} label={label} chevron onClick={()=>viewIssue(issue===key?'':key)}/>
+ {issue===key&&<><pre style={{maxHeight:200,overflow:'auto',whiteSpace:'pre-wrap',overflowWrap:'anywhere',padding:16,fontSize:12,userSelect:'text'}}>{raw}</pre>
+ <SettingsRow icon={<Trash2/>} label="移除此副本" onClick={()=>{ask({title:'移除本机副本？',description:'此操作无法撤销，建议先导出备份。',run:()=>{localStorage.removeItem(key);viewIssue('')}})}}/></>}</div>
+ })}
+ </SettingsGroup>}
+ {editing&&<RecoveryEditor initial={editing} data={workspace.allData} mode="edit" onDismiss={()=>edit(undefined)} onSave={async row=>{
+ await recoverRecord(uid,uid,{...row,id:crypto.randomUUID(),version:undefined,source:'manual'})
+ const latest=JSON.parse(localStorage.getItem(k)||'[]') as RecoveryRecord[]
+ localStorage.setItem(k,JSON.stringify(latest.filter(r=>r.id!==editing.id)))
+ refresh()
+ }}/>}
+ </>
+}
+export function DataSyncPage({ workspace,uid }: { workspace: WorkspaceView;uid?:string }) {
   const demo = workspace.phase === 'demo';
-  const label = workspaceLabel(workspace);
+  const label = useSyncLabel(workspace,uid);
   return (
-    <div className="me-page me-subpage">
+    <div className="me-page me-subpage sync-page">
       <div className="me-status-banner">
         <span className="me-banner-icon me-tone-blue" aria-hidden="true">
           <Database />
@@ -1948,56 +1931,18 @@ export function DataSyncPage({ workspace }: { workspace: WorkspaceView }) {
                 : '可在手机日程中创建，或开启 Windows 自动同步。'}
           </p>
         </div>
-        <span className="me-pill" role="status">
+        <span className="me-pill" data-tone={label==="已同步"?"signed-in":undefined} role="status">
           {demo ? '未同步' : label}
         </span>
       </div>
 
-      {!demo&&<Recycle refresh={workspace.retry}/>}
-      <SettingsGroup title="数据状态">
-        <SettingsRow
-          icon={<Database />}
-          label="数据来源"
-          value={demo ? '演示数据' : '同一账户的云端工作空间'}
-        />
-        <SettingsRow
-          icon={<Cloud />}
-          label="云端同步"
-          value={demo ? '未启用' : label}
-          valueTone="muted"
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title="备份与迁移">
-        <SettingsRow
-          icon={<FileOutput />}
-          iconTone="muted"
-          label="导出 JSON"
-          value="暂不可用"
-          valueTone="muted"
-          disabled
-        />
-        <SettingsRow
-          icon={<FileInput />}
-          iconTone="muted"
-          label="导入 JSON"
-          value="暂不可用"
-          valueTone="muted"
-          disabled
-        />
-      </SettingsGroup>
-
-      <div className="me-info-card">
-        <div className="me-sync-diagram" aria-hidden="true">
-          <Smartphone />
-          <span className="me-sync-dashes" />
-          <Monitor />
-        </div>
-        <div className="me-info-copy">
-          <strong>工作台同步</strong>
-          <p>手机日程的联网改动会保存到云端。Windows 开启自动同步后收发数据，手机也会定期刷新。</p>
-        </div>
-      </div>
+      {!demo&&<SettingsGroup title="数据管理"><SettingsRow icon={<Trash2/>} label="回收站" value="保留 30 天" chevron href={meLinks["me-recycle"]}/></SettingsGroup>}
+      {uid&&<SyncOptions uid={uid} workspace={workspace}/>}
+      <svg className="sync-link-art" viewBox="0 0 160 56" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path pathLength="1" d="M36 27V14Q36 9 31 9H16Q11 9 11 14V42Q11 47 16 47H31Q36 47 36 42V27H52C62 27 64 16 74 16C89 16 89 38 74 38C59 38 59 16 74 16C84 16 86 27 96 27H104V15Q104 11 108 11H145Q149 11 149 15V37Q149 41 145 41H108Q104 41 104 37V27"/>
+        <path pathLength="1" d="M21 41H26M126.5 41V47M118 47H135"/>
+      </svg>
+      {!demo&&<DangerAction action="clear" workspace={workspace}/>}
     </div>
   );
 }
@@ -2110,8 +2055,16 @@ export function DeviceInstallPage({
 /* 图 7：关于 Local Workbench                                                  */
 /* -------------------------------------------------------------------------- */
 export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
+  useEffect(()=>{
+    const controller=new AbortController()
+    const timer=setTimeout(()=>{for(const path of ['/privacy.html','/terms.html','/beta.html'])void fetch(path,{signal:controller.signal,cache:'force-cache'}).catch(()=>{})},500)
+    return ()=>{clearTimeout(timer);controller.abort()}
+  },[])
   const [documentType, setDocumentType] = useState<LegalDocument | null>(null);
+  const [, setIconTick] = useState(0);
   const versionLabel = readReleaseLabel();
+
+  useEffect(() => subscribeContactIcons(() => setIconTick((tick) => tick + 1)), []);
 
   return (
     <div className="me-page me-subpage me-about-page">
@@ -2163,6 +2116,34 @@ export function AboutPage({ resolvedTheme }: { resolvedTheme: ResolvedTheme }) {
           chevron
         />
       </SettingsGroup>
+
+      <section className="me-section me-contact-section" aria-label="Contact Me">
+        <div className="me-card me-contact-card">
+          <span className="me-contact-label">
+            <Send aria-hidden="true" />
+            <span>Contact Me</span>
+          </span>
+          <div className="me-contact-icons">
+            {contactItems.map((item) => (
+              <a
+                key={item.id}
+                className="me-contact-link"
+                href={item.href}
+                aria-label={item.label}
+                title={item.label}
+                {...(item.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+              >
+                <img
+                  src={getContactIconUrl(item.icon)}
+                  alt=""
+                  decoding="sync"
+                  draggable={false}
+                />
+              </a>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <div className="me-about-philosophy">
         <strong>Local-first · Open Source</strong>

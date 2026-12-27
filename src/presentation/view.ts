@@ -87,27 +87,50 @@ export type AgendaEntry = {
 /** Each real execution remains a separate entry. A linked task is not rendered again as a DDL task. */
 export function agendaForDate(data: Data, date: string): AgendaEntry[] {
   data = activeData(data);
-  const plans = data.schedules.filter((schedule) => schedule.date === date);
-  const linked = new Set(plans.map((schedule) => schedule.task_id).filter(Boolean));
+  const plans = data.schedules.filter(
+    (schedule) =>
+      schedule.date === date ||
+      Boolean(
+        schedule.end_date &&
+          schedule.date < date &&
+          (date < schedule.end_date ||
+            (date === schedule.end_date && schedule.end_time !== '00:00')),
+      ),
+  );
+  const linked = new Set(plans.filter((s) => !s.reminder).map((schedule) => schedule.task_id).filter(Boolean));
   const pendingLinked = new Set(
     plans
-      .filter((schedule) => !schedule.completed_at)
+      .filter((schedule) => !schedule.completed_at && !schedule.reminder)
       .map((schedule) => schedule.task_id)
       .filter(Boolean),
   );
-  const arranged = new Set(data.schedules.map((schedule) => schedule.task_id).filter(Boolean));
+  const arranged = new Set(
+    data.schedules.filter((s) => !s.reminder).map((schedule) => schedule.task_id).filter(Boolean),
+  );
   const tasks = new Map(data.tasks.map((task) => [task.id, task]));
   return [
     ...plans.map((schedule) => {
       const task = schedule.task_id ? tasks.get(schedule.task_id) : undefined;
+      const start =
+        schedule.period === 'exact'
+          ? schedule.date < date
+            ? '00:00'
+            : schedule.start_time
+          : null;
+      const end =
+        schedule.period === 'exact' && !schedule.reminder
+          ? schedule.end_date && schedule.end_date > date
+            ? '23:59'
+            : schedule.end_time
+          : null;
       return {
         key: `schedule-${schedule.id}`,
         title: task?.title ?? schedule.title,
         task,
         schedule,
         period: schedule.period,
-        start: schedule.start_time,
-        end: schedule.end_time,
+        start,
+        end,
       };
     }),
     ...data.tasks

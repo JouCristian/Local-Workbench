@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, ChevronRight, Clock3, ListChecks } from 'lucide-react';
+import { ChevronDown, ChevronRight, ListChecks } from 'lucide-react';
 import { calendarMotionReduced } from './use-calendar-pager';
 import './agenda-views.css';
 
@@ -88,23 +88,14 @@ export function AllDayStrip({ items }: { items: ReactNode[] }) {
   );
 }
 
-export function AgendaTabs({ list, change }: { list: boolean; change: (value: boolean) => void }) {
-  return (
-    <div
-      className="agenda-collection-tabs agenda-view-tabs"
-      role="tablist"
-      aria-label="日程视图"
-      data-projects={list || undefined}
-    >
-      <span className="agenda-collection-indicator" aria-hidden="true" />
-      <button role="tab" type="button" aria-selected={!list} onClick={() => change(false)}>
-        <Clock3 />
-        时间轴
-      </button>
-      <button role="tab" type="button" aria-selected={list} onClick={() => change(true)}>
-        <ListChecks />
-        日程清单
-      </button>
-    </div>
-  );
+export type DaySpan=1|3|7
+export function AgendaTabs({list,span,change}:{list:boolean;span:DaySpan;change:(value:DaySpan|0)=>void}){
+  const values=[1,3,7,0] as const
+  const index=values.findIndex(v=>v===(list?0:span))
+  return <div className="agenda-collection-tabs agenda-view-tabs" role="tablist" aria-label="日程视图">
+    <span className="agenda-collection-indicator" aria-hidden="true" style={{transform:'translateX(calc('+index*100+'% + '+index*6+'px))'}}/>
+    {values.map((v,i)=><button key={v} type="button" role="tab" aria-selected={index===i} aria-label={v===1?'时间轴':v===0?'日程清单':v===3?'三日':'七日'} onClick={()=>change(v)}>
+      {!v&&<ListChecks/>}{['一日','三日','七日','清单'][i]}
+    </button>)}
+  </div>
 }

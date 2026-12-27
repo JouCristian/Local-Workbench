@@ -38,16 +38,16 @@ export function useReminderPush(uid?: string) {
           if (sub && Notification.permission === 'granted') {
             const { data, error } = await requireClient()
               .from('workbench_push_devices')
-              .select('endpoint,item_links')
+              .select('endpoint,item_links,zone')
               .eq('owner_id', uid!)
               .eq('endpoint', sub.endpoint)
               .maybeSingle();
             if (error) throw error;
             enabled = !!data;
-            if (data && !data.item_links && live)
+            if (data && (!data.item_links||data.zone!==Intl.DateTimeFormat().resolvedOptions().timeZone) && live)
               await requireClient()
                 .from('workbench_push_devices')
-                .update({ item_links: true })
+                .update({ item_links: true,zone:Intl.DateTimeFormat().resolvedOptions().timeZone })
                 .eq('owner_id', uid!)
                 .eq('endpoint', sub.endpoint)
                 .throwOnError();

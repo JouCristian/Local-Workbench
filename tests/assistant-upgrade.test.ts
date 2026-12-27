@@ -1,7 +1,7 @@
 import * as provider from '../mobile/src/assistant-deepseek';
 import { runAssistantAgent } from '../mobile/src/assistant-agent';
 import { it, expect, vi } from 'vitest';
-import { canRemember, addFact, describe } from '../mobile/src/assistant-profile';
+import { relevantProfile,canRemember, addFact, describe } from '../mobile/src/assistant-profile';
 import {
   prepareOperation,
   operationChanges,
@@ -98,4 +98,17 @@ it('锁定的长期记忆不被同一项偏好的更新覆盖', () => {
   expect(addFact(p, next).items).toEqual([next]);
   const locked = { ...p, meta: [{ ...describe(p, first), locked: true }] };
   expect(addFact(locked, next)).toBe(locked);
+});
+
+it('关闭自动记忆也能在普通问题中读取靠后的客户资料',async()=>{
+ const question='青禾的联系人是谁？';
+ const fact='客户青禾的联系人是王经理';
+ const items=[...Array.from({length:23},(_,i)=>'偏好'+i),fact];
+ const profile=relevantProfile(items,question);
+ expect(profile[0]).toBe(fact);
+ const mock=vi.spyOn(provider,'streamDeepSeek').mockResolvedValue({role:'assistant',content:'王经理',tool_calls:undefined});
+ try{
+ await runAssistantAgent({session:{key:'fixture',model:'deepseek-flash'},history:[{role:'user',content:question}],workspace:{phase:'demo'},profile,signal:new AbortController().signal,onDelta:()=>{},onTool:()=>{}});
+ expect(mock.mock.calls[0][1][0].content).toContain(fact);
+ }finally{mock.mockRestore()}
 });

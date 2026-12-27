@@ -1,0 +1,110 @@
+.agenda-entry[data-point] .agenda-entry-duration {
+  display: none;
+}
+.agenda-entry[data-point] {
+  padding-inline: 13px;
+}
+.workbench-next[data-point] {
+  padding-left: 16px;
+}
+.workbench-next[data-point]::before {
+  display: none;
+}
+.workbench-next[data-point] .wb-coffee {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  color: var(--agenda-tone);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.agenda-entry[data-point] strong > svg,
+.agenda-untimed[data-point] strong > svg {
+  display: inline-block;
+  color: var(--agenda-tone);
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+.point-strip,
+.point-hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.88rem;
+  border-radius: 16px;
+  transition: transform 0.24s var(--ease-ios-standard);
+}
+.point-strip {
+  margin-top: 8px;
+}
+.point-strip strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.point-strip svg {
+  flex: none;
+}
+.point-strip svg:last-child {
+  margin-left: auto;
+}
+.point-strip:active,
+.point-hint:active {
+  transform: scale(0.987);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion]) .point-thinking {
+    animation: point-think 1.3s ease-in-out infinite alternate;
+  }
+  :root:not([data-reduced-motion]) .dash-brief p {
+    animation: point-in 0.34s ease-out;
+  }
+}
+@keyframes point-think {
+  to {
+    opacity: 0.5;
+  }
+}
+@keyframes point-in {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+.point-results {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  text-align: center;
+}
+.point-results b {
+  display: block;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.point-results > span {
+  grid-column: 1/-1;
+  display: flex;
+  height: 8px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.point-results i {
+  background: var(--accent);
+  transition: flex 0.4s var(--ease-ios-standard);
+}
+.point-results i:nth-child(2) {
+  opacity: 0.48;
+}
+.point-results i:nth-child(3) {
+  background: currentColor;
+  opacity: 0.2;
+}

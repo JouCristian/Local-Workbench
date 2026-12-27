@@ -22,7 +22,93 @@ export type KeyboardState =
 
 const pageOffset = (sample: ViewportSample) => Math.max(0, sample.pageTop - sample.scrollY);
 
+let caretTimer = 0;
+let caretFrame = 0;
+
+export function releaseKeyboardCaret() {
+  window.clearTimeout(caretTimer);
+  caretTimer = 0;
+  cancelAnimationFrame(caretFrame);
+  caretFrame = 0;
+  delete document.documentElement.dataset.keyboardCaretSettling;
+}
+
+export function holdKeyboardCaret(durationMs = 520) {
+  if (typeof document === 'undefined') return;
+  cancelAnimationFrame(caretFrame);
+  caretFrame = 0;
+  document.documentElement.dataset.keyboardCaretSettling = 'true';
+  window.clearTimeout(caretTimer);
+  caretTimer = window.setTimeout(() => {
+    caretTimer = 0;
+    delete document.documentElement.dataset.keyboardCaretSettling;
+  }, Math.max(120, durationMs));
+}
+
+export function releaseKeyboardCaretNextFrame() {
+  cancelAnimationFrame(caretFrame);
+  caretFrame = requestAnimationFrame(() => {
+    caretFrame = 0;
+    releaseKeyboardCaret();
+  });
+}
+
+let globalCaretInstalled = false;
+export function installGlobalCaretStabilizer() {
+  if (globalCaretInstalled || typeof window === 'undefined') return () => {};
+  const touchDevice =
+    'standalone' in navigator ||
+    /iPad|iPhone|iPod|Android/i.test(navigator.userAgent) ||
+    matchMedia('(pointer: coarse)').matches;
+  if (!touchDevice) return () => {};
+  globalCaretInstalled = true;
+  const vv = window.visualViewport;
+  let lastHeight = vv?.height ?? window.innerHeight;
+
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (target.type === 'checkbox' || target.type === 'radio' || target.type === 'file' || target.type === 'range' || target.type === 'color') return;
+      holdKeyboardCaret(520);
+    }
+  };
+  const onFocusOut = () => {
+    releaseKeyboardCaret();
+  };
+  const onInput = () => {
+    releaseKeyboardCaret();
+  };
+  const onViewportResize = () => {
+    if (!vv) return;
+    const next = vv.height;
+    const delta = Math.abs(next - lastHeight);
+    lastHeight = next;
+    const active = document.activeElement;
+    if (
+      delta > 16 &&
+      (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)
+    ) {
+      holdKeyboardCaret(240);
+    }
+  };
+
+  document.addEventListener('focusin', onFocusIn, true);
+  document.addEventListener('focusout', onFocusOut, true);
+  document.addEventListener('input', onInput, true);
+  vv?.addEventListener('resize', onViewportResize);
+
+  return () => {
+    globalCaretInstalled = false;
+    document.removeEventListener('focusin', onFocusIn, true);
+    document.removeEventListener('focusout', onFocusOut, true);
+    document.removeEventListener('input', onInput, true);
+    vv?.removeEventListener('resize', onViewportResize);
+    releaseKeyboardCaret();
+  };
+}
+
 export function focusAssistantComposer(field: HTMLInputElement | HTMLTextAreaElement) {
+  holdKeyboardCaret(580);
   const viewport = window.visualViewport;
   const anchor = (viewport?.offsetTop ?? 0) + Math.min(80, (viewport?.height ?? innerHeight) / 4);
   const lift = Math.max(0, field.getBoundingClientRect().top - anchor);
@@ -39,8 +125,8 @@ const retargetLimit = 84;
 const keyboardEasing = 'cubic-bezier(0.32, 0.14, 0.28, 1)';
 export const keyboardTiming = (opening: boolean, travel: number): KeyframeAnimationOptions => ({
   duration: opening
-    ? Math.round(Math.min(390, Math.max(320, 250 + travel * 0.36)))
-    : Math.round(Math.min(350, Math.max(290, 220 + travel * 0.34))),
+    ? Math.round(Math.min(520, Math.max(440, 340 + travel * 0.42)))
+    : Math.round(Math.min(480, Math.max(400, 310 + travel * 0.38))),
   easing: keyboardEasing,
   fill: 'both',
 });
@@ -120,7 +206,7 @@ export class AssistantKeyboard {
       const { scroller } = drag;
       const canScroll = Boolean(
         scroller &&
-          !scroller.matches('.assistant-reading[data-welcome-locked]') &&
+          !scroller.matches('.assistant-reading[data-welcome][data-welcome-locked]') &&
           scroller.scrollHeight - scroller.clientHeight > 1,
       );
       if (!canScroll) {
@@ -349,6 +435,7 @@ export class AssistantKeyboard {
 
     const timing = keyboardTiming(opening, travel);
     const duration = Number(timing.duration);
+    if (opening) holdKeyboardCaret(duration + 140);
     this.setWelcomeMotion(opening, travel, duration);
     const animate = (element: HTMLElement, distance: number) => {
       const frames = [{ transform: 'translateY(0)' }, { transform: `translateY(${-distance}px)` }];
@@ -425,6 +512,7 @@ export class AssistantKeyboard {
     motion.targetHeight = sample.height;
     motion.travel = travel;
     motion.endsAt = performance.now() + duration;
+    holdKeyboardCaret(duration + 140);
     this.setLength('--assistant-motion-distance', travel);
     this.setWelcomeMotion(true, travel, duration);
     return true;
@@ -474,7 +562,10 @@ export class AssistantKeyboard {
     this.frame.dataset.assistantKeyboardMotion = nextOpening ? 'opening' : 'closing';
     this.frame.toggleAttribute('data-assistant-keyboard', nextOpening);
     this.setLength('--assistant-motion-distance', travel);
-    if (nextOpening) dismissAssistantSuggestions(this.frame);
+    if (nextOpening) {
+      holdKeyboardCaret(duration + 140);
+      dismissAssistantSuggestions(this.frame);
+    }
     this.setWelcomeMotion(nextOpening, travel, duration);
 
     for (const [index, { animation, effect, element, transform }] of layers.entries()) {
@@ -510,18 +601,12 @@ export class AssistantKeyboard {
       '.content-fade-layer:not([inert]) > :is(.assistant-chat, .assistant-welcome)',
     );
     if (!content) return 0;
-    let height = content.offsetHeight;
-    const welcome = content.classList.contains('assistant-welcome');
-    if (welcome && content.firstElementChild && content.lastElementChild) {
-      const style = getComputedStyle(content);
-      height =
-        content.lastElementChild.getBoundingClientRect().bottom -
-        content.firstElementChild.getBoundingClientRect().top +
-        parseFloat(style.paddingTop) +
-        parseFloat(style.paddingBottom);
-    }
+    // Welcome layout already shrinks via --assistant-welcome-cut; translating .assistant-reading
+    // on top of it double-moves the orb/labels and causes a downward rebound when commit() settles.
+    if (content.classList.contains('assistant-welcome')) return 0;
+    const height = content.offsetHeight;
     const slack = Math.max(0, reading.clientHeight - height);
-    return Math.max(0, travel - slack) + (welcome ? Math.min(travel, slack) / 2 : 0);
+    return Math.max(0, travel - slack);
   }
 
   private syncReadingScroll() {
@@ -542,6 +627,7 @@ export class AssistantKeyboard {
     this.frame.style.removeProperty('--assistant-motion-distance');
     this.frame.style.removeProperty('--assistant-welcome-cut');
     this.frame.style.removeProperty('--assistant-welcome-duration');
+    releaseKeyboardCaretNextFrame();
   }
 
   private setLength(property: string, value: number) {

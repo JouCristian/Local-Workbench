@@ -1,6 +1,6 @@
 {
   "name": "local-workbench-mobile",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -18,6 +18,7 @@
     "test:cloud-rls-live": "node scripts/cloud-rls-live.mjs"
   },
   "dependencies": {
+    "@jsquash/webp": "1.5.0",
     "@supabase/supabase-js": "^2.120.0",
     "fflate": "0.8.2",
     "lucide-react": "^0.468.0",

@@ -679,13 +679,15 @@ try {
   );
   await tab('我的').tap();
   await heading('我的').waitFor();
-  assert(await page.getByText('JouJou', { exact: true }).isVisible());
+  assert(await page.getByText('本机用户', { exact: true }).isVisible());
   assert(await page.getByText('Local Workbench · 开源项目', { exact: true }).isVisible());
 
   // 1) 个人资料子页：Push 转场、无底部 Tab Bar、诚实提示弹层、Pop 返回
+  await screenStack.locator('.screen-layer[data-current]').waitFor();
+  await page.locator('main:not([data-transition])').waitFor();
   const homeHeaderBounds = await page.locator('.top-nav').boundingBox();
   const homeDockBounds = await page.locator('.tab-bar').boundingBox();
-  await page.getByRole('link', { name: /JouJou.*本机体验/ }).tap();
+  await page.getByRole('link', { name: /本机用户.*本机体验/ }).tap();
   await heading('个人资料').waitFor();
   assert.equal(await screenStack.getAttribute('data-transition'), 'push');
   const enteringPage = screenStack.locator('.screen-layer[data-current]');
@@ -709,8 +711,8 @@ try {
     ],
   );
   assert.equal(await enteringPage.locator('.tab-bar').count(), 0);
-  await page.getByRole('button', { name: /显示名称/ }).tap();
-  await sheet.getByRole('heading', { name: '显示名称' }).waitFor();
+  await page.getByRole('button', { name: /本机账户名称/ }).tap();
+  await sheet.getByRole('heading', { name: '本机账户名称' }).waitFor();
   await sheet.getByRole('button', { name: '关闭详情' }).tap();
   await sheet.waitFor({ state: 'hidden' });
   await page.getByRole('link', { name: '我的', exact: true }).tap();
@@ -823,6 +825,7 @@ try {
     await page.locator('main:not([data-transition])').waitFor();
     await page.setViewportSize({ width, height });
     await checkDock(page);
+    await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     for (const name of ['工作台', '日程', 'AI 助手', '我的']) {
       await page.locator('main:not([data-transition])').waitFor();
       await tab(name).tap();

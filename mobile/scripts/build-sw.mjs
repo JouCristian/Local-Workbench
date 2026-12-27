@@ -12,6 +12,7 @@ export async function writeServiceWorker(
     'manifest.webmanifest',
     ...assets.sort().map((name) => `assets/${name}`),
     ...(await readdir(join(distDir, 'icons'))).sort().map((name) => `icons/${name}`),
+    ...(await readdir(join(distDir, 'contact'))).sort().map((name) => `contact/${name}`),
   ];
   const worker = await readFile(new URL('../src/service-worker.js', import.meta.url), 'utf8');
   const htmlPath = join(distDir, 'index.html');

@@ -25,6 +25,7 @@ export function Modal({
   const [present, safeToRemove] = usePresence();
   useLayoutEffect(() => {
     const el = ref.current!;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     el.showModal();
     el.querySelector<HTMLElement>('.modal-head h2')?.focus({ preventScroll: true });
     const animation = reduced
@@ -42,6 +43,7 @@ export function Modal({
     return () => {
       animation?.cancel();
       el.close();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
   useEffect(() => {

@@ -56,4 +56,12 @@ test('push badge, individual events, focused and cold-start links', async () => 
   }
   assert.deepEqual(badges, [3, 0]);
   assert.notEqual(sent[0].tag, sent[1].tag);
+  self.Notification={maxActions:2}
+  const point={owner:'account',kind:'schedule',id:'point',point:true,version:'v1',title:'提醒',body:'09:00'}
+  await emit('push',{data:{text:()=>JSON.stringify(point)}})
+  const notice=sent.at(-1)
+  assert.equal(notice.actions.length,2)
+  await emit('notificationclick',{action:'later-point',notification:{...notice,close(){}}})
+  assert.equal(received.action,'later-point')
+  assert.equal(received.version,'v1')
 });

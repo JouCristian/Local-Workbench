@@ -1,0 +1,622 @@
+/* Global Search Modal — Motion Brew interaction structure translated to app's damped iOS motion tokens */
+dialog.global-search-dialog:not([open]) {
+  display: none;
+}
+
+dialog.global-search-dialog {
+  position: fixed;
+  inset: auto var(--inset-right) auto var(--inset-left);
+  margin: 0 auto;
+  width: auto;
+  max-width: min(calc(100vw - 24px), 500px);
+  max-height: var(--gs-room, 66dvh);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  color: var(--text-primary);
+  transform-origin: top center;
+}
+
+dialog.global-search-dialog::backdrop {
+  background: rgb(0 0 0 / 0.12);
+  animation: gs-backdrop-in 270ms var(--ease-ios-standard) both;
+}
+
+dialog.global-search-dialog[data-closing]::backdrop {
+  animation: gs-backdrop-out 270ms var(--ease-ios-in-out) both;
+}
+
+.app-frame > :not(dialog) {
+  transition: filter 270ms var(--ease-ios-standard);
+}
+.app-frame:has(.global-search-dialog[open]:not([data-closing])) > :not(dialog) {
+  filter: blur(8px);
+}
+
+.gs-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: var(--gs-room, 66dvh);
+  min-height: 0;
+}
+
+/* Detached floating top search bar pill */
+.gs-bar-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 4px 8px 4px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow:
+    0 8px 36px rgb(0 0 0 / 0.22),
+    0 0 0 1px color-mix(in srgb, var(--accent) 0%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 0%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+  animation: gs-bar-drop 440ms var(--ease-ios-decel) both;
+  transition:
+    border-color 300ms var(--ease-ios-standard),
+    box-shadow 300ms var(--ease-ios-standard);
+}
+
+.gs-bar-card:focus-within,
+.gs-bar-card[data-focused='true'] {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--border-strong));
+  box-shadow:
+    0 8px 36px rgb(0 0 0 / 0.22),
+    0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.gs-bar-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  transition:
+    color 240ms var(--ease-ios-standard),
+    transform 320ms var(--ease-ios-decel);
+}
+.gs-bar-icon[data-active='true'],
+.gs-bar-card[data-focused='true'] .gs-bar-icon {
+  color: var(--accent);
+}
+.gs-bar-icon[data-active='true'] {
+  transform: scale(1.04);
+}
+
+.gs-bar-card input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+}
+.gs-bar-card input::placeholder {
+  color: var(--text-secondary);
+}
+.gs-bar-card input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.gs-clear {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 580;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  opacity: 0;
+  transform: scale(0.88);
+  filter: blur(3px);
+  pointer-events: none;
+  max-width: 0;
+  padding-inline: 0;
+  overflow: hidden;
+  transition:
+    opacity 240ms var(--ease-ios-standard),
+    transform 340ms var(--ease-ios-decel),
+    filter 240ms var(--ease-ios-standard),
+    max-width 340ms var(--ease-ios-decel),
+    padding 340ms var(--ease-ios-decel);
+}
+.gs-clear[data-visible='true'] {
+  opacity: 1;
+  transform: scale(1);
+  filter: blur(0);
+  pointer-events: auto;
+  max-width: 60px;
+  padding-inline: 10px;
+}
+.gs-clear:active {
+  transform: scale(0.94);
+}
+
+.gs-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fill-press);
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform 180ms var(--ease-ios-decel),
+    background-color 180ms ease;
+}
+.gs-close:active {
+  transform: scale(0.92);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+
+/* Single unified height-morphing dropdown card (aligned with .ai-results 400ms --ease-ios-decel) */
+.gs-body-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: calc(var(--gs-room, 66dvh) - 62px);
+  border-radius: 24px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow:
+    0 12px 40px rgb(0 0 0 / 0.24),
+    inset 0 0 0 1px var(--border-strong);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  backdrop-filter: saturate(180%) blur(24px);
+  transition:
+    height 400ms var(--ease-ios-decel),
+    opacity 260ms var(--ease-ios-standard);
+  animation: gs-card-drop 460ms var(--ease-ios-decel) 28ms both;
+}
+.gs-body-card[data-empty='true'] {
+  opacity: 0;
+  pointer-events: none;
+  box-shadow: none;
+}
+
+.gs-body-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--gs-room, 66dvh) - 62px);
+  min-height: 0;
+}
+
+.gs-filters {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 9px 10px 7px;
+  border-bottom: 1px solid var(--border-hairline);
+  overflow-x: auto;
+  scrollbar-width: none;
+  isolation: isolate;
+  animation: gs-fade-in 260ms var(--ease-ios-decel) both;
+}
+.gs-filters::-webkit-scrollbar {
+  display: none;
+}
+
+/* Smooth damped gliding scope thumb (matches .growth-tabs / .weight-picker 400-420ms --ease-ios-decel) */
+.gs-filter-thumb {
+  position: absolute;
+  top: 9px;
+  bottom: 7px;
+  left: 0;
+  z-index: 0;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 400ms var(--ease-ios-decel),
+    width 400ms var(--ease-ios-decel),
+    opacity 200ms ease;
+}
+.gs-filter-thumb[data-ready='true'] {
+  opacity: 1;
+}
+
+.gs-filters button {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 540;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 220ms var(--ease-ios-standard);
+}
+.gs-filters button[aria-selected='true'] {
+  color: var(--accent);
+  font-weight: 620;
+}
+
+.gs-count {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--fill-press);
+  color: var(--text-secondary);
+  transition:
+    background-color 240ms var(--ease-ios-standard),
+    color 240ms var(--ease-ios-standard);
+}
+.gs-filters button[aria-selected='true'] .gs-count {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.gs-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 8px 10px;
+  scrollbar-width: none;
+}
+.gs-results::-webkit-scrollbar {
+  display: none;
+}
+
+/* Single-layer clean fade on stage switch (no double blur stacked with rows) */
+.gs-stage {
+  display: grid;
+  gap: 10px;
+  animation: gs-fade-in 240ms var(--ease-ios-decel) both;
+}
+
+.gs-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 4px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--text-secondary);
+}
+
+.gs-featured-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+
+.gs-text-btn {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gs-text-btn:active {
+  color: var(--accent);
+}
+
+/* Soft recent search pills */
+.gs-recent-block {
+  display: grid;
+  gap: 4px;
+}
+.gs-recent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 0 6px 2px;
+}
+.gs-recent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--fill-press);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  animation: gs-item-in 360ms var(--ease-ios-decel) calc(var(--i, 0) * 26ms) both;
+  transition:
+    transform 160ms var(--ease-ios-decel),
+    background-color 160ms ease;
+}
+.gs-recent-chip svg {
+  color: var(--text-secondary);
+}
+.gs-recent-chip:active {
+  transform: scale(0.95);
+  background: var(--accent-soft);
+}
+
+/* Featured top result card */
+.gs-featured-wrap {
+  display: grid;
+  gap: 4px;
+}
+.gs-featured {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-hairline));
+  border-radius: var(--radius-tile, 18px);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--accent) 12%, var(--fill-press)),
+    var(--fill-press)
+  );
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  animation: gs-item-in 380ms var(--ease-ios-decel) both;
+  transition:
+    transform 160ms var(--ease-ios-decel),
+    background-color 160ms ease;
+}
+.gs-featured:active {
+  transform: scale(0.985);
+}
+.gs-featured .gs-row-copy strong {
+  font-size: 15.5px;
+  font-weight: 630;
+}
+
+.gs-list {
+  display: grid;
+  gap: 2px;
+}
+
+.gs-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: var(--radius-field, 14px);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  animation: gs-item-in 360ms var(--ease-ios-decel) calc(var(--i, 0) * 24ms) both;
+  transition:
+    background-color 160ms ease,
+    transform 160ms var(--ease-ios-decel);
+}
+
+.gs-row:active {
+  background: var(--fill-press);
+  transform: scale(0.985);
+}
+
+.gs-row-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.gs-row-badge[data-kind='schedule'] {
+  background: rgb(96 203 232 / 0.16);
+  color: #4ab7ec;
+}
+.gs-row-badge[data-kind='task'] {
+  background: rgb(180 154 254 / 0.16);
+  color: #a98aff;
+}
+.gs-row-badge[data-kind='project'] {
+  background: rgb(100 213 166 / 0.16);
+  color: #34c759;
+}
+.gs-row-badge[data-kind='event'] {
+  background: rgb(255 195 99 / 0.16);
+  color: #ff9f0a;
+}
+.gs-row-badge[data-kind='focus'] {
+  background: rgb(41 223 234 / 0.16);
+  color: #20bce4;
+}
+
+.gs-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.gs-row-copy strong {
+  font-size: 14.5px;
+  font-weight: 580;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gs-row-copy small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.gs-row-snippet {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gs-row mark,
+.gs-featured mark {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  border-radius: 4px;
+  padding: 0 2px;
+}
+
+.gs-row-arrow {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.gs-empty {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+  padding: 26px 14px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.gs-empty svg {
+  opacity: 0.45;
+  margin-bottom: 2px;
+}
+.gs-empty strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.gs-empty small {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+@keyframes gs-bar-drop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) scale(0.97);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes gs-card-drop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale(0.98);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes gs-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gs-item-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    filter: blur(0);
+  }
+}
+
+@keyframes gs-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes gs-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.global-search-dialog *,
+  dialog.global-search-dialog::backdrop,
+  .app-frame > :not(dialog) {
+    animation: none !important;
+    transition: none !important;
+    filter: none !important;
+  }
+}
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(dialog.global-search-dialog *, .app-frame > :not(dialog)) {
+  animation: none !important;
+  transition: none !important;
+  filter: none !important;
+}
+
+.screen-stack[data-search-locked] :is(.screen,.agenda-scroll,.agenda-checklist,.agenda-timeline,.axis-window,.span-scroll){
+  overflow:hidden!important;touch-action:none;overscroll-behavior:none
+}
+dialog.global-search-dialog::backdrop{touch-action:none}
+dialog.global-search-dialog,.gs-results{overscroll-behavior:none}

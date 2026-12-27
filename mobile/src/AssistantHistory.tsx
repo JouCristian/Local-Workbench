@@ -1,14 +1,20 @@
-import { Ellipsis, Pin, PinOff, Trash2 } from 'lucide-react';
+import { NameSheet } from './NameSheet';
+import { Ellipsis, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { AssistantThread } from './assistant-conversations';
 import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { calendarMotionReduced } from './use-calendar-pager';
 
-const revealWidth = 144;
+const revealWidth = 206;
 
 function threadTitle(thread: AssistantThread) {
   const first = thread.messages[0];
-  return first.text || (first.role === 'user' ? first.attachments?.[0] : undefined) || '新对话';
+  return (
+    thread.title ||
+    first.text ||
+    (first.role === 'user' ? first.attachments?.[0] : undefined) ||
+    '新对话'
+  );
 }
 
 function HistoryRow({
@@ -17,6 +23,7 @@ function HistoryRow({
   open,
   toggle,
   onSelect,
+  onRename,
   onPin,
   onDelete,
   closingRow,
@@ -30,6 +37,7 @@ function HistoryRow({
   open: boolean;
   toggle: (open: boolean) => void;
   onSelect: () => void;
+  onRename: () => void;
   onPin: () => void;
   onDelete: () => void;
   closingRow: boolean;
@@ -143,6 +151,10 @@ function HistoryRow({
           {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
           {pinned ? '取消置顶' : '置顶'}
         </button>
+        <button type="button" style={{ background: '#626672', color: 'white' }} onClick={onRename}>
+          <Pencil aria-hidden="true" />
+          重命名
+        </button>
         <button type="button" onClick={onDelete}>
           <Trash2 aria-hidden="true" />
           删除
@@ -183,6 +195,7 @@ export function AssistantHistory({
   activeId,
   formatTime,
   onSelect,
+  onRename,
   onPin,
   onDelete,
   notice,
@@ -191,12 +204,15 @@ export function AssistantHistory({
   activeId?: string;
   formatTime: (at: string) => string;
   onSelect: (id: string) => void;
+  onRename: (id: string, title: string) => Promise<void>;
   onPin: (id: string, pinned: boolean) => void;
   onDelete: (id: string) => Promise<boolean>;
   notice: string;
 }) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const [pinning, setPinning] = useState<string | null>(null);
+  const [renaming, rename] = useState<string>();
+  const [editing, edit] = useState<AssistantThread>();
   const [queued, setQueued] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [departure, setDeparture] = useState<{
@@ -205,7 +221,7 @@ export function AssistantHistory({
     animate: boolean;
   } | null>(null);
   const target = threads.find(({ id }) => id === deleting);
-  const pending = threads.some(({ id }) => id === queued || id === pinning);
+  const pending = threads.some(({ id }) => id === queued || id === pinning || id === renaming);
   const sorted = [...threads].sort((a, b) => (b.pinnedAt ?? '').localeCompare(a.pinnedAt ?? ''));
   if (departure && !sorted.some(({ id }) => id === departure.thread.id)) {
     sorted.splice(departure.index, 0, departure.thread);
@@ -244,6 +260,10 @@ export function AssistantHistory({
                 )
               }
               onSelect={() => onSelect(thread.id)}
+              onRename={() => {
+                setRevealed(null);
+                rename(thread.id);
+              }}
               onPin={() => {
                 setRevealed(null);
                 setPinning(thread.id);
@@ -252,8 +272,13 @@ export function AssistantHistory({
                 setRevealed(null);
                 setQueued(thread.id);
               }}
-              closingRow={queued === thread.id || pinning === thread.id}
+              closingRow={renaming === thread.id || queued === thread.id || pinning === thread.id}
               onClosed={() => {
+                if (renaming === thread.id) {
+                  rename(undefined);
+                  edit(thread);
+                  return;
+                }
                 if (pinning === thread.id) {
                   setPinning(null);
                   onPin(thread.id, !thread.pinnedAt);
@@ -270,6 +295,13 @@ export function AssistantHistory({
         </ul>
       ) : (
         <p className="assistant-sheet-note">发送第一条消息后，对话会显示在这里。</p>
+      )}
+      {editing && (
+        <NameSheet
+          value={threadTitle(editing).slice(0, 80)}
+          save={(name) => onRename(editing.id, name)}
+          dismiss={() => edit(undefined)}
+        />
       )}
       {target && <AssistantDeleteDialog title={threadTitle(target)} onSettled={resolveDelete} />}
     </>

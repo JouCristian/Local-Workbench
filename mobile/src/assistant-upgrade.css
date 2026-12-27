@@ -43,7 +43,7 @@
 }
 .ai-library form {
   padding: 0 10px 0 14px;
-  border-radius: 16px;
+  border-radius: 19px;
   background: var(--fill-press);
   transition: box-shadow 0.3s;
 }
@@ -180,8 +180,8 @@ dialog.ai-preview {
   border: none;
   background: var(--bg-surface);
   color: var(--text-primary);
-  border-radius: 20px;
-  padding: 14px;
+  border-radius: var(--radius-dialog, 30px);
+  padding: 16px;
 }
 dialog.ai-preview[open] {
   --delete-scale: 0.95;
@@ -301,24 +301,29 @@ dialog.ai-preview[open][data-closing] {
   }
 }
 .assistant-reply-text .ai-thinking {
-  display: inline-block;
-  background: linear-gradient(
-      105deg,
-      var(--text-secondary) 35%,
-      var(--text-primary) 50%,
-      var(--text-secondary) 65%
-    )
-    100% 0/280% 100%;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation:
-    ai-sheen 1.9s linear infinite,
-    wb-rise 0.35s var(--ease-ios-decel);
+  display: block;
+  width: 100%;
+  min-width: 0;
+  color: var(--text-primary);
+  -webkit-text-fill-color: currentColor;
+  animation: wb-rise .35s var(--ease-ios-decel);
+}
+.ai-thinking > .fog-swap {
+  display: grid;
+  width: 100%;
+  justify-items: start;
+}
+.ai-thinking > .fog-swap > .fog-swap-previous {
+  inset: 0;
+  justify-self: start;
+  white-space: nowrap;
+}
+.ai-thinking .fog-swap-current {
+  animation: ai-sheen 1.9s ease-in-out infinite alternate;
 }
 @keyframes ai-sheen {
-  to {
-    background-position: -55% 0;
-  }
+  from {color:var(--text-secondary)}
+  to {color:var(--text-primary)}
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-ring,
@@ -326,7 +331,7 @@ dialog.ai-preview[open][data-closing] {
   .ai-msg-tools,
   .ai-hit,
   .ai-fact,
-  .assistant-reply-text .ai-thinking {
+  .ai-thinking .fog-swap-current, .assistant-reply-text .ai-thinking {
     animation: none !important;
     transition: none !important;
   }
@@ -350,7 +355,7 @@ dialog.ai-search-top {
   max-width: 680px;
   padding: 0;
   border: 0;
-  border-radius: 22px;
+  border-radius: 26px;
   background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
   color: var(--text-primary);
   box-shadow:
@@ -416,7 +421,7 @@ dialog.ai-search-top {
 .ai-memory .ai-fact {
   padding: 10px 14px !important;
   border: 0 !important;
-  border-radius: 17px;
+  border-radius: var(--radius-tile, 18px);
   background: var(--bg-surface);
   font-size: 15px;
   line-height: 1.5;
@@ -450,7 +455,7 @@ dialog.ai-search-top {
   border: 0;
   resize: none;
   outline: none;
-  border-radius: 16px;
+  border-radius: var(--radius-tile, 18px);
   color: inherit;
   font: inherit;
   font-size: 16px;
@@ -468,7 +473,7 @@ dialog.ai-search-top {
   background: var(--accent);
   color: white;
   min-height: 48px;
-  border-radius: 24px;
+  border-radius: var(--radius-control, 22px);
   border: none;
   font-weight: 600;
   transition: opacity 0.3s;
@@ -500,14 +505,6 @@ dialog.ai-search-top {
 }
 .ai-memory-empty > p {
   animation-delay: 85ms;
-}
-.assistant-delete-dialog[data-confirm-kind='memory'][data-closing]::backdrop {
-  animation: search-clear var(--delete-exit) both;
-}
-.assistant-delete-dialog[data-confirm-kind='memory']::backdrop {
-  animation: ai-dim var(--delete-enter) both;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
 }
 @media (prefers-reduced-motion: reduce) {
   .ai-memory-empty > * {
@@ -607,4 +604,308 @@ dialog.ai-search-top {
   width: 28px;
   border-color: var(--border-strong);
   border-top-color: var(--accent);
+}
+
+.assistant-operation-card .ai-plan-row{display:flex;gap:8px;justify-content:space-between;align-items:baseline;font-size:.84rem;line-height:1.5;margin-top:7px;font-weight:450}
+.ai-plan-row>span{min-width:0;overflow-wrap:anywhere}
+.ai-plan-row time{font-variant-numeric:tabular-nums;color:var(--accent);text-align:right;max-width:65%;flex-shrink:0}
+
+.ai-clarify{display:flex;gap:8px;flex-wrap:wrap;padding:8px 0}
+.ai-clarify button{color:var(--accent);background:var(--accent-soft);border:0;border-radius:24px;min-height:44px;padding:0 16px;font:inherit;transition:transform .25s var(--ease-ios-decel)}
+.ai-clarify button:active{transform:scale(.97)}
+.ai-memory-backup{display:grid;gap:8px;margin-top:12px}
+.ai-memory-backup-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ai-memory-backup-actions button{min-height:46px;border-radius:var(--radius-control, 22px);background:var(--bg-surface);color:var(--accent);font:inherit;font-size:14px;font-weight:550;gap:6px;padding:0 12px}
+.ai-memory-backup > p{padding-inline:6px}
+
+.ai-library.ai-memory {
+  height: 100%;
+  grid-template-rows: auto auto auto minmax(90px,1fr) auto;
+}
+.ai-memory-list {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  margin-top: 0 !important;
+}
+.ai-memory .ai-memory-backup { align-self: end; }
+
+/* -------------------------------------------------------------------------- */
+/* 深度思考开关与可折叠思考过程                                               */
+/* -------------------------------------------------------------------------- */
+.assistant-thinking-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 9px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 13%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 180ms var(--ease-ios-decel),
+    border-color 180ms var(--ease-ios-decel),
+    color 180ms var(--ease-ios-decel),
+    transform 140ms var(--ease-ios-decel);
+}
+
+.assistant-thinking-toggle svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.assistant-thinking-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.assistant-thinking-toggle:active {
+  transform: scale(0.95);
+}
+
+@media (max-width: 390px) {
+  .assistant-thinking-toggle {
+    padding: 0 7px;
+    font-size: 0.6875rem;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* React Bits: GradientText（跟随主题色流动渐变） & TextType（打字机灵感提示） */
+/* -------------------------------------------------------------------------- */
+.rb-gradient-text {
+  display: inline-block;
+}
+
+.rb-gradient-text-content {
+  display: inline-block;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 44%, #ffffff) 0%,
+    var(--accent) 26%,
+    #ffffff 50%,
+    color-mix(in srgb, var(--accent) 72%, #ffffff) 74%,
+    color-mix(in srgb, var(--accent) 44%, #ffffff) 100%
+  );
+  background-size: 300% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: rb-gradient-sweep 7s ease-in-out infinite alternate;
+}
+
+:root[data-theme='light'] .rb-gradient-text-content {
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 52%, #111114) 0%,
+    var(--accent) 28%,
+    #1c1c1e 52%,
+    color-mix(in srgb, var(--accent) 76%, #111114) 76%,
+    color-mix(in srgb, var(--accent) 52%, #111114) 100%
+  );
+}
+
+@keyframes rb-gradient-sweep {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+.rb-text-type {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rb-text-type-content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rb-text-type-cursor {
+  display: inline-block;
+  margin-inline-start: 1px;
+  color: color-mix(in srgb, var(--accent) 72%, var(--text-secondary));
+  font-weight: 400;
+  animation: rb-cursor-blink 900ms steps(2, start) infinite;
+}
+
+@keyframes rb-cursor-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rb-gradient-text-content,
+  .rb-text-type-cursor {
+    animation: none;
+  }
+}
+
+:root:is([data-reduced-motion], [data-page-transition='off'])
+  :is(.rb-gradient-text-content, .rb-text-type-cursor) {
+  animation: none;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 正在深度思考动画（不展开推理正文，仅呈现精致流光思考动效）                 */
+/* -------------------------------------------------------------------------- */
+.assistant-reply-text .ai-deep-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.84375rem;
+  font-weight: 550;
+  animation: wb-rise 340ms var(--ease-ios-decel);
+}
+
+.ai-deep-thinking svg {
+  color: var(--accent);
+  flex: none;
+  animation: ai-deep-pulse 1.8s ease-in-out infinite;
+}
+
+.ai-deep-thinking span {
+  background-image: linear-gradient(
+    90deg,
+    var(--text-secondary) 0%,
+    var(--text-secondary) 32%,
+    color-mix(in srgb, var(--accent) 68%, var(--text-primary)) 50%,
+    var(--text-secondary) 68%,
+    var(--text-secondary) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: ai-deep-shimmer 2s linear infinite;
+}
+
+@keyframes ai-deep-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+  to {
+    background-position: -100% 50%;
+  }
+}
+
+@keyframes ai-deep-pulse {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 记忆提议卡片（复用操作预览卡体系，点击弹出抽屉）                            */
+/* -------------------------------------------------------------------------- */
+.assistant-memory-card .ai-memory-card-preview {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 0.825rem;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 纯图片气泡 & 输入框待发送图片草稿（不展示文件名，点击弹窗展示详细名称）     */
+/* -------------------------------------------------------------------------- */
+.assistant-attachment-names li[data-image-only],
+.assistant-attachment-drafts li[data-image-only] {
+  position: relative;
+  padding: 0;
+  min-height: 0;
+  background: transparent;
+  border-radius: 12px;
+  overflow: visible;
+}
+
+.assistant-page button.ai-file[data-image-only] {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  display: block;
+}
+
+.assistant-attachment-names button.ai-file[data-image-only] img {
+  display: block;
+  width: 78px;
+  height: 78px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.assistant-attachment-drafts button.ai-file[data-image-only] img {
+  display: block;
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+  object-fit: cover;
+}
+
+.assistant-attachment-drafts li[data-image-only] .assistant-draft-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 22px;
+  min-height: 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgb(28 28 30 / 0.88);
+  border: 1px solid rgb(255 255 255 / 0.18);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+.assistant-attachment-drafts li[data-image-only] .assistant-draft-remove svg {
+  width: 12px;
+  height: 12px;
+  color: #ffffff;
+}
+
+.ai-file-missing {
+  display: grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--assistant-card);
+  color: var(--assistant-muted);
 }

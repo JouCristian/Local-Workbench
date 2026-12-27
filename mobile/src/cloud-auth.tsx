@@ -1,3 +1,4 @@
+import {readAvatar,cacheAvatar,warmImage,type AvatarSnapshot} from './avatar-cache'
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import {
   createContext,
@@ -478,7 +479,7 @@ export interface CloudAccount {
   updateAccountName(name: string): Promise<void>;
   updateAvatar(image: string | null): Promise<void>;
   setup(name: string): Promise<void>;
-  deleteAccount(password: string): Promise<void>;
+  finishDeletion(): Promise<void>;
   logout(): Promise<void>;
   finishLink(confirm: boolean, email?: string): Promise<void>;
   retry(): Promise<void>;
@@ -602,10 +603,23 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
   const [avatar, setAvatar] = useState<{ uid: string; image: string | null }>();
   const avatarCursor = useRef<{ uid: string; tag: string } | undefined>(undefined);
   const avatarWrite = useRef(0);
+  const prefetch=useRef<{uid:string;job:Promise<{data:AvatarSnapshot|null;error:unknown}|undefined>}|undefined>(undefined)
+  const loadAvatar=useCallback((uid:string)=>{
+    if(prefetch.current?.uid===uid)return prefetch.current.job
+    const job=(async()=>{
+      if(!client||!navigator.onLine)return
+      const result=await client.from('workbench_profile_avatars').select('image,image_etag').eq('owner_id',uid).abortSignal(AbortSignal.timeout(12000)).maybeSingle<AvatarSnapshot>()
+      if(result.data)warmImage(cloudAvatar(null,result.data.image))
+      return result
+    })().catch(()=>undefined)
+    prefetch.current={uid,job}
+    return job
+  },[])
   const activeUid = state.status === 'ready' ? state.profile.id : undefined;
 
   useEffect(() => {
     if (!activeUid) {
+      prefetch.current=undefined
       setAvatar(undefined);
       avatarCursor.current = undefined;
       return;
@@ -618,13 +632,30 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       const currentWrite = avatarWrite.current;
       pending = true;
       try {
+        const cached=avatarCursor.current?.uid===uid?avatarCursor.current:undefined
+        if(!cached||prefetch.current?.uid===uid){
+          const job=loadAvatar(uid)
+          const result=await job
+          if(controller.signal.aborted)return
+          if(prefetch.current?.job===job)prefetch.current=undefined
+          if(!result||result.error||avatarWrite.current!==currentWrite)return
+          const row=result.data
+          avatarCursor.current={uid,tag:row?.image_etag??''}
+          void cacheAvatar(uid,row??undefined)
+          setAvatar(row?{uid,image:row.image}:undefined)
+          return
+        }
         const table = client.from('workbench_profile_avatars');
         const cursor = await table
           .select('image_etag')
           .eq('owner_id', uid)
           .abortSignal(controller.signal)
           .maybeSingle<{ image_etag: string }>();
-        if (cursor.error || !cursor.data || controller.signal.aborted) return;
+        if (cursor.error || controller.signal.aborted || currentWrite!==avatarWrite.current) return;
+        if(!cursor.data){
+          if(cached.tag){avatarCursor.current={uid,tag:''};void cacheAvatar(uid);setAvatar(undefined)}
+          return
+        }
         const tag = cursor.data.image_etag;
         if (avatarCursor.current?.uid === uid && avatarCursor.current.tag === tag) return;
         const { data, error } = await table
@@ -635,6 +666,8 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
           .maybeSingle<{ image: string | null }>();
         if (!controller.signal.aborted && currentWrite === avatarWrite.current && !error && data) {
           avatarCursor.current = { uid, tag };
+          warmImage(cloudAvatar(null,data.image))
+          void cacheAvatar(uid,{image:data.image,image_etag:tag})
           setAvatar((previous) =>
             previous?.uid === uid && previous.image === data.image
               ? previous
@@ -660,7 +693,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', sync);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [activeUid]);
+  }, [activeUid,loadAvatar]);
 
   const synchronize = useCallback(async (session: Session | null) => {
     if (!client) return;
@@ -679,6 +712,17 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       return;
     }
     const uid = session.user.id;
+    const write=avatarWrite.current
+    if(avatarCursor.current?.uid!==uid){
+      void readAvatar(uid).then(row=>{
+        if(!row||request!==generation.current||write!==avatarWrite.current||avatarCursor.current?.uid===uid)return
+        const src=cloudAvatar(null,row.image)
+        if(row.image!==null&&!src)return
+        warmImage(src)
+        setAvatar({uid,image:row.image})
+        avatarCursor.current={uid,tag:row.image_etag}
+      })
+    }
     setState((previous) =>
       previous.status === 'ready' && previous.profile.id === uid ? previous : { status: 'loading' },
     );
@@ -753,6 +797,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      if(avatarCursor.current?.uid!==uid)void loadAvatar(uid)
       const result = await client
         .from('workbench_profiles')
         .select(profileFields)
@@ -763,6 +808,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (result.data) {
+        warmImage(cloudAvatar(result.data.avatar_url))
         writePendingRegistration(null);
         publish({
           status: 'ready',
@@ -778,7 +824,7 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
     } catch {
       publish({ status: 'error', message: '暂时无法读取云端账户，请检查网络后重试。' });
     }
-  }, []);
+  }, [loadAvatar]);
 
   const retry = useCallback(async () => {
     const activeClient = client ?? (await loadClient());
@@ -1323,7 +1369,10 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
         .upsert({ owner_id: uid, image }, { onConflict: 'owner_id' });
       ++avatarWrite.current;
       if (result.error) throw new Error('云端未能保存头像，请检查网络后重试。');
-      avatarCursor.current = undefined;
+      prefetch.current=undefined
+      avatarCursor.current=undefined
+      void cacheAvatar(uid,{image,image_etag:''})
+      warmImage(cloudAvatar(null,image))
       setAvatar({ uid, image });
       setNotice(image ? '头像已更新。' : '已恢复默认头像。');
     },
@@ -1335,40 +1384,9 @@ export function CloudAccountProvider({ children }: { children: ReactNode }) {
       if (created.error) throw new Error(messageFor(created.error));
       await retry();
     },
-    async deleteAccount(password) {
-      if (state.status !== 'ready') throw new Error('请先登录账户。');
-      const { id, email } = state.profile;
-      const transient = await getTransientClient();
-      const verified = await transient.auth.signInWithPassword({
-        email,
-        password,
-      });
-      if (verified.error) throw new Error(messageFor(verified.error));
-      const fresh = verified.data.session;
-      if (fresh?.user.id !== id || !isFormalPasswordJwt(fresh.access_token)) {
-        throw new Error('当前账户身份验证失败。');
-      }
-      try {
-        const result = await fetch(new URL('/functions/v1/workbench-delete-account', projectUrl), {
-          method: 'POST',
-          headers: {
-            apikey: publishableKey,
-            Authorization: `Bearer ${fresh.access_token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ confirm: 'delete-cloud-account', expectedUid: id }),
-        });
-        if (result.status !== 204) {
-          const error = await result.json().catch(() => null);
-          throw new Error(
-            error?.code === 'paired_account_requires_manual_review'
-              ? '此账户已关联旧版工作空间，请通过隐私联系渠道申请注销。'
-              : '云端账户删除未完成，请稍后重试或通过隐私联系渠道处理。',
-          );
-        }
-      } finally {
-        await transient.auth.signOut({ scope: 'local' }).catch(() => {});
-      }
+    async finishDeletion() {
+      if(state.status!=='ready')return
+      const id=state.profile.id
       ++generation.current;
       setPendingPasswordLink(null);
       writePendingRegistration(null);

@@ -1,6 +1,6 @@
 import type { Schedule, Task } from '../../src/domain/model';
 
-function union(intervals: number[][]) {
+export function union(intervals: number[][]) {
   let end = 0,
     total = 0;
   for (const [a, b] of intervals.sort((x, y) => x[0] - y[0])) {
@@ -11,6 +11,7 @@ function union(intervals: number[][]) {
 }
 const minutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 export function metrics(day: string, events: Schedule[], tasks: Task[]) {
+  events=events.filter(s=>!s.reminder)
   const all: number[][] = [],
     done: number[][] = [];
   for (const s of events) {
