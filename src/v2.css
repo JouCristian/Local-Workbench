@@ -303,6 +303,10 @@
 .multiday-block.is-reminder {
   border-left-style: dotted;
   background: color-mix(in srgb, var(--block-color, var(--today)) 12%, var(--surface));
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px;
 }
 .multiday-block-title {
   font-weight: var(--fw-medium, 500);

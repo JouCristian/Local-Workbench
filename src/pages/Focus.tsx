@@ -624,7 +624,7 @@ export function FocusPage({
         </div>
 
         <div className="dash-mini-list">
-          {[...focusRecords].reverse().slice(0, 40).map((rec) => {
+          {[...focusRecords].sort((a, b) => b.started - a.started).slice(0, 40).map((rec) => {
             const effMin = Math.round(rec.duration / 60000);
             const spanMin = Math.round((rec.ended - rec.started) / 60000);
             const pauseMin = Math.max(0, spanMin - effMin);
