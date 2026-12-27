@@ -9,6 +9,8 @@ import {NameSheet} from './NameSheet';
 
 import {PasswordSheet} from './PasswordSheet';
 import { IosSwitch } from './IosSwitch';
+import { PlatformSelect } from './IosPickers';
+import { isNativeAndroidApp } from './android-bridge';
 import {
   lazy,
   Suspense,
@@ -1740,7 +1742,8 @@ export function AiSettingsPage({
         <SettingsRow icon={<Link2 />} label="API 地址" value="api.deepseek.com" />
         <label className="me-ai-model">
           <span>模型</span>
-          <select
+          <PlatformSelect
+            aria-label="切换默认模型"
             value={model}
             onChange={(event) => {
               const selected = deepSeekModels.find(({ id }) => id === event.target.value);
@@ -1753,7 +1756,7 @@ export function AiSettingsPage({
                 {label}
               </option>
             ))}
-          </select>
+          </PlatformSelect>
         </label>
       </SettingsGroup>
 
@@ -1958,6 +1961,7 @@ export function DeviceInstallPage({
   resolvedTheme: ResolvedTheme;
 }) {
   const offline = useOfflineReady();
+  const nativeAndroid = isNativeAndroidApp();
   const installPrompt = useInstallPrompt();
   const [installNotice, setInstallNotice] = useState('');
   const deviceType = detectDeviceType();
@@ -1974,10 +1978,16 @@ export function DeviceInstallPage({
             <span className={standalone ? 'me-verified-dot' : 'me-pending-dot'} aria-hidden="true">
               {standalone && <Check />}
             </span>
-            <span>{standalone ? '已添加到主屏幕' : '在浏览器中运行'}</span>
+            <span>
+              {nativeAndroid ? 'Android 客户端已安装' : standalone ? '已添加到主屏幕' : '在浏览器中运行'}
+            </span>
           </div>
           <p>
-            {standalone ? '可像普通 App 一样从桌面打开' : '添加到主屏幕后可像普通 App 一样打开'}
+            {nativeAndroid
+              ? '当前正在原生客户端中运行，数据离线可用并自动与云端同步'
+              : standalone
+                ? '可像普通 App 一样从桌面打开'
+                : '添加到主屏幕后可像普通 App 一样打开'}
           </p>
         </div>
       </div>
@@ -1987,7 +1997,7 @@ export function DeviceInstallPage({
         <SettingsRow
           icon={<AppWindow />}
           label="运行方式"
-          value={standalone ? '独立 WebApp' : '浏览器'}
+          value={nativeAndroid ? 'Android 应用' : standalone ? '独立 WebApp' : '浏览器'}
         />
         <SettingsRow
           icon={<LayoutGrid />}
@@ -1997,36 +2007,38 @@ export function DeviceInstallPage({
         <SettingsRow
           icon={<HardDrive />}
           label="离线缓存"
-          value={offline ? '已就绪' : '尚未就绪'}
+          value={nativeAndroid ? '内置本地包' : offline ? '已就绪' : '尚未就绪'}
         />
       </SettingsGroup>
 
-      <SettingsGroup title="安装与使用">
-        {standalone ? (
-          <SettingsRow icon={<SquarePlus />} label="添加到主屏幕" value="已完成" />
-        ) : installPrompt ? (
-          <SettingsRow
-            icon={<SquarePlus />}
-            label="添加到主屏幕"
-            value="立即安装"
-            valueTone="accent"
-            chevron
-            onClick={() => {
-              setInstallNotice('');
-              void openInstallPrompt().catch(() => setInstallNotice('请通过浏览器菜单安装。'));
-            }}
-          />
-        ) : (
-          <SettingsRow
-            icon={<SquarePlus />}
-            label="添加到主屏幕"
-            value="未安装"
-            href="#/install?from=device"
-            chevron
-          />
-        )}
-        <SettingsRow icon={<Share />} label="查看安装指南" href="#/install?from=device" chevron />
-      </SettingsGroup>
+      {!nativeAndroid && (
+        <SettingsGroup title="安装与使用">
+          {standalone ? (
+            <SettingsRow icon={<SquarePlus />} label="添加到主屏幕" value="已完成" />
+          ) : installPrompt ? (
+            <SettingsRow
+              icon={<SquarePlus />}
+              label="添加到主屏幕"
+              value="立即安装"
+              valueTone="accent"
+              chevron
+              onClick={() => {
+                setInstallNotice('');
+                void openInstallPrompt().catch(() => setInstallNotice('请通过浏览器菜单安装。'));
+              }}
+            />
+          ) : (
+            <SettingsRow
+              icon={<SquarePlus />}
+              label="添加到主屏幕"
+              value="未安装"
+              href="#/install?from=device"
+              chevron
+            />
+          )}
+          <SettingsRow icon={<Share />} label="查看安装指南" href="#/install?from=device" chevron />
+        </SettingsGroup>
+      )}
 
       {installNotice && (
         <p className="me-inline-notice" role="status">

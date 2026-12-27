@@ -79,6 +79,9 @@
   backface-visibility: hidden;
   animation: focus-sheet-in 640ms cubic-bezier(0.24, 0.9, 0.32, 1) backwards;
 }
+:root[data-platform='android'] .focus-sheet {
+  border-radius: 0;
+}
 .focus-mode[data-open][data-exit] .focus-sheet {
   will-change: transform;
   animation: focus-sheet-out 540ms cubic-bezier(0.36, 0.08, 0.24, 1) forwards;

@@ -9,13 +9,14 @@
 <p align="center">
   <a href="https://github.com/JouCristian/Local-Workbench/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/JouCristian/Local-Workbench?color=2E8B7A&label=release" /></a>
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64%20(Tauri%202)-2F5D8A" />
-  <img alt="Mobile PWA" src="https://img.shields.io/badge/Mobile-iOS%20%2F%20Android%20PWA-246C64" />
+  <img alt="Android APK" src="https://img.shields.io/badge/Android-APK%20(Capacitor)-2E8B57" />
+  <img alt="iOS PWA" src="https://img.shields.io/badge/iOS-PWA-246C64" />
   <img alt="Local SQLite" src="https://img.shields.io/badge/Storage-Local%20SQLite-416B3C" />
   <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-526171" /></a>
 </p>
 <p align="center">
-  <a href="https://github.com/JouCristian/Local-Workbench/releases/latest"><strong>下载 Windows v2.0.0</strong></a> ·
-  <a href="https://workbench.zoujunyispace.cn"><strong>打开移动端 PWA</strong></a> ·
+  <a href="https://github.com/JouCristian/Local-Workbench/releases/latest"><strong>下载 Windows / Android v2.0.0</strong></a> ·
+  <a href="https://workbench.zoujunyispace.cn"><strong>打开 iOS PWA</strong></a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
   <a href="docs/USER-GUIDE.md">使用指南</a> ·
   <a href="https://github.com/JouCristian/Local-Workbench/issues">反馈问题</a>
@@ -86,9 +87,12 @@
 
 ---
 
-## 移动端 PWA · 随时随地与 Windows 实时同步
+## 移动端（iOS PWA & Android APK）· 随时随地实时同步
 
-访问 **[workbench.zoujunyispace.cn](https://workbench.zoujunyispace.cn)**，在 Safari / Chrome 中「添加到主屏幕」即可作为独立 App 离线使用，与 Windows 桌面端自动同步工作台、专注记录、成长统计、提醒状态、30 天回收站及 AI 记忆与历史对话。
+- **iOS 用户**：Safari 打开 **[workbench.zoujunyispace.cn](https://workbench.zoujunyispace.cn)**，点分享 →「添加到主屏幕」即可以独立 App 离线运行。
+- **Android 用户**：前往 [Releases](https://github.com/JouCristian/Local-Workbench/releases/latest) 直接下载 **`Local-Workbench-v2.0.0-android.apk`** 安装；内置与 iOS 一致的视觉、动效及定制 iOS 风格下拉/时间滚轮/日历选择器，并适配 Android 实体返回键与状态栏。
+
+两端均与 Windows 桌面端自动同步工作台、专注记录、成长统计、提醒状态、30 天回收站及 AI 记忆与历史对话。
 
 <table>
   <tr>

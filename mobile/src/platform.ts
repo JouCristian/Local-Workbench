@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { localDate } from '../../src/domain/dates';
 import { AssistantKeyboard, type ViewportSample } from './assistant-keyboard';
 import { showKeyboardDebug } from './assistant-keyboard-debug';
+import { isNativeAndroidApp } from './android-bridge';
 
 interface InstallPrompt extends Event {
   prompt: () => Promise<unknown>;
@@ -13,7 +14,9 @@ export const refreshViewport = () => queueViewportUpdate();
 const installChanged = 'workbench:install-changed';
 const standaloneMode = matchMedia('(display-mode: standalone)');
 const isStandalone = () =>
-  standaloneMode.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  standaloneMode.matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+  isNativeAndroidApp();
 
 const NON_TEXT_INPUT_TYPES = new Set([
   'button',
@@ -96,7 +99,7 @@ export function observeViewport() {
       refreshViewport,
       commitNow,
     );
-    if (import.meta.env.DEV)
+    if (import.meta.env.DEV && !isNativeAndroidApp())
       showKeyboardDebug(appFrame, sample, keyboardState, assistantFocused, standalone);
     if (keyboardState === 'invalid' || Math.abs(sample.scale - 1) > 0.01) return;
 

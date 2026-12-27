@@ -13,6 +13,7 @@ import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import { FogSwap } from './FogSwap';
 import { MobileSheet } from './MobileSheet';
 import { FogMonthCalendar } from './CalendarDatePicker';
+import { PlatformTimeInput } from './IosPickers';
 import { CalendarDays, Clock3, X } from 'lucide-react';
 import type { WorkspaceChange } from './workspace-edit';
 
@@ -103,9 +104,9 @@ export function NativeScheduleInput(props: ComponentProps<'input'>) {
               {current || emptyLabel}
             </FogSwap>
           </span>
-          <input
+          <PlatformTimeInput
             {...rest}
-            type="time"
+            overlay
             name={name}
             required={required}
             disabled={disabled}

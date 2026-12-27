@@ -12,6 +12,7 @@ import {
 import { scopedDemoKey } from './demo-storage';
 import { MobileSheet } from './MobileSheet';
 import { IosSwitch } from './IosSwitch';
+import { PlatformDateInput, PlatformSelect } from './IosPickers';
 import { AssistantDeleteDialog } from './AssistantDeleteDialog';
 import { calendarMotionReduced } from './use-calendar-pager';
 
@@ -438,9 +439,9 @@ const [category,choose]=useState<MemoryMeta['category']>(meta?.category??'个人
         report(save(text.trim(),category,locked,expires));
       }}
     >
-      <div className="ai-library-toggle">分类<select value={category} onChange={e=>choose(e.target.value as MemoryMeta['category'])}>{categories.map(c=><option key={c}>{c}</option>)}</select></div>
+      <div className="ai-library-toggle">分类<PlatformSelect aria-label="记忆分类" value={category} onChange={e=>choose(e.target.value as MemoryMeta['category'])}>{categories.map(c=><option key={c}>{c}</option>)}</PlatformSelect></div>
       <div className="ai-library-toggle">有效期<IosSwitch label="设置有效期" checked={!!expires} onChange={v=>setExpires(v?localDate():'')}/></div>
-      {expires&&<label className="ai-library-toggle">有效至<input type="date" value={expires} min={localDate()} onChange={e=>setExpires(e.target.value)}/></label>}
+      {expires&&<label className="ai-library-toggle">有效至<PlatformDateInput aria-label="有效至" value={expires} min={localDate()} onChange={e=>setExpires(e.target.value)}/></label>}
       <div className="ai-library-toggle">禁止 AI 修改<IosSwitch label="禁止 AI 修改" checked={locked} onChange={lock}/></div>
       <textarea
         ref={input}

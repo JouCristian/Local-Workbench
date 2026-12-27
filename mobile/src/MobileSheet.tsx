@@ -70,7 +70,14 @@ export function MobileSheet({
       element.showModal();
     }
     heading.focus({ preventScroll: true });
-  }, [title]);
+    const onAndroidBack = (e: Event) => {
+      if (dismissDisabled || closing) return;
+      e.preventDefault();
+      dismiss();
+    };
+    window.addEventListener('wb-android-back', onAndroidBack);
+    return () => window.removeEventListener('wb-android-back', onAndroidBack);
+  }, [title, dismissDisabled, closing]);
 
   function dismiss(after?: () => void, afterAction = false) {
     if ((!afterAction && dismissDisabled) || closing || !panel.current) return;

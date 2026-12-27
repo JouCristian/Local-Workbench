@@ -12,6 +12,7 @@ import {
 import { ChevronsUpDown, X } from 'lucide-react';
 import { focusAssistantComposer } from './assistant-keyboard';
 import { FogSwap } from './FogSwap';
+import { PlatformSelect } from './IosPickers';
 
 function flattenNodeText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);
@@ -65,8 +66,9 @@ export function FogSelect({
         </FogSwap>
       </span>
       <ChevronsUpDown size={15} className="fog-select-chevron" aria-hidden="true" />
-      <select
+      <PlatformSelect
         {...rest}
+        overlay
         className="fog-select-native"
         value={controlled ? value : undefined}
         defaultValue={controlled ? undefined : defaultValue}
@@ -77,7 +79,7 @@ export function FogSelect({
         }}
       >
         {children}
-      </select>
+      </PlatformSelect>
     </span>
   );
 }

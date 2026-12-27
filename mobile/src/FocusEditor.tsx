@@ -6,6 +6,7 @@ import type { Data, Schedule } from '../../src/domain/model';
 import { addDays, formatDate, localDate } from '../../src/domain/dates';
 import { MobileSheet } from './MobileSheet';
 import { FogSwap } from './FogSwap';
+import { PlatformSelect, PlatformTimeInput } from './IosPickers';
 import { SaveFeedbackContent, useSaveFeedback } from './SaveFeedback';
 import {
   formatHHmm,
@@ -67,7 +68,7 @@ export function LinkPicker({
     <div className="fe-line">
       <span className="fe-line-label">关联</span>
       <span className="fe-native">
-        <select
+        <PlatformSelect
           aria-label="关联对象"
           value={value}
           onChange={(e) => {
@@ -100,7 +101,7 @@ export function LinkPicker({
             </optgroup>:null
           ))}
           {manualOnly&&<option value="more">{all?'只显示未完成事项':'显示全部事项与项目'}</option>}
-        </select>
+        </PlatformSelect>
         <ChevronRight size={14} aria-hidden="true" />
       </span>
     </div>
@@ -146,8 +147,8 @@ function TimeControlRow({
         )}
         <label className="fe-time-pill" data-disabled={disabled || undefined}>
           <span>{time || '--:--'}</span>
-          <input
-            type="time"
+          <PlatformTimeInput
+            overlay
             aria-label={label + '时间'}
             disabled={disabled}
             value={time}

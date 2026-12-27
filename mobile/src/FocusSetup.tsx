@@ -1,6 +1,7 @@
 import {useState,useRef} from 'react'
 import {ChevronDown, Timer} from 'lucide-react'
 import {FlowSwap} from './FlowSwap'
+import {PlatformSelect,PlatformTimeInput} from './IosPickers'
 
 type TimerMode='up'|'down'|'end'|'tomato'
 export const launchSteps=[0,460,1460,2460,3460,3980,4280]
@@ -15,7 +16,7 @@ export function FocusSetup({end,cancel,start,step}:{end:number;cancel:()=>void;s
     const h=Math.floor(value/60),m=value%60
     const display=(h?h+' 小时 ':'')+(m||!h?m+' 分钟':'')
     return <label>{label}<span>{display}
-      <input type="time" aria-label={label} min="00:01" step={60}
+      <PlatformTimeInput overlay durationMode aria-label={label} min="00:01" step={60}
         value={[h,m].map(n=>String(n).padStart(2,'0')).join(':')}
         onChange={e=>{
           if(!e.target.value)return
@@ -31,10 +32,10 @@ export function FocusSetup({end,cancel,start,step}:{end:number;cancel:()=>void;s
         <div className="launch-options" inert={running}>
           <Timer size={30}/><h2>选择计时模式</h2>
           <div className="launch-fields">
-            <label>计时模式<span>{{up:'正向计时',down:'倒计时',end:'日程剩余时间',tomato:'番茄钟'}[mode]}<select aria-label="计时模式" value={mode} onChange={e=>pick(e.target.value as TimerMode)}>
+            <label>计时模式<span>{{up:'正向计时',down:'倒计时',end:'日程剩余时间',tomato:'番茄钟'}[mode]}<PlatformSelect overlay aria-label="计时模式" value={mode} onChange={e=>pick(e.target.value as TimerMode)}>
               <option value="up">正向计时</option><option value="down">倒计时</option>
               <option disabled={!(end>Date.now()+4300)} value="end">日程剩余时间</option><option value="tomato">番茄钟</option>
-            </select><ChevronDown size={16}/></span></label>
+            </PlatformSelect><ChevronDown size={16}/></span></label>
             <FlowSwap identity={mode}>
               {(mode==='down'||mode==='tomato')&&duration('本轮时长',work,setWork)}
               {mode==='tomato'&&duration('休息时长',rest,setRest)}

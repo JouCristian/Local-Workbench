@@ -3,9 +3,11 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { CloudAccountProvider, hasPendingCloudEmailLink } from './cloud-auth';
 import { observeViewport } from './platform';
+import { initAndroidBridge, isNativeCapacitor } from './android-bridge';
 import './styles.css';
 import './arrangement.css';
 
+initAndroidBridge();
 observeViewport();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -15,7 +17,7 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-if (import.meta.env.PROD) {
+if (import.meta.env.PROD && !isNativeCapacitor()) {
   const recoverKey = 'workbench:asset-recover-at';
   let recovering = false;
 
@@ -100,7 +102,7 @@ if (import.meta.env.PROD) {
   }
 }
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && !isNativeCapacitor() && 'serviceWorker' in navigator) {
   const serviceWorker = navigator.serviceWorker;
   let controller = serviceWorker.controller;
   let reloading = false;

@@ -6,6 +6,7 @@ import { OneStrokeCheck } from './AuthFlow';
 import { calendarMotionReduced } from './use-calendar-pager';
 import { Brain, Search, Copy, RotateCcw, Pencil, Lightbulb, Send } from 'lucide-react';
 import { AssistantLibrary } from './AssistantLibrary';
+import { PlatformSelect } from './IosPickers';
 import { FileChip, StoredImageChip } from './AttachmentView';
 import { deleteAssistantThreadMedia, saveAssistantImage } from './assistant-media';
 import { AssistantMemoryCard, AssistantMemoryDetails } from './AssistantMemoryProposal';
@@ -1457,7 +1458,8 @@ export function AssistantPage({
             {deepSeekModelLabel(model).replace('DeepSeek ', '')}
           </span>
           <ChevronDown aria-hidden="true" />
-          <select
+          <PlatformSelect
+            overlay
             aria-label="切换 AI 模型"
             value={model}
             onChange={(event) => {
@@ -1470,7 +1472,7 @@ export function AssistantPage({
                 {capability ? `${label} · ${capability}` : label}
               </option>
             ))}
-          </select>
+          </PlatformSelect>
         </label>
         <button
           type="button"

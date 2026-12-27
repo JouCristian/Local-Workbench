@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDays } from '../../src/domain/dates';
 import { FogSwap } from './FogSwap';
+import { PlatformSelect } from './IosPickers';
 import { startOfWeek, weekdays } from './SchedulePage';
 import './growth.css';
 
@@ -63,7 +64,8 @@ export function FogMonthCalendar({
                   <FogSwap inline compact view={ym}>
                     {browseYm[i]} {unit}
                   </FogSwap>
-                  <select
+                  <PlatformSelect
+                    overlay
                     aria-label={i ? '选择月份' : '选择年份'}
                     value={browseYm[i]}
                     onChange={(e) =>
@@ -85,7 +87,7 @@ export function FogMonthCalendar({
                         );
                       },
                     )}
-                  </select>
+                  </PlatformSelect>
                 </label>
               ))}
             </span>

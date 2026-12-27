@@ -391,10 +391,16 @@ export function GlobalSearch({
     el.addEventListener('wheel',blockBackground,{passive:false})
     if (!el.open) el.showModal();
     input.current?.focus({ preventScroll: true });
+    const onAndroidBack = (e: Event) => {
+      e.preventDefault();
+      dismiss();
+    };
+    window.addEventListener('wb-android-back', onAndroidBack);
     window.visualViewport?.addEventListener('resize', position);
     window.visualViewport?.addEventListener('scroll', position);
     window.addEventListener('resize', position);
     return () => {
+      window.removeEventListener('wb-android-back', onAndroidBack);
       el.removeEventListener('touchmove',blockBackground)
       el.removeEventListener('wheel',blockBackground)
       window.visualViewport?.removeEventListener('resize', position);

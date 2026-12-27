@@ -12,6 +12,7 @@ import type { DeepSeekSession } from './assistant-deepseek';
 import { Report } from './GrowthReport';
 import { FogSwap } from './FogSwap';
 import { FogMonthCalendar } from './CalendarDatePicker';
+import { PlatformDateInput, PlatformSelect } from './IosPickers';
 import './growth.css';
 
 const colors = ['#ff5276', '#88d63d', '#21c6cf'];
@@ -285,8 +286,7 @@ export function Growth({
                   <label key={text}>
                     {text}
                     <span className="activity-date-field">
-                      <input
-                        type="date"
+                      <PlatformDateInput
                         aria-label={text}
                         value={addDays(customDraft, i * 6)}
                         min={addDays('1900-01-01', i * 6)}
@@ -373,7 +373,7 @@ export function Growth({
                     </button>
                     <strong className="growth-picker-title"><label className="direct-year"><FogSwap inline compact view={String(browseYear)}>
                         {browseYear} 年
-                      </FogSwap><select aria-label="选择年份" value={browseYear} onChange={e=>setBrowseYear(+e.target.value)}>{Array.from({length:todayYear-1899},(_,i)=><option key={i} value={todayYear-i}>{todayYear-i} 年</option>)}</select></label>
+                      </FogSwap><PlatformSelect overlay aria-label="选择年份" value={browseYear} onChange={e=>setBrowseYear(+e.target.value)}>{Array.from({length:todayYear-1899},(_,i)=><option key={i} value={todayYear-i}>{todayYear-i} 年</option>)}</PlatformSelect></label>
                     </strong>
                     <button
                       type="button"
@@ -432,7 +432,7 @@ export function Growth({
                     </button>
                     <strong className="growth-picker-title"><label className="direct-year"><FogSwap inline compact view={String(yearEnd)}>
                         {Math.max(1900, yearEnd - 8)} – {yearEnd}
-                      </FogSwap><select aria-label="选择年份" value={yearEnd} onChange={e=>close(()=>navigate(e.target.value+"-01-01"))}>{Array.from({length:todayYear-1899},(_,i)=><option key={i} value={todayYear-i}>{todayYear-i} 年</option>)}</select></label>
+                      </FogSwap><PlatformSelect overlay aria-label="选择年份" value={yearEnd} onChange={e=>close(()=>navigate(e.target.value+"-01-01"))}>{Array.from({length:todayYear-1899},(_,i)=><option key={i} value={todayYear-i}>{todayYear-i} 年</option>)}</PlatformSelect></label>
                     </strong>
                     <button
                       type="button"

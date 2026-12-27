@@ -1,0 +1,135 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional GitHub Release tag to attach the built APK to (defaults to v<version>)'
+        required: false
+        default: ''
+  push:
+    branches:
+      - main
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install mobile dependencies & sync Capacitor Android
+        working-directory: mobile
+        env:
+          VITE_SUPABASE_URL: ${{ vars.WORKBENCH_SUPABASE_URL || 'https://lctptnppavcyuobfgkkt.supabase.co' }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.WORKBENCH_SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_mgWXgCzAfV3BaiIAIMT-Fg_avu9XUAX' }}
+          VITE_WORKBENCH_TURNSTILE_SITE_KEY: ${{ vars.WORKBENCH_TURNSTILE_SITE_KEY || '0x4AAAAAAGcllgcYN4b1CDsf' }}
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+
+      - name: Build Android Release APK
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Align, sign & checksum installable Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir -p android-artifacts
+          VERSION=$(node -p "require('./mobile/package.json').version")
+          RAW_APK="mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            RAW_APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          fi
+
+          BUILD_TOOLS=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          ALIGNED_APK="android-artifacts/aligned.apk"
+          FINAL_APK="android-artifacts/Local-Workbench-v${VERSION}-android.apk"
+
+          "${BUILD_TOOLS}/zipalign" -f -v -p 4 "$RAW_APK" "$ALIGNED_APK" >/dev/null
+
+          KEYSTORE_PATH="/tmp/local-workbench-release.jks"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+            KS_PASS="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-local-workbench}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$KS_PASS}"
+          else
+            KS_PASS="localworkbench2026"
+            KEY_ALIAS="local-workbench"
+            KEY_PASS="$KS_PASS"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$KS_PASS" \
+              -alias "$KEY_ALIAS" \
+              -keypass "$KEY_PASS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Local Workbench, OU=Mobile, O=Local Workbench, L=Shanghai, S=Shanghai, C=CN" >/dev/null 2>&1
+          fi
+
+          "${BUILD_TOOLS}/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-pass "pass:${KS_PASS}" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+          "${BUILD_TOOLS}/apksigner" verify --verbose "$FINAL_APK"
+          rm -f "$ALIGNED_APK" "$KEYSTORE_PATH"
+
+          (cd android-artifacts && sha256sum "Local-Workbench-v${VERSION}-android.apk" > SHA256SUMS-android.txt)
+          ls -lh android-artifacts
+          cat android-artifacts/SHA256SUMS-android.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local-workbench-android-apk
+          path: android-artifacts/
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release (if tag release exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./mobile/package.json').version")
+          TAG="${INPUT_TAG:-v${VERSION}}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Uploading Android APK to GitHub Release ${TAG}..."
+            gh release upload "$TAG" \
+              "android-artifacts/Local-Workbench-v${VERSION}-android.apk" \
+              "android-artifacts/SHA256SUMS-android.txt" \
+              --clobber
+          else
+            echo "Release ${TAG} does not exist yet; skipping release upload (APK is available in workflow artifacts)."
+          fi

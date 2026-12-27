@@ -11,6 +11,7 @@ import {
   type FocusRecord,
 } from './focus-records';
 import { FocusEditor, endOf, short, stamp } from './FocusEditor';
+import { PlatformSelect, PlatformTimeInput } from './IosPickers';
 import { formatDate, localDate } from '../../src/domain/dates';
 import type { Data } from '../../src/domain/model';
 import {
@@ -759,6 +760,16 @@ function FocusSession({
     };
   }, [full, paused, panel, launching]);
   useEffect(() => {
+    if (!full) return;
+    const onBack = (e: Event) => {
+      if (e.defaultPrevented || panel || discard) return;
+      e.preventDefault();
+      minimize();
+    };
+    window.addEventListener('wb-android-back', onBack);
+    return () => window.removeEventListener('wb-android-back', onBack);
+  }, [full, panel, discard, a.preparing, launching]);
+  useEffect(() => {
     let alive = true,
       ownedPhotoURL = '';
     const applyNext = (next: WallVisual) => {
@@ -1279,7 +1290,7 @@ function FocusSession({
               <div>
                 暂停提醒
                 <span className="fe-native">
-                  <select
+                  <PlatformSelect
                     className="fe-select"
                     aria-label="暂停提醒"
                     value={limit}
@@ -1290,7 +1301,7 @@ function FocusSession({
                         {v ? v + ' 分钟' : '不提醒'}
                       </option>
                     ))}
-                  </select>
+                  </PlatformSelect>
                   <ChevronDown size={14} aria-hidden="true" />
                 </span>
               </div>
@@ -1489,8 +1500,8 @@ function FocusSession({
                         )}
                         <label className="fe-time-pill">
                           <span>{chosenTime || '--:--'}</span>
-                          <input
-                            type="time"
+                          <PlatformTimeInput
+                            overlay
                             aria-label={paused ? '实际恢复时间' : '实际结束时间'}
                             value={chosenTime}
                             onChange={(e) => {

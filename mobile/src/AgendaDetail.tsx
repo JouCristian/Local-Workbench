@@ -17,6 +17,7 @@ import {
 } from '../../src/domain/dates';
 import { conflictText } from './agenda-planning';
 import { FogSwap } from './FogSwap';
+import { PlatformSelect } from './IosPickers';
 import {
   statusLabels,
   type CalendarEvent,
@@ -62,7 +63,8 @@ function NativeActions({
   const pending = useRef(0);
   useEffect(() => () => cancelAnimationFrame(pending.current), []);
   return (
-    <select
+    <PlatformSelect
+      overlay
       aria-label={label}
       className="agenda-native"
       value=""
@@ -89,7 +91,7 @@ function NativeActions({
           {item.label}
         </option>
       ))}
-    </select>
+    </PlatformSelect>
   );
 }
 export function AgendaDetail({
